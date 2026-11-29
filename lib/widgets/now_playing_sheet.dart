@@ -1,0 +1,1324 @@
+import 'package:material_ui/material_ui.dart' hide RepeatMode;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/format_utils.dart';
+import '../core/theme.dart';
+import '../models/music_models.dart';
+import '../state/library_provider.dart';
+import '../state/overlay_provider.dart';
+import '../state/player_provider.dart';
+import 'artwork_image.dart';
+import 'queue_list.dart';
+
+class NowPlayingSheet extends ConsumerStatefulWidget {
+  const NowPlayingSheet({super.key});
+
+  @override
+  ConsumerState<NowPlayingSheet> createState() => _NowPlayingSheetState();
+}
+
+class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
+  double _sheetDragY = 0;
+  bool _isDraggingSheet = false;
+  double _drawerDragY = 0;
+  bool _isDraggingDrawer = false;
+  bool _showBottomSleepMenu = false;
+  bool _pullingFromScrollTop = false;
+  double _scrollDragStartY = 0;
+
+  final ScrollController _queueScrollController = ScrollController();
+  final ScrollController _lyricsScrollController = ScrollController();
+
+  @override
+  void dispose() {
+    _queueScrollController.dispose();
+    _lyricsScrollController.dispose();
+    super.dispose();
+  }
+
+  void _openMenuDialog(
+    BuildContext context,
+    Track track,
+    List<Playlist> playlists,
+    bool infiniteRadio,
+    SleepTimerMode sleepTimer,
+  ) {
+    final overlayNotifier = ref.read(overlayProvider.notifier);
+    final libraryNotifier = ref.read(libraryProvider.notifier);
+    final playerNotifier = ref.read(playerProvider.notifier);
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0E121B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final currentPlayer = ref.watch(playerProvider);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 36,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.24),
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'ADD TO PLAYLIST',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.0,
+                      color: RiVibeColors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 160),
+                    child: ListView(
+                      shrinkWrap: true,
+                      children: playlists
+                          .map(
+                            (pl) => ListTile(
+                              dense: true,
+                              title: Text(pl.name, style: const TextStyle(fontSize: 13)),
+                              onTap: () {
+                                libraryNotifier.addTrackToPlaylist(pl.id, track);
+                                playerNotifier.showToast('Added to "${pl.name}"');
+                                Navigator.pop(ctx);
+                              },
+                            ),
+                          )
+                          .toList(),
+                    ),
+                  ),
+                  const Divider(color: RiVibeColors.borderSubtle),
+                  SwitchListTile.adaptive(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Autoplay similar',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                    ),
+                    value: currentPlayer.infiniteRadio,
+                    activeTrackColor: RiVibeColors.accent,
+                    onChanged: (val) {
+                      playerNotifier.setInfiniteRadio(val);
+                      setModalState(() {});
+                    },
+                  ),
+                  const Divider(color: RiVibeColors.borderSubtle),
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        Icon(Icons.dark_mode_rounded, size: 15, color: RiVibeColors.accentBright),
+                        SizedBox(width: 6),
+                        Text(
+                          'SLEEP TIMER',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.0,
+                            color: RiVibeColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Row(
+                    children: SleepTimerMode.values.map((mode) {
+                      final selected = currentPlayer.sleepTimerMode == mode;
+                      return Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () {
+                              playerNotifier.setSleepTimer(mode);
+                              Navigator.pop(ctx);
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              decoration: BoxDecoration(
+                                color: selected ? RiVibeColors.accent : RiVibeColors.bgElevated,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                mode.label,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: selected ? Colors.white : RiVibeColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.person_outline_rounded, color: RiVibeColors.accentBright),
+                    title: Text('Know about ${track.artist}', style: const TextStyle(fontSize: 13)),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      overlayNotifier.openArtistInfo(track.artist, track);
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final overlayState = ref.watch(overlayProvider);
+    final playerState = ref.watch(playerProvider);
+    final libraryState = ref.watch(libraryProvider);
+    final playerNotifier = ref.read(playerProvider.notifier);
+    final libraryNotifier = ref.read(libraryProvider.notifier);
+    final overlayNotifier = ref.read(overlayProvider.notifier);
+
+    final track = playerState.currentTrack;
+    if (track == null) return const SizedBox.shrink();
+
+    final isOpen = overlayState.nowPlayingOpen;
+    final expanded = overlayState.nowPlayingExpanded;
+    final activeTab = overlayState.nowPlayingTab;
+    final tint = playerState.activeTint;
+    final screenH = MediaQuery.sizeOf(context).height;
+    final safeTop = MediaQuery.paddingOf(context).top;
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+
+    final liked = libraryState.tasteProfile.likedTrackIds.contains(track.id);
+    final canSeek = playerState.duration.isFinite && playerState.duration > 0;
+    final clampedTime = canSeek ? playerState.currentTime.clamp(0.0, playerState.duration) : 0.0;
+
+    return IgnorePointer(
+      ignoring: !isOpen,
+      child: AnimatedSlide(
+        offset: isOpen ? Offset.zero : const Offset(0, 1),
+        duration: _isDraggingSheet ? Duration.zero : const Duration(milliseconds: 340),
+        curve: Curves.easeOutCubic,
+        child: AnimatedOpacity(
+          opacity: isOpen
+              ? (_isDraggingSheet && _sheetDragY > 0
+                  ? (1.0 - _sheetDragY / 620.0).clamp(0.45, 1.0)
+                  : 1.0)
+              : 0.0,
+          duration: _isDraggingSheet ? Duration.zero : const Duration(milliseconds: 280),
+          child: Transform.translate(
+            offset: Offset(0, _isDraggingSheet ? _sheetDragY : 0),
+            child: Material(
+              color: RiVibeColors.bgCanvas,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // Mobile Full-Bleed Top Hero Artwork + Seamless Album-Synced Lower Background
+                  Positioned.fill(
+                    child: Column(
+                      children: [
+                        SizedBox(
+                          height: screenH * 0.58,
+                          width: double.infinity,
+                          child: ArtworkImage(
+                            src: track.artworkUrl,
+                            youtubeVideoId: track.youtubeVideoId,
+                            fit: BoxFit.cover,
+                          ),
+                        ),
+                        Expanded(child: ColoredBox(color: tint.deepSurface)),
+                      ],
+                    ),
+                  ),
+                  Positioned.fill(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: const [0.0, 0.14, 0.52, 1.0],
+                          colors: [
+                            RiVibeColors.bgCanvas.withValues(alpha: 0.72),
+                            Colors.transparent,
+                            tint.deepSurface,
+                            tint.deepSurface,
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  // Primary Upper Now Playing Controls (Gesture Swipe Down to Close Player)
+                  GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onVerticalDragStart: expanded
+                        ? null
+                        : (_) => setState(() {
+                              _isDraggingSheet = true;
+                              _sheetDragY = 0;
+                            }),
+                    onVerticalDragUpdate: expanded
+                        ? null
+                        : (d) {
+                            if (!_isDraggingSheet) return;
+                            setState(() {
+                              _sheetDragY = (_sheetDragY + d.delta.dy).clamp(0.0, screenH);
+                            });
+                          },
+                    onVerticalDragEnd: expanded
+                        ? null
+                        : (d) {
+                            final v = d.primaryVelocity ?? 0;
+                            final shouldClose = _sheetDragY >= 100 || (v > 520 && _sheetDragY >= 24);
+                            setState(() {
+                              _isDraggingSheet = false;
+                              _sheetDragY = 0;
+                            });
+                            if (shouldClose) overlayNotifier.closeNowPlaying();
+                          },
+                    onVerticalDragCancel: () => setState(() {
+                      _isDraggingSheet = false;
+                      _sheetDragY = 0;
+                    }),
+                    child: Column(
+                      children: [
+                        // Top Floating Bar
+                        Padding(
+                          padding: EdgeInsets.fromLTRB(16, safeTop + 10, 16, 8),
+                          child: Row(
+                            children: [
+                              _FrostedIconButton(
+                                tooltip: 'Close now playing',
+                                icon: Icons.keyboard_arrow_down_rounded,
+                                onTap: overlayNotifier.closeNowPlaying,
+                              ),
+                              Expanded(
+                                child: Center(
+                                  child: Container(
+                                    constraints: const BoxConstraints(maxWidth: 220),
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0x940E121B),
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                                    ),
+                                    child: Text(
+                                      track.album.isNotEmpty ? track.album : 'Now Playing',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: RiVibeColors.textPrimary,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              _FrostedIconButton(
+                                tooltip: 'Playlist options',
+                                icon: Icons.more_horiz_rounded,
+                                badgeActive: playerState.sleepTimerMode != SleepTimerMode.off,
+                                onTap: () => _openMenuDialog(
+                                  context,
+                                  track,
+                                  libraryState.playlists,
+                                  playerState.infiniteRadio,
+                                  playerState.sleepTimerMode,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        const Spacer(),
+
+                        // Title, Artist, Stacked Radio Above Like, Seekbar & Transport
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          'PLAYING FROM · ${(track.album.isNotEmpty ? track.album : 'Single').toUpperCase()}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w600,
+                                            letterSpacing: 1.2,
+                                            color: Color(0xB3F4F5F7),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          track.title,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 23,
+                                            fontWeight: FontWeight.w700,
+                                            height: 1.15,
+                                            color: RiVibeColors.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 3),
+                                        InkWell(
+                                          onTap: () =>
+                                              overlayNotifier.openArtistInfo(track.artist, track),
+                                          child: Text(
+                                            track.artist,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              color: Color(0xD1F4F5F7),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  // Stacked Radio Icon Directly Above Like Heart Button
+                                  Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      _FrostedSquircleButton(
+                                        tooltip: 'Build radio queue from track',
+                                        onTap: () => playerNotifier.startTrackRadio(track),
+                                        child: Icon(
+                                          Icons.radio_rounded,
+                                          size: 20,
+                                          color: tint.accentColor,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      _FrostedSquircleButton(
+                                        tooltip: liked ? 'Unlike track' : 'Like track',
+                                        backgroundColor: liked ? tint.cardBg : null,
+                                        borderColor: liked ? tint.cardBorder : null,
+                                        onTap: () => libraryNotifier.toggleLike(track),
+                                        child: Icon(
+                                          liked
+                                              ? Icons.favorite_rounded
+                                              : Icons.favorite_border_rounded,
+                                          size: 20,
+                                          color: liked ? tint.subtextColor : RiVibeColors.textPrimary,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+
+                              const SizedBox(height: 10),
+
+                              // Album-Synced Seek Slider
+                              SliderTheme(
+                                data: SliderTheme.of(context).copyWith(
+                                  trackHeight: 4.5,
+                                  activeTrackColor: tint.accentColor,
+                                  inactiveTrackColor: Colors.white.withValues(alpha: 0.18),
+                                  thumbColor: tint.accentColor,
+                                  overlayColor: tint.accentColor.withValues(alpha: 0.2),
+                                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+                                  trackShape: const RoundedRectSliderTrackShape(),
+                                ),
+                                child: Slider(
+                                  min: 0,
+                                  max: canSeek ? playerState.duration : 1,
+                                  value: canSeek ? clampedTime : 0,
+                                  onChanged: canSeek ? (val) => playerNotifier.seekTo(val) : null,
+                                ),
+                              ),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    formatDuration(clampedTime),
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: RiVibeColors.textSecondary,
+                                      fontFeatures: [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                  Text(
+                                    canSeek ? formatDuration(playerState.duration) : '0:00',
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      color: RiVibeColors.textSecondary,
+                                      fontFeatures: [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ],
+                              ),
+
+                              const SizedBox(height: 12),
+
+                              // Transport Controls
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  _TransportIconButton(
+                                    tooltip: 'Toggle shuffle',
+                                    icon: Icons.shuffle_rounded,
+                                    active: playerState.shuffle,
+                                    activeBg: tint.cardBg,
+                                    activeBorder: tint.cardBorder,
+                                    activeColor: tint.subtextColor,
+                                    onTap: playerNotifier.toggleShuffle,
+                                  ),
+                                  _TransportIconButton(
+                                    tooltip: 'Previous',
+                                    icon: Icons.skip_previous_rounded,
+                                    size: 28,
+                                    boxSize: 48,
+                                    bgOpacity: 0.08,
+                                    onTap: () => playerNotifier.prevTrack(),
+                                  ),
+                                  InkWell(
+                                    customBorder: const CircleBorder(),
+                                    onTap: () => playerNotifier.togglePlay(),
+                                    child: Container(
+                                      width: 64,
+                                      height: 64,
+                                      decoration: BoxDecoration(
+                                        color: RiVibeColors.textPrimary,
+                                        shape: BoxShape.circle,
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(alpha: 0.45),
+                                            blurRadius: 24,
+                                            offset: const Offset(0, 10),
+                                          ),
+                                        ],
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Icon(
+                                        playerState.isPlaying
+                                            ? Icons.pause_rounded
+                                            : Icons.play_arrow_rounded,
+                                        color: RiVibeColors.bgCanvas,
+                                        size: 32,
+                                      ),
+                                    ),
+                                  ),
+                                  _TransportIconButton(
+                                    tooltip: 'Next',
+                                    icon: Icons.skip_next_rounded,
+                                    size: 28,
+                                    boxSize: 48,
+                                    bgOpacity: 0.08,
+                                    onTap: () => playerNotifier.nextTrack(userSkipped: true),
+                                  ),
+                                  _TransportIconButton(
+                                    tooltip: 'Repeat mode: ${playerState.repeatMode.name}',
+                                    icon: playerState.repeatMode == RepeatMode.one
+                                        ? Icons.repeat_one_rounded
+                                        : Icons.repeat_rounded,
+                                    active: playerState.repeatMode != RepeatMode.off,
+                                    activeBg: tint.cardBg,
+                                    activeBorder: tint.cardBorder,
+                                    activeColor: tint.subtextColor,
+                                    onTap: playerNotifier.cycleRepeatMode,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        const SizedBox(height: 10),
+
+                        // Minimal 3-Action Bottom Bar (Queue · Moon Sleep Timer · Lyrics)
+                        GestureDetector(
+                          onVerticalDragUpdate: (d) {
+                            if (d.delta.dy < -6) {
+                              setState(() => _showBottomSleepMenu = false);
+                              overlayNotifier.setNowPlayingExpanded(true);
+                            }
+                          },
+                          child: Material(
+                            color: tint.deepSurface,
+                            child: Padding(
+                              padding: EdgeInsets.fromLTRB(26, 4, 26, safeBottom + 14),
+                              child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: () {
+                                    setState(() => _showBottomSleepMenu = false);
+                                    overlayNotifier.setNowPlayingTab('queue');
+                                    overlayNotifier.setNowPlayingExpanded(true);
+                                  },
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.queue_music_rounded,
+                                          size: 20,
+                                          color: Color(0xD6F4F5F7),
+                                        ),
+                                        SizedBox(width: 8),
+                                        Text(
+                                          'Queue',
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w500,
+                                            color: Color(0xD6F4F5F7),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: () => setState(
+                                    () => _showBottomSleepMenu = !_showBottomSleepMenu,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          playerState.sleepTimerMode != SleepTimerMode.off
+                                              ? Icons.nightlight_round
+                                              : Icons.dark_mode_outlined,
+                                          size: 20,
+                                          color: playerState.sleepTimerMode != SleepTimerMode.off
+                                              ? tint.subtextColor
+                                              : const Color(0xD6F4F5F7),
+                                        ),
+                                        if (playerState.sleepTimerMode != SleepTimerMode.off) ...[
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            playerState.sleepTimerMode.label,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              color: tint.subtextColor,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(12),
+                                  onTap: () {
+                                    setState(() => _showBottomSleepMenu = false);
+                                    overlayNotifier.setNowPlayingTab('lyrics');
+                                    overlayNotifier.setNowPlayingExpanded(true);
+                                  },
+                                  child: const Padding(
+                                    padding: EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                                    child: Row(
+                                      children: [
+                                        _LyricsBarsIcon(color: Color(0xD6F4F5F7)),
+                                        SizedBox(width: 8),
+                                        Text(
+                                          'Lyrics',
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w500,
+                                            color: Color(0xD6F4F5F7),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Inline Album-Synced Sleep Timer Popover
+                  if (_showBottomSleepMenu && !expanded)
+                    Positioned.fill(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.translucent,
+                        onTap: () => setState(() => _showBottomSleepMenu = false),
+                        child: Align(
+                          alignment: Alignment.bottomCenter,
+                          child: Padding(
+                            padding: EdgeInsets.only(bottom: safeBottom + 66),
+                            child: GestureDetector(
+                              onTap: () {},
+                              child: Container(
+                                width: 224,
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: tint.drawerSurface,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(color: tint.cardBorder),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.62),
+                                      blurRadius: 34,
+                                      offset: const Offset(0, 12),
+                                    ),
+                                  ],
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Text(
+                                      'SLEEP TIMER',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: 1.0,
+                                        color: Color(0x9FF4F5F7),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      children: SleepTimerMode.values.map((mode) {
+                                        final selected = playerState.sleepTimerMode == mode;
+                                        return Expanded(
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                                            child: InkWell(
+                                              borderRadius: BorderRadius.circular(10),
+                                              onTap: () {
+                                                playerNotifier.setSleepTimer(mode);
+                                                setState(() => _showBottomSleepMenu = false);
+                                              },
+                                              child: Container(
+                                                padding: const EdgeInsets.symmetric(vertical: 7),
+                                                decoration: BoxDecoration(
+                                                  color: selected
+                                                      ? tint.cardBg
+                                                      : Colors.white.withValues(alpha: 0.08),
+                                                  borderRadius: BorderRadius.circular(10),
+                                                  border: Border.all(
+                                                    color: selected
+                                                        ? tint.cardBorder
+                                                        : Colors.transparent,
+                                                  ),
+                                                ),
+                                                alignment: Alignment.center,
+                                                child: Text(
+                                                  mode.label,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: selected
+                                                        ? tint.subtextColor
+                                                        : const Color(0xC7F4F5F7),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        );
+                                      }).toList(),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                  // Expanded Queue & Lyrics Bottom Sheet (Smooth 60fps Drag-to-Close from Anywhere in Header or ScrollTop=0)
+                  Positioned(
+                    top: safeTop + 48,
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: IgnorePointer(
+                      ignoring: !expanded,
+                      child: AnimatedSlide(
+                        offset: expanded ? Offset.zero : const Offset(0, 1),
+                        duration:
+                            _isDraggingDrawer ? Duration.zero : const Duration(milliseconds: 310),
+                        curve: Curves.easeOutCubic,
+                        child: AnimatedOpacity(
+                          opacity: expanded ? 1.0 : 0.0,
+                          duration:
+                              _isDraggingDrawer ? Duration.zero : const Duration(milliseconds: 220),
+                          child: Transform.translate(
+                            offset: Offset(0, _isDraggingDrawer ? _drawerDragY : 0),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: tint.drawerSurface,
+                                borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+                                border: Border(top: BorderSide(color: tint.cardBorder)),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.65),
+                                    blurRadius: 40,
+                                    offset: const Offset(0, -14),
+                                  ),
+                                ],
+                              ),
+                              padding: EdgeInsets.only(bottom: safeBottom),
+                              child: Column(
+                                children: [
+                                  // Entire Header Block Supports Smooth Vertical Drag Down to Dismiss
+                                  GestureDetector(
+                                    behavior: HitTestBehavior.opaque,
+                                    onVerticalDragStart: (_) => setState(() {
+                                      _isDraggingDrawer = true;
+                                      _drawerDragY = 0;
+                                    }),
+                                    onVerticalDragUpdate: (d) => setState(() {
+                                      _drawerDragY = (_drawerDragY + d.delta.dy).clamp(0.0, screenH);
+                                    }),
+                                    onVerticalDragEnd: (d) {
+                                      final v = d.primaryVelocity ?? 0;
+                                      final close = _drawerDragY >= 72 || (v > 450 && _drawerDragY >= 20);
+                                      setState(() {
+                                        _isDraggingDrawer = false;
+                                        _drawerDragY = 0;
+                                      });
+                                      if (close) overlayNotifier.setNowPlayingExpanded(false);
+                                    },
+                                    onVerticalDragCancel: () => setState(() {
+                                      _isDraggingDrawer = false;
+                                      _drawerDragY = 0;
+                                    }),
+                                    child: Column(
+                                      children: [
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 10, bottom: 6),
+                                          child: Container(
+                                            width: 38,
+                                            height: 4,
+                                            decoration: BoxDecoration(
+                                              color: Colors.white.withValues(alpha: 0.30),
+                                              borderRadius: BorderRadius.circular(2),
+                                            ),
+                                          ),
+                                        ),
+                                        Padding(
+                                          padding: const EdgeInsets.fromLTRB(16, 2, 12, 10),
+                                          child: Row(
+                                            children: [
+                                              Expanded(
+                                                child: SingleChildScrollView(
+                                                  scrollDirection: Axis.horizontal,
+                                                  child: Row(
+                                                    children: [
+                                                      _DrawerTabPill(
+                                                        icon: Icons.queue_music_rounded,
+                                                        label: 'Up Next (${playerState.queue.length})',
+                                                        selected: activeTab == 'queue',
+                                                        onTap: () => overlayNotifier
+                                                            .setNowPlayingTab('queue'),
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      _DrawerTabPill(
+                                                        icon: Icons.mic_rounded,
+                                                        label: 'Lyrics',
+                                                        selected: activeTab == 'lyrics',
+                                                        onTap: () => overlayNotifier
+                                                            .setNowPlayingTab('lyrics'),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              if (activeTab == 'queue' && playerState.queue.length > 1)
+                                                TextButton.icon(
+                                                  onPressed: playerNotifier.clearUpcomingQueue,
+                                                  style: TextButton.styleFrom(
+                                                    padding: const EdgeInsets.symmetric(
+                                                      horizontal: 10,
+                                                      vertical: 6,
+                                                    ),
+                                                    minimumSize: Size.zero,
+                                                    backgroundColor:
+                                                        Colors.white.withValues(alpha: 0.06),
+                                                    shape: RoundedRectangleBorder(
+                                                      borderRadius: BorderRadius.circular(10),
+                                                    ),
+                                                  ),
+                                                  icon: const Icon(
+                                                    Icons.delete_outline_rounded,
+                                                    size: 14,
+                                                    color: RiVibeColors.textSecondary,
+                                                  ),
+                                                  label: const Text(
+                                                    'Clear',
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      color: RiVibeColors.textSecondary,
+                                                    ),
+                                                  ),
+                                                ),
+                                              const SizedBox(width: 6),
+                                              IconButton(
+                                                tooltip: 'Minimize panel',
+                                                visualDensity: VisualDensity.compact,
+                                                onPressed: () =>
+                                                    overlayNotifier.setNowPlayingExpanded(false),
+                                                style: IconButton.styleFrom(
+                                                  backgroundColor:
+                                                      Colors.white.withValues(alpha: 0.06),
+                                                ),
+                                                icon: const Icon(
+                                                  Icons.keyboard_arrow_down_rounded,
+                                                  size: 20,
+                                                  color: RiVibeColors.textSecondary,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const Divider(height: 1, color: RiVibeColors.borderSubtle),
+                                      ],
+                                    ),
+                                  ),
+
+                                  // Scrollable Body with Native Pull-Down-to-Close from ScrollTop == 0
+                                  Expanded(
+                                    child: Listener(
+                                      onPointerDown: (ev) {
+                                        final controller = activeTab == 'queue'
+                                            ? _queueScrollController
+                                            : _lyricsScrollController;
+                                        if (!controller.hasClients || controller.offset <= 2) {
+                                          _pullingFromScrollTop = true;
+                                          _scrollDragStartY = ev.position.dy;
+                                        } else {
+                                          _pullingFromScrollTop = false;
+                                        }
+                                      },
+                                      onPointerMove: (ev) {
+                                        if (!_pullingFromScrollTop) return;
+                                        final dy = ev.position.dy - _scrollDragStartY;
+                                        if (!_isDraggingDrawer) {
+                                          final controller = activeTab == 'queue'
+                                              ? _queueScrollController
+                                              : _lyricsScrollController;
+                                          if (controller.hasClients && controller.offset > 2) {
+                                            _pullingFromScrollTop = false;
+                                            return;
+                                          }
+                                          if (dy > 14) {
+                                            setState(() {
+                                              _isDraggingDrawer = true;
+                                              _drawerDragY = dy;
+                                            });
+                                          } else if (dy < -6) {
+                                            _pullingFromScrollTop = false;
+                                          }
+                                        } else {
+                                          setState(() {
+                                            _drawerDragY = dy.clamp(0.0, screenH);
+                                          });
+                                        }
+                                      },
+                                      onPointerUp: (_) {
+                                        _pullingFromScrollTop = false;
+                                        if (_isDraggingDrawer) {
+                                          final shouldClose = _drawerDragY >= 72;
+                                          setState(() {
+                                            _isDraggingDrawer = false;
+                                            _drawerDragY = 0;
+                                          });
+                                          if (shouldClose) {
+                                            overlayNotifier.setNowPlayingExpanded(false);
+                                          }
+                                        }
+                                      },
+                                      onPointerCancel: (_) {
+                                        _pullingFromScrollTop = false;
+                                        if (_isDraggingDrawer) {
+                                          setState(() {
+                                            _isDraggingDrawer = false;
+                                            _drawerDragY = 0;
+                                          });
+                                        }
+                                      },
+                                      child: AnimatedSwitcher(
+                                        duration: const Duration(milliseconds: 220),
+                                        child: activeTab == 'queue'
+                                            ? QueueList(
+                                                key: const ValueKey('queue-tab'),
+                                                scrollController: _queueScrollController,
+                                              )
+                                            : _LyricsBody(
+                                                key: const ValueKey('lyrics-tab'),
+                                                scrollController: _lyricsScrollController,
+                                                lyrics: playerState.lyrics,
+                                                isLoading: playerState.isLoadingLyrics,
+                                                currentTime: playerState.currentTime,
+                                                onSeek: playerNotifier.seekTo,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LyricsBody extends StatelessWidget {
+  const _LyricsBody({
+    super.key,
+    required this.scrollController,
+    required this.lyrics,
+    required this.isLoading,
+    required this.currentTime,
+    required this.onSeek,
+  });
+
+  final ScrollController scrollController;
+  final LyricsResult? lyrics;
+  final bool isLoading;
+  final double currentTime;
+  final void Function(double seconds) onSeek;
+
+  @override
+  Widget build(BuildContext context) {
+    if (isLoading) {
+      return const Center(
+        child: Text(
+          'Loading lyrics...',
+          style: TextStyle(fontSize: 13, color: RiVibeColors.textSecondary),
+        ),
+      );
+    }
+    final synced = lyrics?.syncedLines;
+    if (synced != null && synced.isNotEmpty) {
+      var activeIdx = -1;
+      for (var i = 0; i < synced.length; i++) {
+        if (currentTime + 0.2 >= synced[i].timeSec) {
+          activeIdx = i;
+        } else {
+          break;
+        }
+      }
+      return ListView.builder(
+        controller: scrollController,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+        itemCount: synced.length,
+        itemBuilder: (_, idx) {
+          final line = synced[idx];
+          final active = idx == activeIdx;
+          return InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => onSeek(line.timeSec),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: active ? RiVibeColors.accent.withValues(alpha: 0.16) : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                line.text,
+                style: TextStyle(
+                  fontSize: active ? 16 : 14,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  color: active ? const Color(0xFFC4B5FD) : const Color(0x85F4F5F7),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+    }
+
+    return ListView(
+      controller: scrollController,
+      padding: const EdgeInsets.all(20),
+      children: [
+        Text(
+          lyrics?.lyrics ?? 'Lyrics are not available for this track right now.',
+          style: const TextStyle(fontSize: 14, height: 1.65, color: Color(0xD6F4F5F7)),
+        ),
+      ],
+    );
+  }
+}
+
+class _DrawerTabPill extends StatelessWidget {
+  const _DrawerTabPill({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? RiVibeColors.accent : Colors.white.withValues(alpha: 0.06),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: selected ? Colors.white : RiVibeColors.textSecondary),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: selected ? Colors.white : RiVibeColors.textSecondary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FrostedIconButton extends StatelessWidget {
+  const _FrostedIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.badgeActive = false,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onTap;
+  final bool badgeActive;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Stack(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: const Color(0x940E121B),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+              ),
+              alignment: Alignment.center,
+              child: Icon(icon, size: 22, color: RiVibeColors.textPrimary),
+            ),
+            if (badgeActive)
+              Positioned(
+                top: 9,
+                right: 9,
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: const BoxDecoration(
+                    color: RiVibeColors.accentBright,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FrostedSquircleButton extends StatelessWidget {
+  const _FrostedSquircleButton({
+    required this.tooltip,
+    required this.onTap,
+    required this.child,
+    this.backgroundColor,
+    this.borderColor,
+  });
+
+  final String tooltip;
+  final VoidCallback onTap;
+  final Widget child;
+  final Color? backgroundColor;
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Container(
+          width: 44,
+          height: 44,
+          decoration: BoxDecoration(
+            color: backgroundColor ?? const Color(0x990E121B),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: borderColor ?? Colors.white.withValues(alpha: 0.16)),
+          ),
+          alignment: Alignment.center,
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _TransportIconButton extends StatelessWidget {
+  const _TransportIconButton({
+    required this.tooltip,
+    required this.icon,
+    required this.onTap,
+    this.size = 19,
+    this.boxSize = 44,
+    this.bgOpacity = 0.06,
+    this.active = false,
+    this.activeBg,
+    this.activeBorder,
+    this.activeColor,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onTap;
+  final double size;
+  final double boxSize;
+  final double bgOpacity;
+  final bool active;
+  final Color? activeBg;
+  final Color? activeBorder;
+  final Color? activeColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Container(
+          width: boxSize,
+          height: boxSize,
+          decoration: BoxDecoration(
+            color: active
+                ? (activeBg ?? RiVibeColors.accent.withValues(alpha: 0.22))
+                : Colors.white.withValues(alpha: bgOpacity),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: active ? (activeBorder ?? Colors.transparent) : Colors.transparent,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            icon,
+            size: size,
+            color: active ? (activeColor ?? const Color(0xFFC4B5FD)) : RiVibeColors.textPrimary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LyricsBarsIcon extends StatelessWidget {
+  const _LyricsBarsIcon({required this.color});
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: const Size(18, 18),
+      painter: _LyricsBarsPainter(color),
+    );
+  }
+}
+
+class _LyricsBarsPainter extends CustomPainter {
+  const _LyricsBarsPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 1.9
+      ..strokeCap = StrokeCap.round;
+    void bar(double yFrac, double widthFrac) {
+      final y = size.height * yFrac;
+      final pad = (size.width * (1 - widthFrac)) / 2;
+      canvas.drawLine(Offset(pad, y), Offset(size.width - pad, y), paint);
+    }
+
+    bar(0.24, 0.42);
+    bar(0.41, 0.78);
+    bar(0.58, 0.56);
+    bar(0.76, 0.28);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LyricsBarsPainter oldDelegate) => oldDelegate.color != color;
+}

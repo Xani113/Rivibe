@@ -1,11 +1,11 @@
-name: RiVibe CI, PWA Deploy & Android APK Release
+name: RiVibe Flutter CI & Android APK Build
 
 on:
   push:
-    branches: [main]
-    tags: ['v*']
+    branches: [flutter-app]
+    tags: ['flutter-v*']
   pull_request:
-    branches: [main]
+    branches: [flutter-app]
   workflow_dispatch:
 
 concurrency:
@@ -14,52 +14,45 @@ concurrency:
 
 permissions:
   contents: write
-  pages: write
-  id-token: write
 
 jobs:
-  verify-web:
-    name: Lint, Typecheck, Test & Build
+  verify-flutter:
+    name: Analyze, Test & Verify Backend
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: |
-            package-lock.json
-            backend/package-lock.json
-      - run: npm ci --prefer-offline --no-audit --no-fund
+          cache-dependency-path: backend/package-lock.json
       - run: npm --prefix backend ci --prefer-offline --no-audit --no-fund
-      - run: npm run lint
-      - run: npm run typecheck
-      - run: npm test
-      - run: npm run build
-        env:
-          VITE_BASE_PATH: /${{ github.event.repository.name }}/
-          VITE_GITHUB_REPO_URL: https://github.com/${{ github.repository }}
+      - run: npm --prefix backend run typecheck
       - run: npm --prefix backend run build
-      - name: Upload GitHub Pages artifact
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        uses: actions/upload-pages-artifact@v5
-        with:
-          path: dist/
 
   build-android-apk:
-    name: Build Android APK (Capacitor)
+    name: Build Android APK (Flutter + Media3)
+    needs: [verify-flutter]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.50.1'
+          cache: true
       - name: Set up Android SDK (use pre-installed runner SDK)
         run: |
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> $GITHUB_ENV
@@ -73,51 +66,34 @@ jobs:
           gradle-home-cache-cleanup: true
       - name: Make gradlew executable
         run: chmod +x android/gradlew
-      - run: npm ci --prefer-offline --no-audit --no-fund
-      - run: npx vite build
-        env:
-          VITE_GITHUB_REPO_URL: https://github.com/${{ github.repository }}
-      - run: npx cap sync android
-      - name: Run Android Unit Tests & Build Debug APK
+      - run: flutter pub get
+      - run: flutter build apk --debug
+      - name: Run Android Native Unit Tests
         working-directory: android
-        run: ./gradlew testDebugUnitTest assembleDebug --parallel --build-cache
+        run: ./gradlew testDebugUnitTest --parallel --build-cache
       - name: Rename APK Artifact
         run: |
           mkdir -p release-apk
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/rivibe-android.apk
+          cp build/app/outputs/flutter-apk/app-debug.apk release-apk/rivibe-android-flutter.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: rivibe-android-apk
-          path: release-apk/rivibe-android.apk
+          name: rivibe-android-flutter-apk
+          path: release-apk/rivibe-android-flutter.apk
 
-  publish-release:
-    name: Publish GitHub Release APK
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
-    needs: [verify-web, build-android-apk]
+  publish-preview-release:
+    name: Publish Flutter Preview APK
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
+    needs: [build-android-apk]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: rivibe-android-apk
+          name: rivibe-android-flutter-apk
           path: release-apk/
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
-          name: ${{ github.ref_type == 'tag' && format('RiVibe {0}', github.ref_name) || 'RiVibe Latest Android APK' }}
-          body: ${{ github.ref_type != 'tag' && format('Automated Android APK build from `{0}` (`{1}`). Download `rivibe-android.apk` below to install on Android.', github.ref_name, github.sha) || '' }}
-          generate_release_notes: ${{ github.ref_type == 'tag' }}
-          make_latest: 'true'
-          files: release-apk/rivibe-android.apk
-
-  deploy-pages:
-    name: Deploy Chrome-Installable PWA to GitHub Pages
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    needs: verify-web
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/configure-pages@v6
-      - id: deployment
-        uses: actions/deploy-pages@v5
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'flutter-preview' }}
+          name: ${{ github.ref_type == 'tag' && format('RiVibe {0}', github.ref_name) || 'RiVibe Flutter Preview APK' }}
+          prerelease: ${{ github.ref_type != 'tag' }}
+          make_latest: 'false'
+          files: release-apk/rivibe-android-flutter.apk

@@ -1,0 +1,309 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/format_utils.dart';
+import '../core/theme.dart';
+import '../state/library_provider.dart';
+import '../state/overlay_provider.dart';
+import '../state/player_provider.dart';
+import 'artwork_image.dart';
+
+class TrackActionSheet extends ConsumerStatefulWidget {
+  const TrackActionSheet({super.key, required this.target});
+  final TrackMenuTarget target;
+
+  @override
+  ConsumerState<TrackActionSheet> createState() => _TrackActionSheetState();
+}
+
+class _TrackActionSheetState extends ConsumerState<TrackActionSheet> {
+  bool _showPlaylists = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final target = widget.target;
+    final track = target.track;
+    final playerState = ref.watch(playerProvider);
+    final libraryState = ref.watch(libraryProvider);
+    final playerNotifier = ref.read(playerProvider.notifier);
+    final libraryNotifier = ref.read(libraryProvider.notifier);
+    final overlayNotifier = ref.read(overlayProvider.notifier);
+
+    final q = playerState.queue;
+    final matchedIdx = (target.queueIndex != null &&
+            target.queueIndex! >= 0 &&
+            target.queueIndex! < q.length &&
+            q[target.queueIndex!].id == track.id)
+        ? target.queueIndex!
+        : q.indexWhere((item) => item.id == track.id);
+    final inQueue = matchedIdx >= 0;
+
+    return GestureDetector(
+      onTap: overlayNotifier.closeTrackMenu,
+      child: Material(
+        color: Colors.black.withValues(alpha: 0.65),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: GestureDetector(
+            onTap: () {},
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: 460,
+                maxHeight: MediaQuery.sizeOf(context).height * 0.78,
+              ),
+              child: Material(
+                color: const Color(0xFF0E121B),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Container(
+                  width: double.infinity,
+                  decoration: BoxDecoration(
+                    border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.12))),
+                  ),
+                  padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 10),
+                  child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.24),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+                    child: Row(
+                      children: [
+                        ArtworkImage(
+                          src: track.artworkUrl,
+                          youtubeVideoId: track.youtubeVideoId,
+                          width: 46,
+                          height: 46,
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                track.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: RiVibeColors.textPrimary,
+                                ),
+                              ),
+                              Text(
+                                '${track.artist} · ${formatDuration(track.durationSec.toDouble())}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Close track menu',
+                          onPressed: overlayNotifier.closeTrackMenu,
+                          icon: const Icon(Icons.close_rounded, color: RiVibeColors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1, color: RiVibeColors.borderSubtle),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(8),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _MenuItem(
+                            icon: Icons.play_arrow_rounded,
+                            label: 'Play Now',
+                            onTap: () {
+                              if (target.queueIndex != null && inQueue) {
+                                playerNotifier.playQueueIndex(matchedIdx);
+                              } else if (target.onPlayOverride != null) {
+                                target.onPlayOverride!(track);
+                              } else {
+                                playerNotifier.playTrack(track, appendSimilar: true);
+                              }
+                              overlayNotifier.closeTrackMenu();
+                            },
+                          ),
+                          _MenuItem(
+                            icon: Icons.playlist_play_rounded,
+                            label: 'Play Next',
+                            onTap: () {
+                              playerNotifier.playNext(track);
+                              overlayNotifier.closeTrackMenu();
+                            },
+                          ),
+                          _MenuItem(
+                            icon: Icons.playlist_add_rounded,
+                            label: 'Add to Queue',
+                            onTap: () {
+                              playerNotifier.addToQueue(track);
+                              overlayNotifier.closeTrackMenu();
+                            },
+                          ),
+                          if (inQueue)
+                            _MenuItem(
+                              icon: Icons.delete_outline_rounded,
+                              label: 'Remove from Queue',
+                              color: RiVibeColors.coral,
+                              onTap: () {
+                                playerNotifier.removeFromQueue(matchedIdx);
+                                overlayNotifier.closeTrackMenu();
+                              },
+                            ),
+                          if (target.queueIndex != null && inQueue)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: matchedIdx == 0
+                                          ? null
+                                          : () {
+                                              playerNotifier.moveQueueItem(matchedIdx, matchedIdx - 1);
+                                              overlayNotifier.closeTrackMenu();
+                                            },
+                                      icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 16),
+                                      label: const Text('Move Up', style: TextStyle(fontSize: 12)),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: matchedIdx >= q.length - 1
+                                          ? null
+                                          : () {
+                                              playerNotifier.moveQueueItem(matchedIdx, matchedIdx + 1);
+                                              overlayNotifier.closeTrackMenu();
+                                            },
+                                      icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 16),
+                                      label: const Text('Move Down', style: TextStyle(fontSize: 12)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          const Divider(height: 12, color: RiVibeColors.borderSubtle),
+                          _MenuItem(
+                            icon: Icons.person_outline_rounded,
+                            label: 'Know About Artist',
+                            onTap: () => overlayNotifier.openArtistInfo(track.artist, track),
+                          ),
+                          _MenuItem(
+                            icon: Icons.radio_rounded,
+                            label: 'Start Song Radio',
+                            onTap: () {
+                              playerNotifier.startTrackRadio(track);
+                              overlayNotifier.closeTrackMenu();
+                            },
+                          ),
+                          _MenuItem(
+                            icon: Icons.create_new_folder_outlined,
+                            label: 'Add to Playlist',
+                            trailing: Icon(
+                              _showPlaylists
+                                  ? Icons.keyboard_arrow_down_rounded
+                                  : Icons.chevron_right_rounded,
+                              size: 18,
+                              color: RiVibeColors.textSecondary,
+                            ),
+                            onTap: () => setState(() => _showPlaylists = !_showPlaylists),
+                          ),
+                          if (_showPlaylists)
+                            Padding(
+                              padding: const EdgeInsets.only(left: 14, right: 6, bottom: 4),
+                              child: Column(
+                                children: libraryState.playlists
+                                    .map(
+                                      (pl) => ListTile(
+                                        dense: true,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(10),
+                                        ),
+                                        title: Text(
+                                          pl.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(fontSize: 12.5),
+                                        ),
+                                        onTap: () {
+                                          libraryNotifier.addTrackToPlaylist(pl.id, track);
+                                          playerNotifier.showToast('Added to "${pl.name}"');
+                                          overlayNotifier.closeTrackMenu();
+                                        },
+                                      ),
+                                    )
+                                    .toList(),
+                              ),
+                            ),
+                          if (target.onRemoveFromPlaylist != null)
+                            _MenuItem(
+                              icon: Icons.remove_circle_outline_rounded,
+                              label: 'Remove from Playlist',
+                              color: RiVibeColors.coral,
+                              onTap: () {
+                                target.onRemoveFromPlaylist!(track.id);
+                                overlayNotifier.closeTrackMenu();
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
+  }
+}
+
+class _MenuItem extends StatelessWidget {
+  const _MenuItem({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.color,
+    this.trailing,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final Color? color;
+  final Widget? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final textColor = color ?? RiVibeColors.textPrimary;
+    return ListTile(
+      dense: true,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      leading: Icon(icon, size: 20, color: color ?? RiVibeColors.accentBright),
+      title: Text(
+        label,
+        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500, color: textColor),
+      ),
+      trailing: trailing,
+      onTap: onTap,
+    );
+  }
+}

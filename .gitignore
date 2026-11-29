@@ -1,41 +1,44 @@
-# Dependencies
-node_modules/
-.pnp
-.pnp.js
+# Miscellaneous
+*.class
+*.log
+*.pyc
+*.swp
+.DS_Store
+.atom/
+.build/
+.buildlog/
+.history
+.svn/
+.swiftpm/
+migrate_working_dir/
 
-# Build artifacts
-dist/
-dev-dist/
-dist-ssr/
-coverage/
-*.local
-*.tsbuildinfo
-android/app/src/main/assets/public/
+# IntelliJ / Android Studio / VS Code
+*.iml
+*.ipr
+*.iws
+.idea/
+
+# Flutter / Dart / Pub
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+/coverage/
+app.*.symbols
+app.*.map.json
+/android/app/debug
+/android/app/profile
+/android/app/release
+.widget_preview/
+
+# Residual Node/Backend build & local database artifacts
+node_modules/
+backend/node_modules/
 backend/.next/
 backend/data/
-*.sqlite
-*.sqlite-wal
-*.sqlite-shm
-
-# Environment secrets
+backend/tsconfig.tsbuildinfo
 .env
-.env.local
-.env.*.local
-*.pem
-*.key
-
-# Android / Capacitor generated binaries & local SDK files
-android/.gradle/
-android/app/build/
-android/build/
-android/local.properties
-*.apk
-*.aab
-*.keystore
-*.jks
-
-# OS & Editor
-.DS_Store
-Thumbs.db
-.vscode/settings.json
-*.log

@@ -1,37 +1,43 @@
-# RiVibe
+# RiVibe (Flutter Edition)
 
-> Fast, distraction-free music player with keyless native YouTube Music streaming (Android), browser YouTube/Audius fallback, full queue management, synced lyrics, and playlists.
+**RiVibe** is an Obsidian-dark music discovery, streaming, queue-radio, and synced-lyrics player built with **Flutter + Riverpod** and powered on Android by a native **Media3 + Innertube + NewPipeExtractor** playback engine.
 
-## Key Features
-- **Velune-Grade Core Workflow (Home · Search · Library · Queue):**
-  - **Home:** Mood filter chips, Quick Picks, Keep Listening strip, and Ready to Stream cards.
-  - **Search:** Instant search across native YouTube Music Innertube (Android APK), YouTube IFrame / Audius / iTunes (Web/PWA), plus saved Recent Searches.
-  - **Library:** Playlists (create, delete, add/remove tracks, Play All / Queue All), Liked Songs, and Play History.
-  - **Playback Queue & Up Next:** **Add to Queue**, **Play Next**, **Remove from Queue**, reorder items, **Clear Queue**, **Shuffle**, **Repeat (`Off` / `All` / `One`)**, and Autoplay Radio.
-  - **Now Playing Studio:** Ambient cover backdrop, time-synced LRC lyrics (LRCLIB) with tap-to-seek + Lyrics.ovh fallback, and inline Up Next management.
-- **Native Android Streaming (`android/`):**
-  - Keyless YouTube Music Innertube + NewPipeExtractor + Media3 ExoPlayer foreground playback service with lock-screen MediaSession controls.
-- **Obsidian Slate & Electric Mint UI:**
-  - Full-bleed desktop sidebar + docked player bar, portrait mobile 3-tab shell, and side-wise landscape rail adaptation.
-- **Installable PWA & GitHub APK Releases:**
-  - Automated CI builds and publishes the Chrome-installable PWA to GitHub Pages and builds `rivibe-android.apk`.
+> **Branch note:** This `flutter-app` branch contains the native Flutter (Dart) rewrite of RiVibe while keeping the original React + Capacitor app preserved on [`main`](../../tree/main).
 
-## Quick Start
-1. Install dependencies:
-   ```bash
-   npm install
-   npm --prefix backend install
-   ```
-2. Start **both** Vite frontend (`:5173`) and optional Next.js backend (`:3001`):
-   ```bash
-   npm run dev
-   ```
+## Features
 
-## Verification Commands
+- **Obsidian Dark + Studio Iris UI**: Full-bleed dark `#090B10` chrome with `RiVibe` signature header, floating Mini-Player, album-artwork dominant tint sampling, and full-screen Now Playing canvas (`Radio` stacked above `Like`, queue-synced Shuffle & Repeat, Autoplay in `⋯`).
+- **Swipe-Interactive Queue & Lyrics Drawer**: Minimal `Queue · Sleep Timer · Lyrics` quick bar (with album-synced Sleep Timer popover), smooth header/top-scroll drag gestures, long-press drag reordering (`Up Next`), Live Lyrics lookup (`LRCLIB` / `lyrics.ovh`), and **Know About Artist** modal with multi-artist tab splitting.
+- **On-Device Recommendation Engine (`vibe_engine.dart`)**: Local-first taste profiling (`Likes`, `Skips`, `Plays`, genre/mood affinities) generating 40+ track Radio sessions with no server tracking required.
+- **Native Android Audio Engine (`com.rivibe.app.nativeaudio`)**: Background playback via Android Media3 (`RiVibePlaybackService`), `YouTube Music` Innertube search/suggestions, direct audio stream resolution via `NewPipeExtractor` + `PoTokenGenerator`, lock-screen notification controls, and `MethodChannel` / `EventChannel` state sync.
+- **6-Layer Android Back Stack**: Dismisses open menus/modals -> collapses Queue/Lyrics drawer -> collapses Now Playing -> unfocuses Search -> exits playlist/tabs back to Home -> double-back to minimize while keeping background audio alive.
+
+## Project Structure
+
+- `lib/main.dart`, `lib/app.dart` — App bootstrap, Riverpod `ProviderScope`, obsidian navigation shell, floating Mini-Player, and layered `PopScope` handler
+- `lib/core/` — Theme tokens, format helpers, dominant artwork tint extraction (`dart:ui` pixel sampler)
+- `lib/models/`, `lib/engine/` — Immutable music domain models and on-device `vibe_engine` scoring + radio builder
+- `lib/services/` — Method/EventChannel audio bridge, SharedPreferences persistence, multi-provider search/lyrics APIs, curated seed catalog
+- `lib/state/` — Riverpod `LibraryNotifier`, `PlayerNotifier`, and `OverlayNotifier`
+- `lib/screens/`, `lib/widgets/` — Home, Search, Library (heart-shaped Liked Songs icon), Settings, Mini-Player, Now Playing, Reorderable Queue, Track Action Sheet, Know About Artist
+- `android/app/src/main/java/com/rivibe/app/` — `MainActivity` + `RiVibeFlutterAudioBridge` + Media3/Innertube/NewPipe Java audio engine
+- `backend/` — Optional Next.js companion metadata/sync service
+
+## Development
+
 ```bash
-npm run lint       # ESLint check
-npm run typecheck  # Strict TypeScript check (frontend + Next.js backend)
-npm test           # Vitest frontend (RTL + MSW + axe-core) & backend tests
-npm run build      # Production Vite + PWA bundle
-npm run build:all  # Production PWA + Next.js backend build
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --debug
 ```
+
+To run Android native unit tests (`InnertubeJsonParserTest`):
+
+```bash
+cd android && ./gradlew testDebugUnitTest
+```
+
+## License
+
+RiVibe is licensed under the **GNU General Public License v3.0 or later** (`GPL-3.0-or-later`). See [LICENSE](LICENSE) for the full license text.

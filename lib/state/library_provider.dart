@@ -1,0 +1,316 @@
+import 'dart:async';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/format_utils.dart';
+import '../engine/vibe_engine.dart';
+import '../models/music_models.dart';
+import '../services/music_apis.dart';
+import '../services/storage_service.dart';
+import 'app_providers.dart';
+
+@immutable
+class LibraryState {
+  const LibraryState({
+    required this.tasteProfile,
+    required this.apiVault,
+    required this.playlists,
+    required this.catalog,
+    required this.recentSearches,
+    required this.activeMood,
+    required this.searchQuery,
+    required this.searchResults,
+    required this.isSearching,
+    required this.isLoadingCatalog,
+  });
+
+  final TasteProfile tasteProfile;
+  final ApiVault apiVault;
+  final List<Playlist> playlists;
+  final List<Track> catalog;
+  final List<String> recentSearches;
+  final MoodId activeMood;
+  final String searchQuery;
+  final List<Track> searchResults;
+  final bool isSearching;
+  final bool isLoadingCatalog;
+
+  LibraryState copyWith({
+    TasteProfile? tasteProfile,
+    ApiVault? apiVault,
+    List<Playlist>? playlists,
+    List<Track>? catalog,
+    List<String>? recentSearches,
+    MoodId? activeMood,
+    String? searchQuery,
+    List<Track>? searchResults,
+    bool? isSearching,
+    bool? isLoadingCatalog,
+  }) {
+    return LibraryState(
+      tasteProfile: tasteProfile ?? this.tasteProfile,
+      apiVault: apiVault ?? this.apiVault,
+      playlists: playlists ?? this.playlists,
+      catalog: catalog ?? this.catalog,
+      recentSearches: recentSearches ?? this.recentSearches,
+      activeMood: activeMood ?? this.activeMood,
+      searchQuery: searchQuery ?? this.searchQuery,
+      searchResults: searchResults ?? this.searchResults,
+      isSearching: isSearching ?? this.isSearching,
+      isLoadingCatalog: isLoadingCatalog ?? this.isLoadingCatalog,
+    );
+  }
+
+  List<Track> get homeTracks {
+    final playable = catalog
+        .where((t) => t.source != MusicProviderId.seed && t.streamType != StreamType.none)
+        .toList();
+    final pool = playable.isNotEmpty ? playable : catalog;
+    return rankRecommendations(
+      pool,
+      tasteProfile,
+      limit: 24,
+      maxPerArtist: 3,
+      moodFilter: activeMood,
+    ).map((s) => s.track).toList();
+  }
+
+  List<Track> get likedTracks {
+    final map = {for (final t in catalog) t.id: t};
+    return tasteProfile.likedTrackIds.map((id) => map[id]).whereType<Track>().toList();
+  }
+
+  List<Track> get recentTracks {
+    final map = {for (final t in catalog) t.id: t};
+    return tasteProfile.recentTrackIds.map((id) => map[id]).whereType<Track>().toList();
+  }
+}
+
+class LibraryNotifier extends Notifier<LibraryState> {
+  StorageService get _storage => ref.read(storageServiceProvider);
+  MusicApiService get _api => ref.read(musicApiServiceProvider);
+
+  Timer? _searchDebounce;
+  int _searchRequestSeq = 0;
+
+  @override
+  LibraryState build() {
+    ref.onDispose(() => _searchDebounce?.cancel());
+
+    final taste = _storage.loadTasteProfile();
+    final vault = _storage.loadApiVault();
+    final playlists = _storage.loadPlaylists();
+    final catalog = _storage.loadSavedTracks();
+    final recentSearches = _storage.loadRecentSearches();
+
+    Future.microtask(() => loadDiscovery(taste.preferredMood));
+
+    return LibraryState(
+      tasteProfile: taste,
+      apiVault: vault,
+      playlists: playlists,
+      catalog: catalog,
+      recentSearches: recentSearches,
+      activeMood: taste.preferredMood,
+      searchQuery: '',
+      searchResults: const [],
+      isSearching: false,
+      isLoadingCatalog: true,
+    );
+  }
+
+  List<Track> _mergeTracks(List<Track> existing, List<Track> incoming) {
+    int rank(Track t) => switch (t.streamType) {
+          StreamType.full => 3,
+          StreamType.youtube => 2,
+          StreamType.preview => 1,
+          StreamType.none => 0,
+        };
+
+    final map = <String, Track>{};
+    for (final t in incoming) {
+      if (t.streamType != StreamType.none) {
+        map[t.id] = t;
+      }
+    }
+    for (final t in existing) {
+      map.putIfAbsent(t.id, () => t);
+    }
+    for (final t in incoming) {
+      final prev = map[t.id];
+      if (prev == null ||
+          ((prev.audioUrl == null || prev.audioUrl!.isEmpty) &&
+              (prev.youtubeVideoId == null || prev.youtubeVideoId!.isEmpty) &&
+              ((t.audioUrl?.isNotEmpty ?? false) || (t.youtubeVideoId?.isNotEmpty ?? false)))) {
+        map[t.id] = t;
+      }
+    }
+
+    final merged = map.values.toList();
+    merged.sort((a, b) {
+      final aLive = a.source != MusicProviderId.seed ? rank(a) : -1;
+      final bLive = b.source != MusicProviderId.seed ? rank(b) : -1;
+      return bLive.compareTo(aLive);
+    });
+    return merged;
+  }
+
+  void registerTracks(List<Track> incoming) {
+    if (incoming.isEmpty) return;
+    final merged = _mergeTracks(state.catalog, incoming);
+    state = state.copyWith(catalog: merged);
+    unawaited(_storage.saveTracksCache(merged));
+  }
+
+  Future<void> loadDiscovery(MoodId mood) async {
+    state = state.copyWith(isLoadingCatalog: true);
+    final tracks = await _api.fetchDiscoveryTracks(mood);
+    registerTracks(tracks);
+    state = state.copyWith(isLoadingCatalog: false);
+  }
+
+  void setActiveMood(MoodId mood) {
+    final nextTaste = state.tasteProfile.copyWith(preferredMood: mood);
+    state = state.copyWith(activeMood: mood, tasteProfile: nextTaste);
+    unawaited(_storage.saveTasteProfile(nextTaste));
+    unawaited(loadDiscovery(mood));
+  }
+
+  void setSearchQuery(String query) {
+    _searchDebounce?.cancel();
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) {
+      _searchRequestSeq++;
+      state = state.copyWith(searchQuery: query, searchResults: const [], isSearching: false);
+      return;
+    }
+
+    state = state.copyWith(searchQuery: query, isSearching: true);
+    final seq = ++_searchRequestSeq;
+    _searchDebounce = Timer(const Duration(milliseconds: 280), () async {
+      final results = await _api.searchAllMusic(trimmed);
+      if (seq != _searchRequestSeq) return;
+      registerTracks(results);
+      state = state.copyWith(searchResults: results, isSearching: false);
+    });
+  }
+
+  void addRecentSearch(String query) {
+    final clean = query.trim();
+    if (clean.isEmpty) return;
+    final next = [
+      clean,
+      ...state.recentSearches.where((q) => normalizeText(q) != normalizeText(clean)),
+    ].take(8).toList();
+    state = state.copyWith(recentSearches: next);
+    unawaited(_storage.saveRecentSearches(next));
+  }
+
+  void clearRecentSearches() {
+    state = state.copyWith(recentSearches: const []);
+    unawaited(_storage.saveRecentSearches(const []));
+  }
+
+  void toggleLike(Track track) {
+    registerTracks([track]);
+    final alreadyLiked = state.tasteProfile.likedTrackIds.contains(track.id);
+    final nextTaste = applyInteractionToTaste(
+      state.tasteProfile,
+      track,
+      alreadyLiked ? TasteInteraction.unlike : TasteInteraction.like,
+    );
+
+    final nextPlaylists = state.playlists.map((pl) {
+      if (pl.id != 'pl-liked') return pl;
+      final exists = pl.trackIds.contains(track.id);
+      final nextIds = exists
+          ? pl.trackIds.where((id) => id != track.id).toList()
+          : [track.id, ...pl.trackIds];
+      return pl.copyWith(
+        coverUrl: track.artworkUrl.isNotEmpty ? track.artworkUrl : pl.coverUrl,
+        trackIds: nextIds,
+      );
+    }).toList();
+
+    state = state.copyWith(tasteProfile: nextTaste, playlists: nextPlaylists);
+    unawaited(_storage.saveTasteProfile(nextTaste));
+    unawaited(_storage.savePlaylists(nextPlaylists));
+  }
+
+  void recordPlay(Track track) {
+    registerTracks([track]);
+    final nextTaste = applyInteractionToTaste(state.tasteProfile, track, TasteInteraction.play);
+    state = state.copyWith(tasteProfile: nextTaste);
+    unawaited(_storage.saveTasteProfile(nextTaste));
+  }
+
+  void recordComplete(Track track) {
+    final nextTaste = applyInteractionToTaste(state.tasteProfile, track, TasteInteraction.complete);
+    state = state.copyWith(tasteProfile: nextTaste);
+    unawaited(_storage.saveTasteProfile(nextTaste));
+  }
+
+  void recordSkip(Track track) {
+    final nextTaste = applyInteractionToTaste(state.tasteProfile, track, TasteInteraction.skip);
+    state = state.copyWith(tasteProfile: nextTaste);
+    unawaited(_storage.saveTasteProfile(nextTaste));
+  }
+
+  Playlist createPlaylist(String name, {String description = 'Created in RiVibe', Track? initialTrack}) {
+    if (initialTrack != null) registerTracks([initialTrack]);
+    final created = Playlist(
+      id: 'pl-${DateTime.now().millisecondsSinceEpoch}',
+      name: name.trim().isEmpty ? 'Untitled Playlist' : name.trim(),
+      description: description.trim().isEmpty ? 'Created in RiVibe' : description.trim(),
+      coverUrl: initialTrack?.artworkUrl ?? state.catalog.firstOrNull?.artworkUrl ?? '',
+      trackIds: initialTrack != null ? [initialTrack.id] : const [],
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    final next = [...state.playlists, created];
+    state = state.copyWith(playlists: next);
+    unawaited(_storage.savePlaylists(next));
+    return created;
+  }
+
+  void deletePlaylist(String playlistId) {
+    final target = state.playlists.where((p) => p.id == playlistId).firstOrNull;
+    if (target == null || target.isSystem) return;
+    final next = state.playlists.where((p) => p.id != playlistId).toList();
+    state = state.copyWith(playlists: next);
+    unawaited(_storage.savePlaylists(next));
+  }
+
+  void addTrackToPlaylist(String playlistId, Track track) {
+    registerTracks([track]);
+    final next = state.playlists.map((pl) {
+      if (pl.id != playlistId || pl.trackIds.contains(track.id)) return pl;
+      return pl.copyWith(
+        coverUrl: pl.coverUrl.isNotEmpty ? pl.coverUrl : track.artworkUrl,
+        trackIds: [...pl.trackIds, track.id],
+      );
+    }).toList();
+    state = state.copyWith(playlists: next);
+    unawaited(_storage.savePlaylists(next));
+  }
+
+  void removeTrackFromPlaylist(String playlistId, String trackId) {
+    final next = state.playlists.map((pl) {
+      if (pl.id != playlistId) return pl;
+      return pl.copyWith(trackIds: pl.trackIds.where((id) => id != trackId).toList());
+    }).toList();
+    state = state.copyWith(playlists: next);
+    unawaited(_storage.savePlaylists(next));
+  }
+
+  void updateApiVault(ApiVault nextVault) {
+    state = state.copyWith(apiVault: nextVault);
+    unawaited(_storage.saveApiVault(nextVault));
+  }
+
+  void clearApiVault() {
+    const clean = ApiVault();
+    state = state.copyWith(apiVault: clean);
+    unawaited(_storage.saveApiVault(clean));
+  }
+}
+
+final libraryProvider = NotifierProvider<LibraryNotifier, LibraryState>(LibraryNotifier.new);
