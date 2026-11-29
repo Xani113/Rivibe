@@ -1319,5 +1319,36 @@ void main() {
       expect(update.assetName, 'rivibe-android.apk');
       expect(await service.downloadAndInstall(update), 'installer_launched');
     });
+
+    test('MusicApiService.fetchArtistImageUrl resolves and caches artist photos', () async {
+      final bridge = _UnitFakeBridge();
+      addTearDown(bridge.controller.close);
+      var deezerHits = 0;
+      final client = MockClient((req) async {
+        final u = req.url.toString();
+        if (u.contains('api.deezer.com/search/artist')) {
+          deezerHits += 1;
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'name': 'The Local Train',
+                  'picture_medium': 'https://cdn-images.dzcdn.net/images/artist/local-train/250x250.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = MusicApiService(bridge, client);
+      final img1 = await api.fetchArtistImageUrl('The Local Train');
+      final img2 = await api.fetchArtistImageUrl('The Local Train');
+      expect(img1, 'https://cdn-images.dzcdn.net/images/artist/local-train/250x250.jpg');
+      expect(img2, img1);
+      expect(deezerHits, 1);
+    });
   });
 }

@@ -316,6 +316,9 @@ class _WidgetFakeApi extends MusicApiService {
   Future<Track> resolveFullSongTrack(Track track) async => track;
 
   @override
+  Future<String> fetchArtistImageUrl(String artistName) async => '';
+
+  @override
   Future<ArtistProfileInfo> fetchArtistProfile(
     String artistName, {
     List<Track> catalogFallback = const [],
@@ -974,6 +977,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
 
     expect(find.text('Top Artists'), findsOneWidget);
+    expect(find.byType(CircleAvatar), findsNothing);
+    expect(find.text('Arpit Bala'), findsOneWidget);
+    expect(find.text('Adil'), findsOneWidget);
+    expect(find.text('Seedhe Maut'), findsOneWidget);
     expect(find.text('Top Songs'), findsOneWidget);
     expect(find.text('Top Moods & Genres'), findsOneWidget);
     expect(find.text('2'), findsWidgets); // 2 plays within 1W

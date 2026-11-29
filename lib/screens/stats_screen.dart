@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import '../core/format_utils.dart';
 import '../core/theme.dart';
 import '../services/history_storage.dart';
 import '../state/app_providers.dart';
@@ -104,12 +105,22 @@ class _StatsSliver extends ConsumerWidget {
         final sinceMs = _statRangeMs(range);
         final entries = all.where((e) => e.playedAtMs >= sinceMs).toList();
 
-        final artistCount = <String, int>{};
+        final artistStats = <String, ({int count, PlayHistoryEntry latestEntry})>{};
         for (final e in entries) {
-          artistCount[e.artist] = (artistCount[e.artist] ?? 0) + 1;
+          final parsedArtists = splitArtistNames(e.artist);
+          final names = parsedArtists.isNotEmpty ? parsedArtists : [e.artist.trim()];
+          for (final rawName in names) {
+            final cleanName = rawName.trim();
+            if (cleanName.isEmpty) continue;
+            final prev = artistStats[cleanName];
+            artistStats[cleanName] = (
+              count: (prev?.count ?? 0) + 1,
+              latestEntry: prev?.latestEntry ?? e,
+            );
+          }
         }
-        final topArtists = artistCount.entries.toList()
-          ..sort((a, b) => b.value.compareTo(a.value));
+        final topArtists = artistStats.entries.toList()
+          ..sort((a, b) => b.value.count.compareTo(a.value.count));
 
         final songCount = <String, (int count, PlayHistoryEntry entry)>{};
         for (final e in entries) {
@@ -147,42 +158,17 @@ class _StatsSliver extends ConsumerWidget {
                 )
               else
                 SizedBox(
-                  height: 90,
+                  height: 98,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: math.min(8, topArtists.length),
                     separatorBuilder: (_, _) => const SizedBox(width: 14),
                     itemBuilder: (_, i) {
                       final artist = topArtists[i];
-                      return GestureDetector(
+                      return _TopArtistAvatarTile(
+                        artistName: artist.key,
+                        fallbackEntry: artist.value.latestEntry,
                         onTap: () => overlayNotifier.openArtistInfo(artist.key),
-                        child: Column(
-                          children: [
-                            CircleAvatar(
-                              radius: 30,
-                              backgroundColor: const Color(0xFF7C3AED),
-                              child: Text(
-                                artist.key.isNotEmpty ? artist.key[0].toUpperCase() : '?',
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 4),
-                            SizedBox(
-                              width: 60,
-                              child: Text(
-                                artist.key,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(fontSize: 10),
-                              ),
-                            ),
-                          ],
-                        ),
                       );
                     },
                   ),
@@ -332,6 +318,67 @@ class _StatsSliver extends ConsumerWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _TopArtistAvatarTile extends ConsumerWidget {
+  const _TopArtistAvatarTile({
+    required this.artistName,
+    required this.fallbackEntry,
+    required this.onTap,
+  });
+
+  final String artistName;
+  final PlayHistoryEntry fallbackEntry;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final asyncImg = ref.watch(artistImageUrlProvider(artistName));
+    final fetchedUrl = asyncImg.valueOrNull ?? '';
+    final effectiveSrc = fetchedUrl.isNotEmpty ? fetchedUrl : fallbackEntry.artworkUrl;
+    final ytId = fallbackEntry.trackId.startsWith('yt-')
+        ? fallbackEntry.trackId.substring(3)
+        : null;
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Column(
+        children: [
+          Container(
+            width: 60,
+            height: 60,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: const Color(0xFF161B26),
+              border: Border.all(color: RiVibeColors.borderSubtle),
+            ),
+            child: ClipOval(
+              child: ArtworkImage(
+                src: effectiveSrc,
+                youtubeVideoId: ytId,
+                width: 60,
+                height: 60,
+                borderRadius: BorderRadius.circular(999),
+                keepPreviousImage: true,
+                maxCacheDimension: 180,
+              ),
+            ),
+          ),
+          const SizedBox(height: 5),
+          SizedBox(
+            width: 68,
+            child: Text(
+              artistName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 10.5),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

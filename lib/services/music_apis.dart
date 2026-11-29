@@ -12,6 +12,7 @@ class MusicApiService {
   final NativeAudioBridge _bridge;
   final http.Client _client;
   final Map<String, ({DateTime expiresAt, dynamic data})> _cache = {};
+  final Map<String, String> _artistImageCache = {};
 
   static const Map<MoodId, String> _moodQueryMap = {
     MoodId.all: 'Troye Sivan Porter Robinson Miles Davis',
@@ -338,6 +339,63 @@ class MusicApiService {
     ).hasMatch(combined);
   }
 
+  Future<String> _fetchDeezerArtistImage(String cleanName) async {
+    final normTarget = normalizeText(cleanName);
+    if (normTarget.isEmpty) return '';
+    final url =
+        'https://api.deezer.com/search/artist?q=${Uri.encodeQueryComponent(cleanName)}&limit=3';
+    final json = await _fetchJson(url, timeout: const Duration(seconds: 4));
+    final items = (json is Map<String, dynamic> ? json['data'] : null) as List<dynamic>? ?? const [];
+    Map<String, dynamic>? best;
+    for (final raw in items) {
+      if (raw is! Map<String, dynamic>) continue;
+      final candidate = normalizeText((raw['name'] ?? '').toString());
+      if (candidate == normTarget) {
+        best = raw;
+        break;
+      }
+      best ??= raw;
+    }
+    if (best == null) return '';
+    final pic = (best['picture_medium'] ?? best['picture_big'] ?? best['picture'] ?? '').toString();
+    if (!pic.startsWith('http') || pic.contains('/artist//')) return '';
+    return pic;
+  }
+
+  Future<String> fetchArtistImageUrl(String artistName) async {
+    final clean = artistName.trim();
+    final norm = normalizeText(clean);
+    if (norm.isEmpty || norm == 'unknown' || norm == 'unknown artist') {
+      return '';
+    }
+    final cached = _artistImageCache[norm];
+    if (cached != null) return cached;
+
+    final deezerFuture = _fetchDeezerArtistImage(clean);
+    final wikiUrls = [
+      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent('$clean (musician)')}',
+      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent('$clean (singer)')}',
+      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent(clean)}',
+    ];
+    final (deezerImg, w1, w2, w3) = await (
+      deezerFuture,
+      _fetchJson(wikiUrls[0], timeout: const Duration(seconds: 4)),
+      _fetchJson(wikiUrls[1], timeout: const Duration(seconds: 4)),
+      _fetchJson(wikiUrls[2], timeout: const Duration(seconds: 4)),
+    ).wait;
+
+    final wiki = [w1, w2, w3].where(_isLikelyMusicianWiki).firstOrNull as Map<String, dynamic>?;
+    final wikiThumb = (wiki?['thumbnail'] as Map<String, dynamic>?)?['source']?.toString() ?? '';
+    final resolved = wikiThumb.startsWith('http')
+        ? wikiThumb
+        : (deezerImg.startsWith('http') ? deezerImg : '');
+
+    if (resolved.isNotEmpty) {
+      _artistImageCache[norm] = resolved;
+    }
+    return resolved;
+  }
+
   Future<ArtistProfileInfo> fetchArtistProfile(
     String artistName, {
     List<Track> catalogFallback = const [],
@@ -349,8 +407,9 @@ class MusicApiService {
       'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent(clean)}',
     ];
 
-    final (searched, w1, w2, w3) = await (
+    final (searched, deezerImg, w1, w2, w3) = await (
       searchAllMusic(clean),
+      _fetchDeezerArtistImage(clean),
       _fetchJson(wikiUrls[0], timeout: const Duration(seconds: 5)),
       _fetchJson(wikiUrls[1], timeout: const Duration(seconds: 5)),
       _fetchJson(wikiUrls[2], timeout: const Duration(seconds: 5)),
@@ -381,7 +440,12 @@ class MusicApiService {
     final thumb = (wiki?['thumbnail'] as Map<String, dynamic>?)?['source']?.toString();
     final artworkUrl = (thumb != null && thumb.isNotEmpty)
         ? thumb
-        : topTracks.map((t) => t.artworkUrl).where((u) => u.isNotEmpty).firstOrNull ?? '';
+        : (deezerImg.isNotEmpty
+            ? deezerImg
+            : topTracks.map((t) => t.artworkUrl).where((u) => u.isNotEmpty).firstOrNull ?? '');
+    if (artworkUrl.isNotEmpty) {
+      _artistImageCache[normArtist] = artworkUrl;
+    }
 
     final bio = wiki?['extract']?.toString() ??
         (topTracks.isNotEmpty

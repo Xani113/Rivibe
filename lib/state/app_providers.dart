@@ -63,6 +63,10 @@ class HistoryQueryNotifier extends Notifier<String> {
 final historyQueryProvider =
     NotifierProvider<HistoryQueryNotifier, String>(HistoryQueryNotifier.new);
 
+final artistImageUrlProvider = FutureProvider.family<String, String>((ref, artistName) async {
+  return ref.read(musicApiServiceProvider).fetchArtistImageUrl(artistName);
+});
+
 final historyEntriesProvider = FutureProvider<List<PlayHistoryEntry>>((ref) async {
   ref.watch(historyRevisionProvider);
   final storage = ref.read(historyStorageProvider);
