@@ -65,10 +65,28 @@ public final class InnertubeMusicClient {
     private final ConcurrentHashMap<String, ResolvedStream> streamCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> failedClientsUntil = new ConcurrentHashMap<>();
     private volatile String cachedVisitorData = null;
+    private volatile String contentCountry = "";
 
     public InnertubeMusicClient(OkHttpClient apiClient, OkHttpClient probeClient) {
         this.apiClient = apiClient;
         this.probeClient = probeClient;
+    }
+
+    public void setContentCountry(String countryCode) {
+        String normalized = AudioQualityConfig.normalizeStoredCountry(countryCode);
+        if (!normalized.equals(this.contentCountry)) {
+            this.contentCountry = normalized;
+            this.cachedVisitorData = null;
+            streamCache.clear();
+        }
+    }
+
+    public String getContentCountry() {
+        return contentCountry;
+    }
+
+    public void clearStreamCache() {
+        streamCache.clear();
     }
 
     public void invalidateStream(String videoId) {
@@ -82,14 +100,40 @@ public final class InnertubeMusicClient {
     }
 
     public ResolvedStream getCachedStream(String videoId) {
+        return getCachedStream(videoId, null);
+    }
+
+    public ResolvedStream getCachedStream(String videoId, String quality) {
         if (videoId == null) return null;
+        String cleanVid = videoId.replace("yt-", "").trim();
+        if (cleanVid.isEmpty()) return null;
         long now = System.currentTimeMillis();
+        if (quality != null && !quality.trim().isEmpty()) {
+            String key = buildStreamCacheKey(cleanVid, quality);
+            ResolvedStream exact = streamCache.get(key);
+            if (exact != null && exact.expiresAtMs > now + 45_000L) {
+                return exact;
+            }
+            return null;
+        }
+        String suffix = ":" + currentCountryCacheTag();
         for (Map.Entry<String, ResolvedStream> entry : streamCache.entrySet()) {
-            if (entry.getKey().startsWith(videoId + ":") && entry.getValue().expiresAtMs > now + 45_000L) {
+            if (entry.getKey().startsWith(cleanVid + ":")
+                    && entry.getKey().endsWith(suffix)
+                    && entry.getValue().expiresAtMs > now + 45_000L) {
                 return entry.getValue();
             }
         }
         return null;
+    }
+
+    private String currentCountryCacheTag() {
+        String cc = contentCountry;
+        return (cc == null || cc.isEmpty()) ? "DEFAULT" : cc;
+    }
+
+    private String buildStreamCacheKey(String videoId, String quality) {
+        return videoId + ":" + AudioQualityConfig.normalizeQualityKey(quality) + ":" + currentCountryCacheTag();
     }
 
     public JSONArray searchSongs(String query, int limit) throws IOException, JSONException {
@@ -98,7 +142,7 @@ public final class InnertubeMusicClient {
         ensureVisitorData();
 
         JSONObject body = new JSONObject()
-                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null))
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
                 .put("query", clean)
                 .put("params", FILTER_SONG_PARAM);
 
@@ -108,13 +152,102 @@ public final class InnertubeMusicClient {
         if (parsed.length() == 0) {
             // Fallback without strict song filter for broad queries
             JSONObject broadBody = new JSONObject()
-                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null))
+                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
                     .put("query", clean);
             JSONObject broadRes = postInnertube("search", YouTubeClientConfig.WEB_REMIX, broadBody);
             parsed = InnertubeJsonParser.parseSearchSongs(broadRes, Math.max(1, limit));
         }
 
         return parsed;
+    }
+
+    public JSONArray fetchExploreCategories(String countryCode) throws IOException, JSONException {
+        ensureVisitorData();
+        String effectiveCountry = (countryCode != null && !countryCode.trim().isEmpty())
+                ? countryCode.trim()
+                : contentCountry;
+        JSONObject body = new JSONObject()
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, effectiveCountry))
+                .put("browseId", "FEmusic_moods_and_genres");
+        JSONObject res = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, body);
+        return InnertubeJsonParser.parseExploreCategories(res);
+    }
+
+    public JSONObject fetchBrowseCategory(
+            String browseId,
+            String params,
+            String fallbackQuery,
+            int limit
+    ) throws IOException, JSONException {
+        ensureVisitorData();
+        int targetLimit = Math.max(1, limit);
+        JSONObject parsed = null;
+        if (browseId != null && !browseId.trim().isEmpty()) {
+            JSONObject body = new JSONObject()
+                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                    .put("browseId", browseId.trim());
+            if (params != null && !params.trim().isEmpty()) {
+                body.put("params", params.trim());
+            }
+            JSONObject res = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, body);
+            parsed = InnertubeJsonParser.parseBrowseCategory(res, targetLimit);
+        }
+        if (parsed == null) {
+            parsed = new JSONObject();
+            parsed.put("tracks", new JSONArray());
+            parsed.put("playlists", new JSONArray());
+        }
+        JSONArray existingTracks = parsed.optJSONArray("tracks");
+        if ((existingTracks == null || existingTracks.length() == 0)
+                && fallbackQuery != null && !fallbackQuery.trim().isEmpty()) {
+            parsed.put("tracks", searchSongs(fallbackQuery.trim(), targetLimit));
+        }
+        return parsed;
+    }
+
+    public JSONArray fetchHomeShelves(String countryCode) throws IOException, JSONException {
+        ensureVisitorData();
+        String effectiveCountry = (countryCode != null && !countryCode.trim().isEmpty())
+                ? countryCode.trim()
+                : contentCountry;
+        JSONObject homeBody = new JSONObject()
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, effectiveCountry))
+                .put("browseId", "FEmusic_home");
+        JSONObject newRelBody = new JSONObject()
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, effectiveCountry))
+                .put("browseId", "FEmusic_new_releases");
+        JSONObject homeRes = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, homeBody);
+        JSONObject newRelRes = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, newRelBody);
+        return InnertubeJsonParser.parseHomeShelves(homeRes, newRelRes);
+    }
+
+    public JSONObject fetchPlaylistTracks(
+            String playlistId,
+            String browseId,
+            int limit
+    ) throws IOException, JSONException {
+        ensureVisitorData();
+        int targetLimit = Math.max(1, limit);
+        String resolvedBrowseId = (browseId != null && !browseId.trim().isEmpty())
+                ? browseId.trim()
+                : (playlistId != null && !playlistId.trim().isEmpty()
+                        ? (playlistId.trim().startsWith("VL") ? playlistId.trim() : "VL" + playlistId.trim())
+                        : "");
+        if (!resolvedBrowseId.isEmpty()) {
+            JSONObject body = new JSONObject()
+                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                    .put("browseId", resolvedBrowseId);
+            JSONObject res = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, body);
+            if (res != null) {
+                return InnertubeJsonParser.parsePlaylistBrowse(res, targetLimit);
+            }
+        }
+        JSONObject empty = new JSONObject();
+        empty.put("title", "");
+        empty.put("subtitle", "");
+        empty.put("artworkUrl", "");
+        empty.put("tracks", new JSONArray());
+        return empty;
     }
 
     public JSONArray fetchRelatedRecommendations(
@@ -135,7 +268,7 @@ public final class InnertubeMusicClient {
 
             // 1. YouTube Music Radio Mix ("RDAMVM" + videoId) returns ~20+ genuinely similar songs
             JSONObject radioBody = new JSONObject()
-                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null))
+                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
                     .put("videoId", cleanVid)
                     .put("playlistId", "RDAMVM" + cleanVid)
                     .put("isAudioOnly", true);
@@ -147,7 +280,7 @@ public final class InnertubeMusicClient {
             // 2. Fallback to standard next queue, automix playlist, and related browse tab
             if (out.length() < targetLimit) {
                 JSONObject nextBody = new JSONObject()
-                        .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null))
+                        .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
                         .put("videoId", cleanVid)
                         .put("isAudioOnly", true);
 
@@ -159,7 +292,7 @@ public final class InnertubeMusicClient {
                         String automixId = InnertubeJsonParser.extractAutomixPlaylistId(nextRes);
                         if (automixId != null) {
                             JSONObject mixBody = new JSONObject()
-                                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null))
+                                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
                                     .put("playlistId", automixId)
                                     .put("isAudioOnly", true);
                             JSONObject mixRes = safePostInnertube("next", YouTubeClientConfig.WEB_REMIX, mixBody);
@@ -173,7 +306,7 @@ public final class InnertubeMusicClient {
                         String relatedBrowseId = InnertubeJsonParser.extractRelatedBrowseId(nextRes);
                         if (relatedBrowseId != null) {
                             JSONObject browseBody = new JSONObject()
-                                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null))
+                                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
                                     .put("browseId", relatedBrowseId);
                             JSONObject browseRes = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, browseBody);
                             if (browseRes != null) {
@@ -214,10 +347,8 @@ public final class InnertubeMusicClient {
             throw new IllegalArgumentException("Missing videoId");
         }
 
-        String normalizedQuality = (quality == null || quality.isEmpty())
-                ? "HIGHEST"
-                : quality.toUpperCase(Locale.US);
-        String cacheKey = videoId + ":" + normalizedQuality;
+        String normalizedQuality = AudioQualityConfig.normalizeQualityKey(quality);
+        String cacheKey = buildStreamCacheKey(videoId, normalizedQuality);
 
         ResolvedStream cached = streamCache.get(cacheKey);
         if (cached != null && cached.expiresAtMs > System.currentTimeMillis() + 45_000L) {
@@ -362,7 +493,7 @@ public final class InnertubeMusicClient {
             String poToken
     ) throws IOException, JSONException {
         JSONObject body = new JSONObject()
-                .put("context", client.buildContext(cachedVisitorData, videoId))
+                .put("context", client.buildContext(cachedVisitorData, videoId, contentCountry))
                 .put("videoId", videoId)
                 .put("contentCheckOk", true)
                 .put("racyCheckOk", true);

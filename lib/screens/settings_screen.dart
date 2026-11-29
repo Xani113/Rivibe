@@ -1,9 +1,15 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:io';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../core/theme.dart';
+import '../models/music_models.dart';
+import '../state/app_providers.dart';
 import '../state/library_provider.dart';
 import '../state/player_provider.dart';
+import '../state/settings_provider.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -13,9 +19,34 @@ class SettingsScreen extends ConsumerStatefulWidget {
 }
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+  static const List<({String code, String label})> _countryOptions = [
+    (code: 'AUTO', label: 'Auto (Device Region)'),
+    (code: 'US', label: 'United States (US)'),
+    (code: 'IN', label: 'India (IN)'),
+    (code: 'GB', label: 'United Kingdom (GB)'),
+    (code: 'JP', label: 'Japan (JP)'),
+    (code: 'KR', label: 'South Korea (KR)'),
+    (code: 'DE', label: 'Germany (DE)'),
+    (code: 'FR', label: 'France (FR)'),
+    (code: 'BR', label: 'Brazil (BR)'),
+    (code: 'CA', label: 'Canada (CA)'),
+    (code: 'AU', label: 'Australia (AU)'),
+  ];
+
   late final TextEditingController _backendCtrl = TextEditingController(
     text: ref.read(libraryProvider).apiVault.backendUrl,
   );
+
+  int _diskCacheBytes = 0;
+  bool _loadingCacheStats = false;
+  bool _clearingCache = false;
+  bool _busyBackup = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshCacheStats();
+  }
 
   @override
   void dispose() {
@@ -23,20 +54,590 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     super.dispose();
   }
 
+  Future<void> _refreshCacheStats() async {
+    if (_loadingCacheStats) return;
+    _loadingCacheStats = true;
+    var totalBytes = 0;
+    try {
+      final tempDir = await getTemporaryDirectory();
+      if (await tempDir.exists()) {
+        await for (final entity in tempDir.list(recursive: true, followLinks: false)) {
+          if (entity is File) {
+            try {
+              totalBytes += await entity.length();
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {
+      totalBytes = 0;
+    } finally {
+      _loadingCacheStats = false;
+    }
+    if (mounted) {
+      setState(() => _diskCacheBytes = totalBytes);
+    }
+  }
+
+  Future<void> _clearCaches() async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    try {
+      PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
+      await ref.read(nativeAudioBridgeProvider).clearStreamCache();
+      try {
+        await DefaultCacheManager().emptyCache();
+      } catch (_) {}
+      await _refreshCacheStats();
+      if (mounted) {
+        ref.read(playerProvider.notifier).showToast('Cleared image & stream cache');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _clearingCache = false);
+      }
+    }
+  }
+
+  Future<void> _exportBackup() async {
+    if (_busyBackup) return;
+    setState(() => _busyBackup = true);
+    try {
+      final storage = ref.read(storageServiceProvider);
+      final bridge = ref.read(nativeAudioBridgeProvider);
+      final now = DateTime.now();
+      final dateStamp =
+          '${now.year.toString().padLeft(4, '0')}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+      final jsonPayload = storage.exportBackupJson();
+      final ok = await bridge.exportBackupFile(
+        jsonPayload: jsonPayload,
+        fileName: 'rivibe-backup-$dateStamp.json',
+      );
+      if (mounted) {
+        ref.read(playerProvider.notifier).showToast(
+              ok ? 'Backup exported successfully' : 'Backup export cancelled',
+            );
+      }
+    } catch (e) {
+      if (mounted) {
+        ref.read(playerProvider.notifier).showToast('Backup export failed: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busyBackup = false);
+      }
+    }
+  }
+
+  Future<void> _importBackup() async {
+    if (_busyBackup) return;
+    setState(() => _busyBackup = true);
+    try {
+      final bridge = ref.read(nativeAudioBridgeProvider);
+      final storage = ref.read(storageServiceProvider);
+      final rawJson = await bridge.importBackupFile();
+      if (rawJson == null || rawJson.trim().isEmpty) {
+        if (mounted) {
+          ref.read(playerProvider.notifier).showToast('Backup import cancelled');
+        }
+        return;
+      }
+      final summary = await storage.importBackupJson(rawJson);
+      ref.read(settingsProvider.notifier).reloadFromStorage();
+      ref.read(libraryProvider.notifier).reloadFromStorage();
+      if (!mounted) return;
+      _backendCtrl.text = ref.read(libraryProvider).apiVault.backendUrl;
+      ref.read(playerProvider.notifier).showToast(
+            'Restored ${summary.playlistCount} playlists & ${summary.trackCount} tracks',
+          );
+    } on FormatException catch (e) {
+      if (mounted) {
+        ref.read(playerProvider.notifier).showToast('Invalid backup: ${e.message}');
+      }
+    } catch (e) {
+      if (mounted) {
+        ref.read(playerProvider.notifier).showToast('Backup import failed: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _busyBackup = false);
+      }
+    }
+  }
+
+  void _openCountryPicker(String currentCountry) {
+    final settingsNotifier = ref.read(settingsProvider.notifier);
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: const Color(0xFF0E121B),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(ctx).height * 0.72),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 12),
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.24),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 14, 20, 8),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    'Content Country',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              const Divider(height: 1, color: RiVibeColors.borderSubtle),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: _countryOptions.map((opt) {
+                    final selected = opt.code == currentCountry;
+                    return ListTile(
+                      title: Text(
+                        opt.label,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected ? RiVibeColors.accentBright : RiVibeColors.textPrimary,
+                        ),
+                      ),
+                      trailing: selected
+                          ? const Icon(Icons.check_rounded, color: RiVibeColors.accentBright)
+                          : null,
+                      onTap: () {
+                        settingsNotifier.setContentCountry(opt.code);
+                        Navigator.pop(ctx);
+                      },
+                    );
+                  }).toList(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes <= 0) return '0 KB';
+    if (bytes < 1024 * 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  String _countryLabel(String code) {
+    return _countryOptions
+            .where((o) => o.code == code)
+            .map((o) => o.label)
+            .firstOrNull ??
+        code;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final settings = ref.watch(settingsProvider);
     final vault = ref.watch(libraryProvider.select((s) => s.apiVault));
+    final settingsNotifier = ref.read(settingsProvider.notifier);
     final libraryNotifier = ref.read(libraryProvider.notifier);
     final playerNotifier = ref.read(playerProvider.notifier);
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
     final releasesUrl = '${vault.githubRepoUrl.replaceAll(RegExp(r'/+$'), '')}/releases';
+    final imgCache = PaintingBinding.instance.imageCache;
+    final totalCacheBytes = imgCache.currentSizeBytes + _diskCacheBytes;
 
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 6, 16, 122 + keyboardInset),
       children: [
         const Text('Settings', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 16),
+        const SizedBox(height: 14),
+
+        // 1. Audio & Playback
+        const _SectionHeader(title: 'AUDIO & PLAYBACK', icon: Icons.graphic_eq_rounded),
+        const SizedBox(height: 8),
+        _SettingsCard(
+          children: [
+            _SliderSettingRow(
+              title: 'Crossfade',
+              subtitle: settings.crossfadeSec == 0
+                  ? 'Off — instant gapless transition'
+                  : '${settings.crossfadeSec}s smooth equal-power overlap',
+              valueText: settings.crossfadeSec == 0 ? 'Off' : '${settings.crossfadeSec}s',
+              min: 0,
+              max: 12,
+              divisions: 12,
+              value: settings.crossfadeSec.toDouble(),
+              onChanged: (v) => settingsNotifier.setCrossfadeSec(v.round()),
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SwitchSettingRow(
+              title: 'Gapless Playback',
+              subtitle: settings.crossfadeSec > 0
+                  ? 'Crossfade overlap active when set above 0s'
+                  : 'Eliminate silence between consecutive tracks',
+              value: settings.gapless,
+              onChanged: settingsNotifier.setGapless,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SwitchSettingRow(
+              title: 'Skip Silence',
+              subtitle: 'Automatically trim silent intros & outros',
+              value: settings.skipSilence,
+              onChanged: settingsNotifier.setSkipSilence,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SwitchSettingRow(
+              title: 'Loudness Normalization',
+              subtitle: 'Keep perceived volume steady across tracks',
+              value: settings.loudnessNormalization,
+              onChanged: settingsNotifier.setLoudnessNormalization,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Audio Quality',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    settings.audioQuality.label,
+                    style: const TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: AudioQuality.values.map((q) {
+                      final selected = settings.audioQuality == q;
+                      final shortLabel = switch (q) {
+                        AudioQuality.auto => 'Auto',
+                        AudioQuality.high => 'High',
+                        AudioQuality.medium => 'Med',
+                        AudioQuality.low => 'Low',
+                      };
+                      return Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 3),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () => settingsNotifier.setAudioQuality(q),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? RiVibeColors.accent
+                                    : RiVibeColors.bgElevated,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: selected
+                                      ? RiVibeColors.accentBright
+                                      : RiVibeColors.borderSubtle,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                shortLabel,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: selected
+                                      ? Colors.white
+                                      : RiVibeColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SliderSettingRow(
+              title: 'Playback Speed',
+              subtitle: 'Adjust tempo live without restarting track',
+              valueText: '${settings.playbackSpeed.toStringAsFixed(2)}x',
+              min: 0.5,
+              max: 2.0,
+              divisions: 30,
+              value: settings.playbackSpeed,
+              trailingResetLabel: settings.playbackSpeed != 1.0 ? '1.0x' : null,
+              onReset: () => settingsNotifier.setPlaybackSpeed(1.0),
+              onChanged: settingsNotifier.setPlaybackSpeed,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SliderSettingRow(
+              title: 'Pitch Shift',
+              subtitle: 'Shift musical key in semitones',
+              valueText:
+                  '${settings.pitchSemitones > 0 ? '+${settings.pitchSemitones}' : '${settings.pitchSemitones}'} st',
+              min: -6,
+              max: 6,
+              divisions: 12,
+              value: settings.pitchSemitones.toDouble(),
+              trailingResetLabel: settings.pitchSemitones != 0 ? '0 st' : null,
+              onReset: () => settingsNotifier.setPitchSemitones(0),
+              onChanged: (v) => settingsNotifier.setPitchSemitones(v.round()),
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            ListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+              leading: const Icon(Icons.equalizer_rounded, color: RiVibeColors.accentBright),
+              title: const Text(
+                'System Equalizer',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+              ),
+              subtitle: const Text(
+                'Open Android audio effects panel',
+                style: TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary),
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded, color: RiVibeColors.textMuted),
+              onTap: () async {
+                final opened = await ref.read(nativeAudioBridgeProvider).openSystemEqualizer();
+                if (!opened && mounted) {
+                  playerNotifier.showToast('System Equalizer is unavailable on this device');
+                }
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+
+        // 2. Content & Discovery
+        const _SectionHeader(title: 'CONTENT & DISCOVERY', icon: Icons.explore_outlined),
+        const SizedBox(height: 8),
+        _SettingsCard(
+          children: [
+            ListTile(
+              dense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+              leading: const Icon(Icons.public_rounded, color: RiVibeColors.accentBright),
+              title: const Text(
+                'Content Country',
+                style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                _countryLabel(settings.contentCountry),
+                style: const TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary),
+              ),
+              trailing: const Icon(Icons.expand_more_rounded, color: RiVibeColors.textMuted),
+              onTap: () => _openCountryPicker(settings.contentCountry),
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SwitchSettingRow(
+              title: 'Hide Explicit Tracks',
+              subtitle: 'Filter explicit songs from Home, Search & Radio',
+              value: settings.hideExplicit,
+              onChanged: settingsNotifier.setHideExplicit,
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+
+        // 3. Appearance & Lyrics
+        const _SectionHeader(title: 'APPEARANCE & LYRICS', icon: Icons.palette_outlined),
+        const SizedBox(height: 8),
+        _SettingsCard(
+          children: [
+            _SwitchSettingRow(
+              title: 'Dynamic Album Tint',
+              subtitle: 'Adapt Now Playing & progress accent to cover art',
+              value: settings.dynamicAlbumTint,
+              onChanged: settingsNotifier.setDynamicAlbumTint,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SwitchSettingRow(
+              title: 'Auto-Load Lyrics',
+              subtitle: 'Automatically fetch synced lyrics when tracks start',
+              value: settings.lyricsAutoLoad,
+              onChanged: settingsNotifier.setLyricsAutoLoad,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SliderSettingRow(
+              title: 'Lyrics Font Scale',
+              subtitle: 'Preview: "Lost in the obsidian echo"',
+              valueText: '${(settings.lyricsFontScale * 100).round()}%',
+              min: 0.85,
+              max: 1.4,
+              divisions: 11,
+              value: settings.lyricsFontScale,
+              trailingResetLabel: settings.lyricsFontScale != 1.0 ? '100%' : null,
+              onReset: () => settingsNotifier.setLyricsFontScale(1.0),
+              onChanged: settingsNotifier.setLyricsFontScale,
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+
+        // 4. Privacy & Cache
+        const _SectionHeader(title: 'PRIVACY & CACHE', icon: Icons.shield_outlined),
+        const SizedBox(height: 8),
+        _SettingsCard(
+          children: [
+            _SwitchSettingRow(
+              title: 'Pause Listening History',
+              subtitle: 'Temporarily stop recording plays to history',
+              value: settings.pauseListenHistory,
+              onChanged: settingsNotifier.setPauseListenHistory,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Image & Stream Cache',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${imgCache.currentSize} memory images • ${_formatBytes(totalCacheBytes)} used',
+                          style: const TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: _clearingCache ? null : _clearCaches,
+                    icon: const Icon(Icons.cleaning_services_outlined, size: 15),
+                    label: Text(
+                      _clearingCache ? 'Clearing...' : 'Clear Cache',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+
+        // 5. Backup, Sync & About
+        const _SectionHeader(title: 'BACKUP, SYNC & ABOUT', icon: Icons.backup_outlined),
+        const SizedBox(height: 8),
+        _SettingsCard(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'JSON Backup & Restore',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 3),
+                  const Text(
+                    'Export or restore settings, playlists, liked songs & taste profile.',
+                    style: TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          style: FilledButton.styleFrom(backgroundColor: RiVibeColors.accent),
+                          onPressed: _busyBackup ? null : _exportBackup,
+                          icon: const Icon(Icons.upload_file_rounded, size: 16),
+                          label: const Text('Export Backup', style: TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _busyBackup ? null : _importBackup,
+                          icon: const Icon(Icons.download_rounded, size: 16),
+                          label: const Text('Import Backup', style: TextStyle(fontSize: 12)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'OPTIONAL BACKEND SYNC URL',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.0,
+                      color: RiVibeColors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _backendCtrl,
+                    style: const TextStyle(fontSize: 13),
+                    decoration: InputDecoration(
+                      hintText: 'https://your-rivibe-backend.example.com',
+                      filled: true,
+                      fillColor: RiVibeColors.bgElevated,
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () {
+                          _backendCtrl.clear();
+                          libraryNotifier.clearApiVault();
+                          playerNotifier.showToast('Cleared custom settings');
+                        },
+                        icon: const Icon(Icons.refresh_rounded, size: 15),
+                        label: const Text('Reset', style: TextStyle(fontSize: 12)),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: RiVibeColors.accent),
+                        onPressed: () {
+                          libraryNotifier.updateApiVault(
+                            vault.copyWith(backendUrl: _backendCtrl.text.trim()),
+                          );
+                          playerNotifier.showToast('Settings saved');
+                        },
+                        child: const Text('Save', style: TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -67,64 +668,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 18),
-        const Text(
-          'OPTIONAL BACKEND SYNC URL',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1.0,
-            color: RiVibeColors.textMuted,
-          ),
-        ),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _backendCtrl,
-          style: const TextStyle(fontSize: 13),
-          decoration: InputDecoration(
-            hintText: 'https://your-rivibe-backend.example.com',
-            filled: true,
-            fillColor: const Color(0xFF121620),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            OutlinedButton.icon(
-              onPressed: () {
-                _backendCtrl.clear();
-                libraryNotifier.clearApiVault();
-                playerNotifier.showToast('Cleared custom settings');
-              },
-              icon: const Icon(Icons.refresh_rounded, size: 15),
-              label: const Text('Reset', style: TextStyle(fontSize: 12)),
-            ),
-            const SizedBox(width: 8),
-            FilledButton(
-              style: FilledButton.styleFrom(backgroundColor: RiVibeColors.accent),
-              onPressed: () {
-                libraryNotifier.updateApiVault(vault.copyWith(backendUrl: _backendCtrl.text.trim()));
-                playerNotifier.showToast('Settings saved');
-              },
-              child: const Text('Save', style: TextStyle(fontSize: 12)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 20),
-        const Divider(color: RiVibeColors.borderSubtle),
-        const SizedBox(height: 14),
-        const Text(
-          'APP & LICENSE',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1.0,
-            color: RiVibeColors.textMuted,
-          ),
-        ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 12),
         OutlinedButton.icon(
           onPressed: () => launchUrl(Uri.parse(releasesUrl), mode: LaunchMode.externalApplication),
           style: OutlinedButton.styleFrom(
@@ -140,6 +684,190 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           style: TextStyle(fontSize: 11.5, color: RiVibeColors.textMuted),
         ),
       ],
+    );
+  }
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({required this.title, required this.icon});
+
+  final String title;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 14, color: RiVibeColors.accentBright),
+        const SizedBox(width: 6),
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.0,
+            color: RiVibeColors.textMuted,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SettingsCard extends StatelessWidget {
+  const _SettingsCard({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFF121620),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: RiVibeColors.borderSubtle),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: children,
+      ),
+    );
+  }
+}
+
+class _SwitchSettingRow extends StatelessWidget {
+  const _SwitchSettingRow({
+    required this.title,
+    required this.subtitle,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile.adaptive(
+      dense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+      title: Text(
+        title,
+        style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: const TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary),
+      ),
+      value: value,
+      activeTrackColor: RiVibeColors.accent,
+      onChanged: onChanged,
+    );
+  }
+}
+
+class _SliderSettingRow extends StatelessWidget {
+  const _SliderSettingRow({
+    required this.title,
+    required this.subtitle,
+    required this.valueText,
+    required this.min,
+    required this.max,
+    required this.divisions,
+    required this.value,
+    required this.onChanged,
+    this.trailingResetLabel,
+    this.onReset,
+  });
+
+  final String title;
+  final String subtitle;
+  final String valueText;
+  final double min;
+  final double max;
+  final int divisions;
+  final double value;
+  final ValueChanged<double> onChanged;
+  final String? trailingResetLabel;
+  final VoidCallback? onReset;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 6),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: const TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              if (trailingResetLabel != null && onReset != null) ...[
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onReset,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: RiVibeColors.bgElevated,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: RiVibeColors.borderSubtle),
+                    ),
+                    child: Text(
+                      'Reset $trailingResetLabel',
+                      style: const TextStyle(fontSize: 11, color: RiVibeColors.accentBright),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Text(
+                valueText,
+                style: const TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: RiVibeColors.accentBright,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 3.5,
+              activeTrackColor: RiVibeColors.accent,
+              inactiveTrackColor: Colors.white.withValues(alpha: 0.14),
+              thumbColor: RiVibeColors.accentBright,
+              overlayColor: RiVibeColors.accent.withValues(alpha: 0.2),
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+            ),
+            child: Slider(
+              min: min,
+              max: max,
+              divisions: divisions,
+              value: value.clamp(min, max),
+              onChanged: onChanged,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

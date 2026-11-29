@@ -2,11 +2,20 @@ package com.rivibe.app.nativeaudio;
 
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.media.audiofx.LoudnessEnhancer;
 import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
-import androidx.media3.common.ForwardingPlayer;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DataSource;
@@ -16,29 +25,236 @@ import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
+import androidx.media3.session.SessionCommand;
+import androidx.media3.session.SessionResult;
+import com.google.common.util.concurrent.Futures;
+import com.google.common.util.concurrent.ListenableFuture;
 import com.rivibe.app.MainActivity;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
- * Background Media3 foreground service managing ExoPlayer and Android MediaSession
- * for full-length background audio, lock-screen controls (Next/Previous/Play/Pause), and radio streams.
+ * Background Media3 foreground service managing single-ExoPlayer gapless playback (0s)
+ * and dual-ExoPlayer crossfade transitions (1..12s), live audio parameters, and LoudnessEnhancer.
  */
 @OptIn(markerClass = UnstableApi.class)
 public final class RiVibePlaybackService extends MediaSessionService {
 
     public static final String NATIVE_TRACK_SCHEME = "rivibe";
+    public static final String ACTION_APPLY_AUDIO_CONFIG = "com.rivibe.app.APPLY_AUDIO_CONFIG";
+    public static final SessionCommand APPLY_AUDIO_CONFIG_COMMAND =
+            new SessionCommand(ACTION_APPLY_AUDIO_CONFIG, Bundle.EMPTY);
 
-    private ExoPlayer player;
+    private static final long MONITOR_INTERVAL_MS = 100L;
+    private static final long RAMP_INTERVAL_MS = 50L;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final CrossfadeStateMachine crossfadeMachine = new CrossfadeStateMachine();
+
+    private DataSource.Factory resolvingFactory;
+    private AudioAttributes audioAttributes;
+
+    private ExoPlayer primary;
+    private ExoPlayer standby;
+    private MutableDelegatingPlayer sessionPlayer;
     private MediaSession mediaSession;
+
+    private volatile AudioQualityConfig.AudioEngineConfig currentConfig =
+            AudioQualityConfig.AudioEngineConfig.defaults();
+
+    private LoudnessSlot primaryLoudnessSlot = new LoudnessSlot();
+    private LoudnessSlot standbyLoudnessSlot = new LoudnessSlot();
+    private boolean monitorScheduled = false;
+    private boolean rampScheduled = false;
+
+    private static final class LoudnessSlot {
+        @Nullable
+        private LoudnessEnhancer enhancer;
+        private int boundSessionId = C.AUDIO_SESSION_ID_UNSET;
+
+        void apply(int sessionId, boolean enabled) {
+            if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) {
+                release();
+                return;
+            }
+            if (boundSessionId != sessionId) {
+                release();
+                if (!enabled) {
+                    return;
+                }
+                try {
+                    enhancer = new LoudnessEnhancer(sessionId);
+                    boundSessionId = sessionId;
+                } catch (RuntimeException ignored) {
+                    enhancer = null;
+                    boundSessionId = C.AUDIO_SESSION_ID_UNSET;
+                    return;
+                }
+            }
+            if (enhancer != null) {
+                try {
+                    int gainMb = AudioQualityConfig.clampLoudnessGainMb(
+                            enabled ? AudioQualityConfig.MAX_LOUDNESS_GAIN_MB : 0
+                    );
+                    enhancer.setTargetGain(gainMb);
+                    enhancer.setEnabled(enabled);
+                } catch (RuntimeException ignored) {
+                    // Some OEM HALs fail on effect updates; fail safely without stopping playback.
+                }
+            }
+        }
+
+        void release() {
+            if (enhancer != null) {
+                try {
+                    enhancer.setEnabled(false);
+                } catch (RuntimeException ignored) {}
+                try {
+                    enhancer.release();
+                } catch (RuntimeException ignored) {}
+                enhancer = null;
+            }
+            boundSessionId = C.AUDIO_SESSION_ID_UNSET;
+        }
+    }
+
+    private final NativeStreamRegistry.AudioConfigChangeListener registryConfigListener =
+            config -> mainHandler.post(() -> applyAudioConfigLive(config));
+
+    private final Player.Listener primaryListener = new Player.Listener() {
+        @Override
+        public void onAudioSessionIdChanged(int audioSessionId) {
+            NativeStreamRegistry.getInstance().setActiveAudioSessionId(audioSessionId);
+            primaryLoudnessSlot.apply(audioSessionId, currentConfig.loudnessNormalization);
+        }
+
+        @Override
+        public void onIsPlayingChanged(boolean isPlaying) {
+            if (isPlaying && currentConfig.crossfadeSec > 0) {
+                scheduleMonitor();
+            }
+        }
+
+        @Override
+        public void onPlaybackStateChanged(int playbackState) {
+            if (playbackState == Player.STATE_ENDED && crossfadeMachine.isCrossfading()) {
+                completeCrossfadeHandoff(false);
+            } else if (playbackState == Player.STATE_READY && primary != null && primary.isPlaying()) {
+                scheduleMonitor();
+            }
+        }
+
+        @Override
+        public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+            if (!playWhenReady
+                    && reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+                    && !crossfadeMachine.isIdle()) {
+                cancelCrossfade(false);
+            }
+        }
+
+        @Override
+        public void onMediaItemTransition(@Nullable MediaItem mediaItem, int reason) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                if (crossfadeMachine.isCrossfading()) {
+                    completeCrossfadeHandoff(true);
+                    return;
+                }
+                if (crossfadeMachine.isPreparing()) {
+                    cancelCrossfade(false);
+                }
+            }
+            scheduleMonitor();
+        }
+    };
+
+    private final Player.Listener standbyListener = new Player.Listener() {
+        @Override
+        public void onAudioSessionIdChanged(int audioSessionId) {
+            standbyLoudnessSlot.apply(audioSessionId, currentConfig.loudnessNormalization);
+        }
+
+        @Override
+        public void onPlayerError(@NonNull PlaybackException error) {
+            // Standby prebuffer error must not disrupt active primary playback; fall back cleanly.
+            cancelCrossfade(false);
+        }
+    };
+
+    private final Runnable monitorRunnable = new Runnable() {
+        @Override
+        public void run() {
+            monitorScheduled = false;
+            tickCrossfadeMonitor();
+        }
+    };
+
+    private final Runnable rampRunnable = new Runnable() {
+        @Override
+        public void run() {
+            rampScheduled = false;
+            tickCrossfadeRamp();
+        }
+    };
+
+    private final MutableDelegatingPlayer.TransportHooks transportHooks =
+            new MutableDelegatingPlayer.TransportHooks() {
+                @Override
+                public boolean isCrossfadeRamping() {
+                    return crossfadeMachine.isCrossfading();
+                }
+
+                @Override
+                public void onUserPauseOrStop() {
+                    cancelCrossfade(false);
+                }
+
+                @Override
+                public void onSeekInitiated() {
+                    cancelCrossfade(false);
+                }
+
+                @Override
+                public void onMediaItemsReplaced() {
+                    cancelCrossfade(false);
+                }
+
+                @Override
+                public void onQueueTailModified() {
+                    reconcileCrossfadeWithQueue();
+                    if (primary != null && primary.isPlaying() && currentConfig.crossfadeSec > 0) {
+                        scheduleMonitor();
+                    }
+                }
+
+                @Override
+                public void onRepeatModeChanged(int repeatMode) {
+                    if (repeatMode == Player.REPEAT_MODE_ONE) {
+                        cancelCrossfade(false);
+                    } else if (primary != null && primary.isPlaying() && currentConfig.crossfadeSec > 0) {
+                        scheduleMonitor();
+                    }
+                }
+
+                @Override
+                public void onTargetVolumeChanged(float volume) {
+                    if (crossfadeMachine.isCrossfading()) {
+                        tickCrossfadeRamp();
+                    }
+                }
+            };
 
     @Override
     public void onCreate() {
         super.onCreate();
 
         NativeStreamRegistry registry = NativeStreamRegistry.getInstance();
-        OkHttpDataSource.Factory okHttpFactory = new OkHttpDataSource.Factory(registry.getMediaHttpClient());
+        currentConfig = registry.getAudioConfig();
+        OkHttpDataSource.Factory okHttpFactory =
+                new OkHttpDataSource.Factory(registry.getMediaHttpClient());
 
-        DataSource.Factory resolvingFactory = new ResolvingDataSource.Factory(
+        resolvingFactory = new ResolvingDataSource.Factory(
                 okHttpFactory,
                 dataSpec -> {
                     Uri uri = dataSpec.uri;
@@ -48,91 +264,34 @@ public final class RiVibePlaybackService extends MediaSessionService {
                             throw new IOException("Missing videoId in native stream URI");
                         }
                         try {
+                            String quality = registry.getAudioConfig().audioQuality;
                             InnertubeMusicClient.ResolvedStream resolved =
-                                    registry.getInnertubeClient().resolveAudioStream(videoId, "HIGHEST");
+                                    registry.getInnertubeClient().resolveAudioStream(videoId, quality);
                             return dataSpec.withUri(Uri.parse(resolved.streamUrl));
                         } catch (IOException ioEx) {
                             throw ioEx;
                         } catch (Exception ex) {
-                            throw new IOException("Failed to resolve native YouTube Music stream: " + ex.getMessage(), ex);
+                            throw new IOException(
+                                    "Failed to resolve native YouTube Music stream: " + ex.getMessage(),
+                                    ex
+                            );
                         }
                     }
                     return dataSpec;
                 }
         );
 
-        AudioAttributes audioAttributes = new AudioAttributes.Builder()
+        audioAttributes = new AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
                 .build();
 
-        player = new ExoPlayer.Builder(this)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(resolvingFactory))
-                .setAudioAttributes(audioAttributes, true)
-                .setHandleAudioBecomingNoisy(true)
-                .setWakeMode(C.WAKE_MODE_NETWORK)
-                .build();
+        primary = buildExoPlayer(true);
+        primary.addListener(primaryListener);
+        registry.setActiveAudioSessionId(primary.getAudioSessionId());
+        primaryLoudnessSlot.apply(primary.getAudioSessionId(), currentConfig.loudnessNormalization);
 
-        // Expose Next/Previous commands continuously so Android lock-screen & notification always render Skip Next/Prev
-        ForwardingPlayer sessionPlayer = new ForwardingPlayer(player) {
-            @Override
-            public Commands getAvailableCommands() {
-                return super.getAvailableCommands()
-                        .buildUpon()
-                        .addAll(
-                                COMMAND_SEEK_TO_NEXT,
-                                COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
-                                COMMAND_SEEK_TO_PREVIOUS,
-                                COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
-                        )
-                        .build();
-            }
-
-            @Override
-            public boolean isCommandAvailable(int command) {
-                if (command == COMMAND_SEEK_TO_NEXT
-                        || command == COMMAND_SEEK_TO_NEXT_MEDIA_ITEM
-                        || command == COMMAND_SEEK_TO_PREVIOUS
-                        || command == COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) {
-                    return true;
-                }
-                return super.isCommandAvailable(command);
-            }
-
-            @Override
-            public boolean hasNextMediaItem() {
-                return true;
-            }
-
-            @Override
-            public boolean hasPreviousMediaItem() {
-                return true;
-            }
-
-            @Override
-            public void seekToNext() {
-                NativeStreamRegistry.getInstance().dispatchNextRequested();
-            }
-
-            @Override
-            public void seekToNextMediaItem() {
-                NativeStreamRegistry.getInstance().dispatchNextRequested();
-            }
-
-            @Override
-            public void seekToPrevious() {
-                if (!NativeStreamRegistry.getInstance().dispatchPreviousRequested()) {
-                    super.seekTo(0L);
-                }
-            }
-
-            @Override
-            public void seekToPreviousMediaItem() {
-                if (!NativeStreamRegistry.getInstance().dispatchPreviousRequested()) {
-                    super.seekTo(0L);
-                }
-            }
-        };
+        sessionPlayer = new MutableDelegatingPlayer(primary, transportHooks);
 
         Intent launchIntent = new Intent(this, MainActivity.class)
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
@@ -143,34 +302,398 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
+        MediaSession.Callback sessionCallback = new MediaSession.Callback() {
+            @Override
+            @NonNull
+            public MediaSession.ConnectionResult onConnect(
+                    @NonNull MediaSession session,
+                    @NonNull MediaSession.ControllerInfo controller
+            ) {
+                MediaSession.ConnectionResult defaults =
+                        MediaSession.Callback.super.onConnect(session, controller);
+                return MediaSession.ConnectionResult.accept(
+                        defaults.availableSessionCommands
+                                .buildUpon()
+                                .add(APPLY_AUDIO_CONFIG_COMMAND)
+                                .build(),
+                        defaults.availablePlayerCommands
+                );
+            }
+
+            @Override
+            @NonNull
+            public ListenableFuture<SessionResult> onCustomCommand(
+                    @NonNull MediaSession session,
+                    @NonNull MediaSession.ControllerInfo controller,
+                    @NonNull SessionCommand customCommand,
+                    @NonNull Bundle args
+            ) {
+                if (ACTION_APPLY_AUDIO_CONFIG.equals(customCommand.customAction)) {
+                    AudioQualityConfig.AudioEngineConfig cfg = AudioConfigBundle.fromBundle(args);
+                    mainHandler.post(() -> applyAudioConfigLive(cfg));
+                    return Futures.immediateFuture(new SessionResult(SessionResult.RESULT_SUCCESS));
+                }
+                return MediaSession.Callback.super.onCustomCommand(
+                        session, controller, customCommand, args);
+            }
+        };
+
         mediaSession = new MediaSession.Builder(this, sessionPlayer)
                 .setSessionActivity(sessionActivity)
+                .setCallback(sessionCallback)
                 .build();
+
+        registry.setAudioConfigChangeListener(registryConfigListener);
+        applyAudioConfigLive(currentConfig);
+    }
+
+    private ExoPlayer buildExoPlayer(boolean handleAudioFocus) {
+        ExoPlayer exo = new ExoPlayer.Builder(this)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(resolvingFactory))
+                .setAudioAttributes(audioAttributes, handleAudioFocus)
+                .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(C.WAKE_MODE_NETWORK)
+                .build();
+        exo.setSkipSilenceEnabled(currentConfig.skipSilence);
+        exo.setPlaybackParameters(
+                new PlaybackParameters(currentConfig.playbackSpeed, currentConfig.pitchRatio)
+        );
+        return exo;
+    }
+
+    private ExoPlayer ensureStandbyPlayer() {
+        if (standby == null) {
+            standby = buildExoPlayer(false);
+            standby.addListener(standbyListener);
+        }
+        return standby;
+    }
+
+    private void applyAudioConfigLive(@NonNull AudioQualityConfig.AudioEngineConfig next) {
+        AudioQualityConfig.AudioEngineConfig prev = this.currentConfig;
+        this.currentConfig = next;
+
+        PlaybackParameters params = new PlaybackParameters(next.playbackSpeed, next.pitchRatio);
+        if (primary != null) {
+            primary.setSkipSilenceEnabled(next.skipSilence);
+            primary.setPlaybackParameters(params);
+            primaryLoudnessSlot.apply(primary.getAudioSessionId(), next.loudnessNormalization);
+        }
+        if (standby != null) {
+            standby.setSkipSilenceEnabled(next.skipSilence);
+            standby.setPlaybackParameters(params);
+            standbyLoudnessSlot.apply(standby.getAudioSessionId(), next.loudnessNormalization);
+        }
+
+        if (next.crossfadeSec <= 0) {
+            cancelCrossfade(true);
+            if (primary != null) {
+                primary.setPauseAtEndOfMediaItems(false);
+                if (!next.gapless) {
+                    int currIdx = primary.getCurrentMediaItemIndex();
+                    int count = primary.getMediaItemCount();
+                    if (currIdx >= 0 && count > currIdx + 1) {
+                        primary.removeMediaItems(currIdx + 1, count);
+                    }
+                }
+            }
+        } else {
+            if (crossfadeMachine.shouldCancelForCrossfadeSetting(
+                    next.crossfadeSec, prev.crossfadeSec)) {
+                cancelCrossfade(false);
+            }
+            if (primary != null && primary.isPlaying()) {
+                scheduleMonitor();
+            }
+        }
+    }
+
+    private void scheduleMonitor() {
+        if (monitorScheduled || primary == null || currentConfig.crossfadeSec <= 0) {
+            return;
+        }
+        if (!primary.isPlaying() && !crossfadeMachine.isCrossfading()) {
+            return;
+        }
+        monitorScheduled = true;
+        mainHandler.postDelayed(monitorRunnable, MONITOR_INTERVAL_MS);
+    }
+
+    private void scheduleRamp() {
+        if (rampScheduled || !crossfadeMachine.isCrossfading()) {
+            return;
+        }
+        rampScheduled = true;
+        mainHandler.postDelayed(rampRunnable, RAMP_INTERVAL_MS);
+    }
+
+    private void tickCrossfadeMonitor() {
+        if (primary == null || currentConfig.crossfadeSec <= 0 || !primary.isPlaying()) {
+            return;
+        }
+        if (crossfadeMachine.isCrossfading()) {
+            scheduleRamp();
+            return;
+        }
+
+        boolean repeatOne = primary.getRepeatMode() == Player.REPEAT_MODE_ONE;
+        int nextIdx = primary.getNextMediaItemIndex();
+        boolean hasNext = nextIdx != C.INDEX_UNSET
+                && nextIdx >= 0
+                && nextIdx < primary.getMediaItemCount();
+        MediaItem nextItem = hasNext ? primary.getMediaItemAt(nextIdx) : null;
+
+        if (repeatOne || nextItem == null) {
+            if (!crossfadeMachine.isIdle()) {
+                cancelCrossfade(false);
+            }
+            return;
+        }
+
+        if (!crossfadeMachine.isIdle()
+                && crossfadeMachine.shouldCancelForNextChange(nextItem.mediaId)) {
+            cancelCrossfade(false);
+        }
+
+        long posMs = Math.max(0L, primary.getCurrentPosition());
+        long durMs = primary.getDuration();
+        if (durMs == C.TIME_UNSET || durMs <= 0L) {
+            scheduleMonitor();
+            return;
+        }
+
+        if (crossfadeMachine.isIdle()) {
+            if (CrossfadeMath.shouldPrebuffer(
+                    posMs, durMs, currentConfig.crossfadeSec, repeatOne, true)) {
+                prepareStandbyForItem(nextItem);
+            }
+        }
+
+        if (crossfadeMachine.isPreparing()) {
+            if (CrossfadeMath.shouldStartCrossfade(
+                    posMs, durMs, currentConfig.crossfadeSec, repeatOne, true)) {
+                if (standby != null && standby.getPlaybackState() == Player.STATE_READY) {
+                    long remainingMs = Math.max(250L, durMs - posMs);
+                    long effectiveMediaFadeMs = Math.min(
+                            CrossfadeMath.effectiveCrossfadeMs(durMs, currentConfig.crossfadeSec),
+                            remainingMs
+                    );
+                    long effectiveWallFadeMs = CrossfadeMath.wallClockFadeMs(
+                            effectiveMediaFadeMs,
+                            currentConfig.playbackSpeed
+                    );
+                    primary.setPauseAtEndOfMediaItems(true);
+                    standby.setVolume(0f);
+                    standby.setPlayWhenReady(true);
+                    standby.play();
+                    crossfadeMachine.beginCrossfade(SystemClock.elapsedRealtime(), effectiveWallFadeMs);
+                    scheduleRamp();
+                    return;
+                }
+            }
+        }
+
+        scheduleMonitor();
+    }
+
+    private void prepareStandbyForItem(@NonNull MediaItem nextItem) {
+        ExoPlayer target = ensureStandbyPlayer();
+        target.setAudioAttributes(audioAttributes, false);
+        target.setVolume(0f);
+        target.setSkipSilenceEnabled(currentConfig.skipSilence);
+        target.setPlaybackParameters(
+                new PlaybackParameters(currentConfig.playbackSpeed, currentConfig.pitchRatio)
+        );
+        target.setPlayWhenReady(false);
+        target.setMediaItem(nextItem, true);
+        target.prepare();
+        crossfadeMachine.beginPrepare(nextItem.mediaId);
+    }
+
+    private void tickCrossfadeRamp() {
+        if (!crossfadeMachine.isCrossfading() || primary == null || standby == null) {
+            return;
+        }
+
+        long elapsed = SystemClock.elapsedRealtime() - crossfadeMachine.getFadeStartElapsedMs();
+        double progress = CrossfadeMath.computeProgress(elapsed, crossfadeMachine.getEffectiveFadeMs());
+        float masterVol = sessionPlayer != null ? sessionPlayer.getTargetVolume() : 1.0f;
+
+        primary.setVolume(CrossfadeMath.equalPowerFadeOut(progress, masterVol));
+        standby.setVolume(CrossfadeMath.equalPowerFadeIn(progress, masterVol));
+
+        long durMs = primary.getDuration();
+        long posMs = primary.getCurrentPosition();
+        boolean primaryEnded = primary.getPlaybackState() == Player.STATE_ENDED
+                || (!primary.getPlayWhenReady()
+                        && durMs != C.TIME_UNSET
+                        && durMs > 0L
+                        && posMs >= durMs - 250L);
+
+        if (progress >= 1.0 || primaryEnded) {
+            completeCrossfadeHandoff(false);
+            return;
+        }
+        scheduleRamp();
+    }
+
+    private void completeCrossfadeHandoff(boolean primaryAlreadyAdvanced) {
+        mainHandler.removeCallbacks(rampRunnable);
+        rampScheduled = false;
+
+        if (primary == null || standby == null || sessionPlayer == null) {
+            crossfadeMachine.cancel();
+            return;
+        }
+
+        List<MediaItem> remainingItems = new ArrayList<>();
+        int startRemainingIdx = C.INDEX_UNSET;
+        if (primaryAlreadyAdvanced) {
+            int currIdx = primary.getCurrentMediaItemIndex();
+            if (currIdx != C.INDEX_UNSET && currIdx >= 0) {
+                startRemainingIdx = currIdx + 1;
+            }
+        } else {
+            int nextIdx = primary.getNextMediaItemIndex();
+            if (nextIdx != C.INDEX_UNSET && nextIdx >= 0) {
+                startRemainingIdx = nextIdx + 1;
+            }
+        }
+        if (startRemainingIdx != C.INDEX_UNSET) {
+            int count = primary.getMediaItemCount();
+            for (int i = startRemainingIdx; i < count; i++) {
+                remainingItems.add(primary.getMediaItemAt(i));
+            }
+        }
+
+        ExoPlayer oldPrimary = primary;
+        ExoPlayer newPrimary = standby;
+        int inheritedRepeatMode = oldPrimary.getRepeatMode();
+        float masterVol = sessionPlayer.getTargetVolume();
+
+        oldPrimary.removeListener(primaryListener);
+        newPrimary.removeListener(standbyListener);
+
+        // Release focus and halt old primary BEFORE promoting new primary to audio focus.
+        oldPrimary.setAudioAttributes(audioAttributes, false);
+        oldPrimary.setPauseAtEndOfMediaItems(false);
+        oldPrimary.pause();
+        oldPrimary.stop();
+        oldPrimary.clearMediaItems();
+        primaryLoudnessSlot.release();
+
+        LoudnessSlot tempSlot = primaryLoudnessSlot;
+        primaryLoudnessSlot = standbyLoudnessSlot;
+        standbyLoudnessSlot = tempSlot;
+
+        newPrimary.setVolume(masterVol);
+        newPrimary.setAudioAttributes(audioAttributes, true);
+        newPrimary.setPauseAtEndOfMediaItems(false);
+        newPrimary.setSkipSilenceEnabled(currentConfig.skipSilence);
+        newPrimary.setPlaybackParameters(
+                new PlaybackParameters(currentConfig.playbackSpeed, currentConfig.pitchRatio)
+        );
+        newPrimary.setRepeatMode(inheritedRepeatMode);
+        if (!remainingItems.isEmpty()) {
+            newPrimary.addMediaItems(remainingItems);
+        }
+
+        int newSessionId = newPrimary.getAudioSessionId();
+        NativeStreamRegistry.getInstance().setActiveAudioSessionId(newSessionId);
+        primaryLoudnessSlot.apply(newSessionId, currentConfig.loudnessNormalization);
+
+        primary = newPrimary;
+        standby = oldPrimary;
+        primary.addListener(primaryListener);
+        standby.addListener(standbyListener);
+
+        crossfadeMachine.completeHandoff();
+        sessionPlayer.swapDelegate(primary, true);
+
+        if (currentConfig.crossfadeSec > 0 && primary.isPlaying()) {
+            scheduleMonitor();
+        }
+    }
+
+    private void reconcileCrossfadeWithQueue() {
+        if (primary == null || crossfadeMachine.isIdle()) {
+            return;
+        }
+        int nextIdx = primary.getNextMediaItemIndex();
+        String currentNextId = (nextIdx != C.INDEX_UNSET
+                && nextIdx >= 0
+                && nextIdx < primary.getMediaItemCount())
+                ? primary.getMediaItemAt(nextIdx).mediaId
+                : null;
+        if (crossfadeMachine.shouldCancelForNextChange(currentNextId)) {
+            cancelCrossfade(false);
+        }
+    }
+
+    private void cancelCrossfade(boolean releaseStandby) {
+        mainHandler.removeCallbacks(rampRunnable);
+        rampScheduled = false;
+        crossfadeMachine.cancel();
+
+        if (primary != null) {
+            primary.setPauseAtEndOfMediaItems(false);
+            float masterVol = sessionPlayer != null ? sessionPlayer.getTargetVolume() : 1.0f;
+            primary.setVolume(masterVol);
+        }
+        if (standby != null) {
+            standby.pause();
+            standby.stop();
+            standby.clearMediaItems();
+            standbyLoudnessSlot.release();
+            if (releaseStandby) {
+                standby.removeListener(standbyListener);
+                standby.release();
+                standby = null;
+            }
+        }
     }
 
     @Override
-    public MediaSession onGetSession(MediaSession.ControllerInfo controllerInfo) {
+    public MediaSession onGetSession(@NonNull MediaSession.ControllerInfo controllerInfo) {
         return mediaSession;
     }
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        if (player == null || !player.getPlayWhenReady() || player.getMediaItemCount() == 0
-                || player.getPlaybackState() == Player.STATE_ENDED) {
+        if (primary == null
+                || !primary.getPlayWhenReady()
+                || primary.getMediaItemCount() == 0
+                || primary.getPlaybackState() == Player.STATE_ENDED) {
             stopSelf();
         }
     }
 
     @Override
     public void onDestroy() {
+        NativeStreamRegistry.getInstance().setAudioConfigChangeListener(null);
+        mainHandler.removeCallbacks(monitorRunnable);
+        mainHandler.removeCallbacks(rampRunnable);
+        monitorScheduled = false;
+        rampScheduled = false;
+
+        primaryLoudnessSlot.release();
+        standbyLoudnessSlot.release();
+
         if (mediaSession != null) {
             mediaSession.release();
             mediaSession = null;
         }
-        if (player != null) {
-            player.release();
-            player = null;
+        if (standby != null) {
+            standby.removeListener(standbyListener);
+            standby.release();
+            standby = null;
         }
+        if (primary != null) {
+            primary.removeListener(primaryListener);
+            primary.release();
+            primary = null;
+        }
+        NativeStreamRegistry.getInstance().setActiveAudioSessionId(0);
         super.onDestroy();
     }
 }

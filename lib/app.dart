@@ -12,8 +12,10 @@ import 'state/app_providers.dart';
 import 'state/overlay_provider.dart';
 import 'state/player_provider.dart';
 import 'widgets/artist_info_modal.dart';
+import 'widgets/category_browse_sheet.dart';
 import 'widgets/now_playing_sheet.dart';
 import 'widgets/player_bar.dart';
+import 'widgets/remote_playlist_sheet.dart';
 import 'widgets/track_action_sheet.dart';
 
 class RiVibeApp extends StatelessWidget {
@@ -58,13 +60,21 @@ class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
     final overlay = ref.read(overlayProvider);
     final overlayNotifier = ref.read(overlayProvider.notifier);
 
-    // Layer 1: Track menu and artist modal
+    // Layer 1: Track menu, artist modal, category browse & remote playlist
     if (overlay.trackMenu != null) {
       overlayNotifier.closeTrackMenu();
       return;
     }
     if (overlay.artistInfo != null) {
       overlayNotifier.closeArtistInfo();
+      return;
+    }
+    if (overlay.activeRemotePlaylist != null) {
+      overlayNotifier.closeRemotePlaylist();
+      return;
+    }
+    if (overlay.activeCategory != null) {
+      overlayNotifier.closeCategory();
       return;
     }
 
@@ -264,7 +274,39 @@ class _ObsidianTopBar extends ConsumerWidget {
                   style: brandCursiveStyle(fontSize: 24),
                 ),
                 const Spacer(),
-                if (activeTab != AppTab.search)
+                IconButton(
+                  tooltip: 'Listening history',
+                  onPressed: () =>
+                      ref.read(overlayProvider.notifier).selectLibrarySubTab('history'),
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.06),
+                    minimumSize: const Size(36, 36),
+                    padding: EdgeInsets.zero,
+                  ),
+                  icon: const Icon(
+                    Icons.history_rounded,
+                    size: 19,
+                    color: RiVibeColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                IconButton(
+                  tooltip: 'Listening stats',
+                  onPressed: () =>
+                      ref.read(overlayProvider.notifier).selectLibrarySubTab('stats'),
+                  style: IconButton.styleFrom(
+                    backgroundColor: Colors.white.withValues(alpha: 0.06),
+                    minimumSize: const Size(36, 36),
+                    padding: EdgeInsets.zero,
+                  ),
+                  icon: const Icon(
+                    Icons.insights_rounded,
+                    size: 19,
+                    color: RiVibeColors.textSecondary,
+                  ),
+                ),
+                if (activeTab != AppTab.search) ...[
+                  const SizedBox(width: 6),
                   IconButton(
                     tooltip: 'Quick search',
                     onPressed: onSearchPressed,
@@ -279,6 +321,7 @@ class _ObsidianTopBar extends ConsumerWidget {
                       color: RiVibeColors.textSecondary,
                     ),
                   ),
+                ],
               ],
             ),
           ),
@@ -335,14 +378,22 @@ class _OverlayModalLayer extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final artistInfo = ref.watch(overlayProvider.select((s) => s.artistInfo));
     final trackMenu = ref.watch(overlayProvider.select((s) => s.trackMenu));
+    final activeCategory = ref.watch(overlayProvider.select((s) => s.activeCategory));
+    final activeRemotePlaylist =
+        ref.watch(overlayProvider.select((s) => s.activeRemotePlaylist));
 
-    if (artistInfo == null && trackMenu == null) {
+    if (artistInfo == null &&
+        trackMenu == null &&
+        activeCategory == null &&
+        activeRemotePlaylist == null) {
       return const SizedBox.shrink();
     }
 
     return Stack(
       fit: StackFit.expand,
       children: [
+        if (activeCategory != null) CategoryBrowseSheet(category: activeCategory),
+        if (activeRemotePlaylist != null) RemotePlaylistSheet(summary: activeRemotePlaylist),
         if (artistInfo != null) ArtistInfoModal(target: artistInfo),
         if (trackMenu != null) TrackActionSheet(target: trackMenu),
       ],

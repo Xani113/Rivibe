@@ -4,6 +4,7 @@ import '../core/theme.dart';
 import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
+import '../state/settings_provider.dart';
 import 'artwork_image.dart';
 
 class PlayerBar extends ConsumerWidget {
@@ -177,6 +178,10 @@ class _MiniPlayerProgressBar extends ConsumerWidget {
         ),
       ),
     );
+    final dynamicTint = ref.watch(
+      settingsProvider.select((s) => s.dynamicAlbumTint),
+    );
+    final activeColor = dynamicTint ? bar.accentColor : RiVibeColors.accent;
     final canSeek = bar.duration.isFinite && bar.duration > 0;
     final progress = canSeek ? (bar.currentTime / bar.duration).clamp(0.0, 1.0) : 0.0;
 
@@ -190,7 +195,7 @@ class _MiniPlayerProgressBar extends ConsumerWidget {
             alignment: Alignment.centerLeft,
             child: FractionallySizedBox(
               widthFactor: progress,
-              child: Container(color: bar.accentColor),
+              child: Container(color: activeColor),
             ),
           ),
         ),

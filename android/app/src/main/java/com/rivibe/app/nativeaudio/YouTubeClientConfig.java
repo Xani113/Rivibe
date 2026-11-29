@@ -140,8 +140,14 @@ public final class YouTubeClientConfig {
     }
 
     public JSONObject buildContext(String visitorData, String videoIdForEmbed) throws JSONException {
+        return buildContext(visitorData, videoIdForEmbed, null);
+    }
+
+    public JSONObject buildContext(String visitorData, String videoIdForEmbed, String contentCountry)
+            throws JSONException {
         Locale def = Locale.getDefault();
-        String gl = def.getCountry().isEmpty() ? "US" : def.getCountry();
+        String localeCountry = def.getCountry().isEmpty() ? "US" : def.getCountry();
+        String gl = AudioQualityConfig.normalizeCountryCode(contentCountry, localeCountry);
         String hl = def.getLanguage().isEmpty() ? "en" : def.getLanguage();
 
         JSONObject client = new JSONObject()

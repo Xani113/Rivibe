@@ -1,8 +1,12 @@
 package com.rivibe.app.nativeaudio;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
+import android.content.ContentResolver;
 import android.content.Context;
+import android.content.Intent;
+import android.media.audiofx.AudioEffect;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,6 +25,11 @@ import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.EventChannel;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -41,6 +50,13 @@ public final class RiVibeFlutterAudioBridge
     private static final String METHOD_CHANNEL = "com.rivibe.app/native_music";
     private static final String EVENT_CHANNEL = "com.rivibe.app/native_music_events";
     private static final long PROGRESS_INTERVAL_MS = 350L;
+    private static final int REQ_CODE_EXPORT_BACKUP = 9401;
+    private static final int REQ_CODE_IMPORT_BACKUP = 9402;
+    private static final int REQ_CODE_EQUALIZER = 9403;
+    private static final int BACKUP_OP_NONE = 0;
+    private static final int BACKUP_OP_EXPORT = 1;
+    private static final int BACKUP_OP_IMPORT = 2;
+    private static final int MAX_BACKUP_BYTES = 16 * 1024 * 1024;
 
     private final Activity activity;
     private final Context appContext;
@@ -54,6 +70,12 @@ public final class RiVibeFlutterAudioBridge
 
     private ListenableFuture<MediaController> controllerFuture;
     private MediaController mediaController;
+
+    @Nullable
+    private MethodChannel.Result pendingBackupResult;
+    @Nullable
+    private String pendingBackupJson;
+    private int pendingBackupOp = BACKUP_OP_NONE;
 
     private volatile String activeTrackId = "";
     private volatile String activeVideoId = "";
@@ -216,6 +238,15 @@ public final class RiVibeFlutterAudioBridge
             case "stop" -> handleStop(result);
             case "getPlaybackState" -> handleGetPlaybackState(result);
             case "minimizeApp" -> handleMinimizeApp(result);
+            case "configureAudioEngine" -> handleConfigureAudioEngine(call, result);
+            case "openSystemEqualizer" -> handleOpenSystemEqualizer(result);
+            case "clearStreamCache" -> handleClearStreamCache(result);
+            case "exportBackupFile" -> handleExportBackupFile(call, result);
+            case "importBackupFile" -> handleImportBackupFile(result);
+            case "fetchExploreCategories" -> handleFetchExploreCategories(call, result);
+            case "fetchBrowseCategory" -> handleFetchBrowseCategory(call, result);
+            case "fetchHomeShelves" -> handleFetchHomeShelves(call, result);
+            case "fetchPlaylistTracks" -> handleFetchPlaylistTracks(call, result);
             default -> result.notImplemented();
         }
     }
@@ -286,7 +317,10 @@ public final class RiVibeFlutterAudioBridge
 
     private void handleResolveStream(MethodCall call, MethodChannel.Result result) {
         String videoId = strArg(call, "videoId", "");
-        String quality = strArg(call, "quality", "HIGHEST");
+        String rawQuality = call.argument("quality");
+        String quality = (rawQuality != null && !rawQuality.trim().isEmpty())
+                ? rawQuality.trim()
+                : NativeStreamRegistry.getInstance().getAudioConfig().audioQuality;
         if (videoId.isEmpty()) {
             result.error("INVALID_ARGS", "videoId is required", null);
             return;
@@ -389,13 +423,16 @@ public final class RiVibeFlutterAudioBridge
                 result.success(null);
                 return;
             }
+            AudioQualityConfig.AudioEngineConfig cfg =
+                    NativeStreamRegistry.getInstance().getAudioConfig();
+            boolean allowUpcoming = cfg.crossfadeSec > 0 || cfg.gapless;
             int count = controller.getMediaItemCount();
             if (count > 0) {
                 int currentIdx = Math.max(0, controller.getCurrentMediaItemIndex());
                 if (count > currentIdx + 1) {
                     controller.removeMediaItems(currentIdx + 1, count);
                 }
-                if (!upcomingItems.isEmpty()) {
+                if (allowUpcoming && !upcomingItems.isEmpty()) {
                     controller.addMediaItems(upcomingItems);
                 }
             }
@@ -480,12 +517,348 @@ public final class RiVibeFlutterAudioBridge
         });
     }
 
+    private void handleConfigureAudioEngine(MethodCall call, MethodChannel.Result result) {
+        int crossfadeSec = intArg(call, "crossfadeSec", 0);
+        boolean gapless = boolArg(call, "gapless", true);
+        boolean skipSilence = boolArg(call, "skipSilence", false);
+        boolean loudnessNorm = boolArg(call, "loudnessNormalization", false);
+        String audioQuality = strArg(call, "audioQuality", "AUTO");
+        double speed = doubleArg(call, "playbackSpeed", 1.0);
+        double pitchRatio;
+        Number pitchArg = call.argument("pitch");
+        if (pitchArg != null) {
+            pitchRatio = pitchArg.doubleValue();
+        } else {
+            Number semiArg = call.argument("pitchSemitones");
+            pitchRatio = semiArg != null ? Math.pow(2.0, semiArg.doubleValue() / 12.0) : 1.0;
+        }
+        String contentCountry = strArg(call, "contentCountry", "AUTO");
+
+        AudioQualityConfig.AudioEngineConfig cfg = new AudioQualityConfig.AudioEngineConfig(
+                crossfadeSec,
+                gapless,
+                skipSilence,
+                loudnessNorm,
+                audioQuality,
+                AudioQualityConfig.clampSpeed(speed),
+                AudioQualityConfig.clampPitchRatio(pitchRatio),
+                contentCountry
+        );
+
+        NativeStreamRegistry.getInstance().updateAudioConfig(cfg);
+        MediaController controller = mediaController;
+        if (controller != null && controller.isConnected()) {
+            controller.sendCustomCommand(
+                    RiVibePlaybackService.APPLY_AUDIO_CONFIG_COMMAND,
+                    AudioConfigBundle.toBundle(cfg)
+            );
+        }
+        result.success(null);
+    }
+
+    private void handleOpenSystemEqualizer(MethodChannel.Result result) {
+        mainHandler.post(() -> {
+            int sessionId = C.AUDIO_SESSION_ID_UNSET;
+            MediaController controller = mediaController;
+            if (controller != null && controller.isConnected()) {
+                sessionId = controller.getAudioSessionId();
+            }
+            if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) {
+                sessionId = NativeStreamRegistry.getInstance().getActiveAudioSessionId();
+            }
+
+            Intent intent = new Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL);
+            intent.putExtra(AudioEffect.EXTRA_PACKAGE_NAME, appContext.getPackageName());
+            intent.putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC);
+            if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0) {
+                intent.putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId);
+            }
+
+            if (appContext.getPackageManager().resolveActivity(intent, 0) == null) {
+                result.success(false);
+                return;
+            }
+            try {
+                activity.startActivityForResult(intent, REQ_CODE_EQUALIZER);
+                result.success(true);
+            } catch (ActivityNotFoundException | SecurityException ex) {
+                result.success(false);
+            }
+        });
+    }
+
+    private void handleClearStreamCache(MethodChannel.Result result) {
+        NativeStreamRegistry.getInstance().clearStreamCache();
+        result.success(null);
+    }
+
+    private void handleFetchExploreCategories(MethodCall call, MethodChannel.Result result) {
+        String countryCode = strArg(call, "countryCode", "");
+        networkExecutor.execute(() -> {
+            try {
+                JSONArray cats = NativeStreamRegistry.getInstance()
+                        .getInnertubeClient()
+                        .fetchExploreCategories(countryCode);
+                Map<String, Object> res = new HashMap<>();
+                res.put("categories", jsonArrayToList(cats));
+                mainHandler.post(() -> result.success(res));
+            } catch (Exception ex) {
+                mainHandler.post(() -> result.error(
+                        "EXPLORE_ERROR",
+                        ex.getMessage() != null ? ex.getMessage() : "Failed to load categories",
+                        null
+                ));
+            }
+        });
+    }
+
+    private void handleFetchBrowseCategory(MethodCall call, MethodChannel.Result result) {
+        String browseId = strArg(call, "browseId", "");
+        String params = strArg(call, "params", "");
+        String fallbackQuery = strArg(call, "fallbackQuery", "");
+        int limit = Math.max(1, intArg(call, "limit", 24));
+        networkExecutor.execute(() -> {
+            try {
+                JSONObject data = NativeStreamRegistry.getInstance()
+                        .getInnertubeClient()
+                        .fetchBrowseCategory(browseId, params, fallbackQuery, limit);
+                Map<String, Object> res = jsonObjectToMap(data);
+                mainHandler.post(() -> result.success(res));
+            } catch (Exception ex) {
+                mainHandler.post(() -> result.error(
+                        "BROWSE_CATEGORY_ERROR",
+                        ex.getMessage() != null ? ex.getMessage() : "Failed to load category",
+                        null
+                ));
+            }
+        });
+    }
+
+    private void handleFetchHomeShelves(MethodCall call, MethodChannel.Result result) {
+        String countryCode = strArg(call, "countryCode", "");
+        networkExecutor.execute(() -> {
+            try {
+                JSONArray shelves = NativeStreamRegistry.getInstance()
+                        .getInnertubeClient()
+                        .fetchHomeShelves(countryCode);
+                Map<String, Object> res = new HashMap<>();
+                res.put("shelves", jsonArrayToList(shelves));
+                mainHandler.post(() -> result.success(res));
+            } catch (Exception ex) {
+                mainHandler.post(() -> result.error(
+                        "HOME_SHELVES_ERROR",
+                        ex.getMessage() != null ? ex.getMessage() : "Failed to load home shelves",
+                        null
+                ));
+            }
+        });
+    }
+
+    private void handleFetchPlaylistTracks(MethodCall call, MethodChannel.Result result) {
+        String playlistId = strArg(call, "playlistId", "");
+        String browseId = strArg(call, "browseId", "");
+        int limit = Math.max(1, intArg(call, "limit", 40));
+        networkExecutor.execute(() -> {
+            try {
+                JSONObject data = NativeStreamRegistry.getInstance()
+                        .getInnertubeClient()
+                        .fetchPlaylistTracks(playlistId, browseId, limit);
+                Map<String, Object> res = jsonObjectToMap(data);
+                mainHandler.post(() -> result.success(res));
+            } catch (Exception ex) {
+                mainHandler.post(() -> result.error(
+                        "PLAYLIST_ERROR",
+                        ex.getMessage() != null ? ex.getMessage() : "Failed to load playlist",
+                        null
+                ));
+            }
+        });
+    }
+
+    private void handleExportBackupFile(MethodCall call, MethodChannel.Result result) {
+        if (pendingBackupResult != null) {
+            result.error("BACKUP_BUSY", "A backup operation is already in progress", null);
+            return;
+        }
+        String jsonPayload = call.argument("jsonPayload");
+        if (jsonPayload == null) {
+            result.error("INVALID_ARGS", "jsonPayload is required", null);
+            return;
+        }
+        String rawName = strArg(call, "fileName", "rivibe-backup.json").trim();
+        String safeFileName = rawName.isEmpty() ? "rivibe-backup.json" : rawName;
+
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, safeFileName);
+
+        pendingBackupResult = result;
+        pendingBackupJson = jsonPayload;
+        pendingBackupOp = BACKUP_OP_EXPORT;
+
+        mainHandler.post(() -> {
+            try {
+                activity.startActivityForResult(intent, REQ_CODE_EXPORT_BACKUP);
+            } catch (ActivityNotFoundException | SecurityException ex) {
+                MethodChannel.Result res = pendingBackupResult;
+                pendingBackupResult = null;
+                pendingBackupJson = null;
+                pendingBackupOp = BACKUP_OP_NONE;
+                if (res != null) {
+                    res.success(false);
+                }
+            }
+        });
+    }
+
+    private void handleImportBackupFile(MethodChannel.Result result) {
+        if (pendingBackupResult != null) {
+            result.error("BACKUP_BUSY", "A backup operation is already in progress", null);
+            return;
+        }
+
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(
+                Intent.EXTRA_MIME_TYPES,
+                new String[] { "application/json", "text/plain", "application/octet-stream" }
+        );
+
+        pendingBackupResult = result;
+        pendingBackupJson = null;
+        pendingBackupOp = BACKUP_OP_IMPORT;
+
+        mainHandler.post(() -> {
+            try {
+                activity.startActivityForResult(intent, REQ_CODE_IMPORT_BACKUP);
+            } catch (ActivityNotFoundException | SecurityException ex) {
+                MethodChannel.Result res = pendingBackupResult;
+                pendingBackupResult = null;
+                pendingBackupJson = null;
+                pendingBackupOp = BACKUP_OP_NONE;
+                if (res != null) {
+                    res.success(null);
+                }
+            }
+        });
+    }
+
+    public boolean handleActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
+        if (requestCode == REQ_CODE_EQUALIZER) {
+            return true;
+        }
+        if (requestCode != REQ_CODE_EXPORT_BACKUP && requestCode != REQ_CODE_IMPORT_BACKUP) {
+            return false;
+        }
+
+        MethodChannel.Result res = pendingBackupResult;
+        String payload = pendingBackupJson;
+        pendingBackupResult = null;
+        pendingBackupJson = null;
+        pendingBackupOp = BACKUP_OP_NONE;
+
+        if (res == null) {
+            return true;
+        }
+
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+            if (requestCode == REQ_CODE_EXPORT_BACKUP) {
+                res.success(false);
+            } else {
+                res.success(null);
+            }
+            return true;
+        }
+
+        Uri uri = data.getData();
+        ContentResolver resolver = appContext.getContentResolver();
+
+        if (requestCode == REQ_CODE_EXPORT_BACKUP) {
+            String content = payload != null ? payload : "";
+            networkExecutor.execute(() -> {
+                try (OutputStream out = openTruncatedOutputStream(resolver, uri)) {
+                    if (out == null) {
+                        mainHandler.post(() -> res.error("EXPORT_ERROR", "Unable to open backup destination", null));
+                        return;
+                    }
+                    out.write(content.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    mainHandler.post(() -> res.success(true));
+                } catch (Exception ex) {
+                    mainHandler.post(() -> res.error(
+                            "EXPORT_ERROR",
+                            ex.getMessage() != null ? ex.getMessage() : "Failed to export backup",
+                            null
+                    ));
+                }
+            });
+            return true;
+        }
+
+        networkExecutor.execute(() -> {
+            try (InputStream in = resolver.openInputStream(uri)) {
+                if (in == null) {
+                    mainHandler.post(() -> res.error("IMPORT_ERROR", "Unable to open selected backup file", null));
+                    return;
+                }
+                ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                int total = 0;
+                int read;
+                while ((read = in.read(chunk)) != -1) {
+                    total += read;
+                    if (total > MAX_BACKUP_BYTES) {
+                        mainHandler.post(() -> res.error("IMPORT_TOO_LARGE", "Backup file exceeds 16 MB limit", null));
+                        return;
+                    }
+                    buffer.write(chunk, 0, read);
+                }
+                String text = buffer.toString(StandardCharsets.UTF_8.name());
+                mainHandler.post(() -> res.success(text));
+            } catch (Exception ex) {
+                mainHandler.post(() -> res.error(
+                        "IMPORT_ERROR",
+                        ex.getMessage() != null ? ex.getMessage() : "Failed to read backup file",
+                        null
+                ));
+            }
+        });
+        return true;
+    }
+
+    @Nullable
+    private static OutputStream openTruncatedOutputStream(ContentResolver resolver, Uri uri)
+            throws IOException {
+        try {
+            OutputStream truncated = resolver.openOutputStream(uri, "wt");
+            if (truncated != null) return truncated;
+        } catch (IllegalArgumentException | UnsupportedOperationException | SecurityException ignored) {
+            // Fall back to default write mode if provider rejects "wt"
+        }
+        return resolver.openOutputStream(uri);
+    }
+
     public void dispose() {
         NativeStreamRegistry.getInstance().setMediaTransportListener(null);
+        MethodChannel.Result pending = pendingBackupResult;
+        int op = pendingBackupOp;
+        pendingBackupResult = null;
+        pendingBackupJson = null;
+        pendingBackupOp = BACKUP_OP_NONE;
+        if (pending != null) {
+            if (op == BACKUP_OP_EXPORT) {
+                pending.success(false);
+            } else {
+                pending.success(null);
+            }
+        }
         tickerRunning = false;
         mainHandler.removeCallbacks(progressTicker);
         if (mediaController != null) {
             mediaController.removeListener(playerListener);
+            mediaController.release();
             mediaController = null;
         }
         if (controllerFuture != null) {
@@ -550,11 +923,12 @@ public final class RiVibeFlutterAudioBridge
     private void prewarmVideoStream(String videoId) {
         String clean = videoId != null ? videoId.replace("yt-", "").trim() : "";
         if (clean.isEmpty()) return;
+        String quality = NativeStreamRegistry.getInstance().getAudioConfig().audioQuality;
         InnertubeMusicClient client = NativeStreamRegistry.getInstance().getInnertubeClient();
-        if (client.getCachedStream(clean) != null) return;
+        if (client.getCachedStream(clean, quality) != null) return;
         networkExecutor.execute(() -> {
             try {
-                client.resolveAudioStream(clean, "HIGHEST");
+                client.resolveAudioStream(clean, quality);
             } catch (Exception ignored) {
                 // Best-effort prefetch
             }
@@ -574,9 +948,18 @@ public final class RiVibeFlutterAudioBridge
 
     private void withController(MethodChannel.Result result, ControllerAction action) {
         mainHandler.post(() -> {
-            if (mediaController != null && mediaController.isConnected()) {
-                action.run(mediaController);
-                return;
+            if (mediaController != null) {
+                if (mediaController.isConnected()) {
+                    action.run(mediaController);
+                    return;
+                }
+                mediaController.removeListener(playerListener);
+                mediaController.release();
+                mediaController = null;
+                if (controllerFuture != null) {
+                    MediaController.releaseFuture(controllerFuture);
+                    controllerFuture = null;
+                }
             }
 
             if (controllerFuture == null) {
@@ -589,18 +972,30 @@ public final class RiVibeFlutterAudioBridge
 
             ListenableFuture<MediaController> future = controllerFuture;
             future.addListener(() -> {
+                if (controllerFuture == future) {
+                    controllerFuture = null;
+                }
                 try {
                     MediaController connected = future.get();
+                    if (!connected.isConnected()) {
+                        connected.release();
+                        result.error(
+                                "SERVICE_ERROR",
+                                "RiVibe playback service disconnected",
+                                null
+                        );
+                        return;
+                    }
                     if (mediaController != connected) {
                         if (mediaController != null) {
                             mediaController.removeListener(playerListener);
+                            mediaController.release();
                         }
                         mediaController = connected;
                         mediaController.addListener(playerListener);
                     }
                     action.run(connected);
                 } catch (Exception ex) {
-                    controllerFuture = null;
                     result.error(
                             "SERVICE_ERROR",
                             "Could not connect to RiVibe playback service",
@@ -684,6 +1079,24 @@ public final class RiVibeFlutterAudioBridge
     private static String strArg(MethodCall call, String key, String fallback) {
         Object val = call.argument(key);
         return val != null ? val.toString() : fallback;
+    }
+
+    private static int intArg(MethodCall call, String key, int fallback) {
+        Object val = call.argument(key);
+        if (val instanceof Number n) return n.intValue();
+        return fallback;
+    }
+
+    private static boolean boolArg(MethodCall call, String key, boolean fallback) {
+        Object val = call.argument(key);
+        if (val instanceof Boolean b) return b;
+        return fallback;
+    }
+
+    private static double doubleArg(MethodCall call, String key, double fallback) {
+        Object val = call.argument(key);
+        if (val instanceof Number n) return n.doubleValue();
+        return fallback;
     }
 
     private static String strVal(Object val, String fallback) {

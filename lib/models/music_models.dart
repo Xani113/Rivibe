@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 
 enum MusicProviderId { itunes, audius, youtube, lyricsovh, seed }
@@ -10,20 +12,39 @@ enum RepeatMode { off, all, one }
 
 enum SleepTimerMode { off, m15, m30, m60 }
 
+enum AudioQuality { auto, high, medium, low }
+
+extension AudioQualityX on AudioQuality {
+  String get label => switch (this) {
+    AudioQuality.auto => 'Auto',
+    AudioQuality.high => 'High (320 kbps)',
+    AudioQuality.medium => 'Medium (160 kbps)',
+    AudioQuality.low => 'Low (70 kbps)',
+  };
+
+  static AudioQuality fromName(String? raw) {
+    final normalized = (raw ?? '').trim().toLowerCase();
+    return AudioQuality.values.firstWhere(
+      (q) => q.name == normalized,
+      orElse: () => AudioQuality.auto,
+    );
+  }
+}
+
 extension SleepTimerModeX on SleepTimerMode {
   String get label => switch (this) {
-        SleepTimerMode.off => 'Off',
-        SleepTimerMode.m15 => '15m',
-        SleepTimerMode.m30 => '30m',
-        SleepTimerMode.m60 => '60m',
-      };
+    SleepTimerMode.off => 'Off',
+    SleepTimerMode.m15 => '15m',
+    SleepTimerMode.m30 => '30m',
+    SleepTimerMode.m60 => '60m',
+  };
 
   int get minutes => switch (this) {
-        SleepTimerMode.off => 0,
-        SleepTimerMode.m15 => 15,
-        SleepTimerMode.m30 => 30,
-        SleepTimerMode.m60 => 60,
-      };
+    SleepTimerMode.off => 0,
+    SleepTimerMode.m15 => 15,
+    SleepTimerMode.m30 => 30,
+    SleepTimerMode.m60 => 60,
+  };
 }
 
 enum MoodId {
@@ -125,23 +146,23 @@ class Track {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'artist': artist,
-        'album': album,
-        'artworkUrl': artworkUrl,
-        'audioUrl': audioUrl,
-        'youtubeVideoId': youtubeVideoId,
-        'streamType': streamType.name,
-        'durationSec': durationSec,
-        'genres': genres,
-        'moods': moods,
-        'releaseYear': releaseYear,
-        'source': source.name,
-        'externalUrl': externalUrl,
-        'explicit': explicit,
-        'popularity': popularity,
-      };
+    'id': id,
+    'title': title,
+    'artist': artist,
+    'album': album,
+    'artworkUrl': artworkUrl,
+    'audioUrl': audioUrl,
+    'youtubeVideoId': youtubeVideoId,
+    'streamType': streamType.name,
+    'durationSec': durationSec,
+    'genres': genres,
+    'moods': moods,
+    'releaseYear': releaseYear,
+    'source': source.name,
+    'externalUrl': externalUrl,
+    'explicit': explicit,
+    'popularity': popularity,
+  };
 
   factory Track.fromJson(Map<String, dynamic> json) {
     return Track(
@@ -154,13 +175,19 @@ class Track {
       youtubeVideoId: json['youtubeVideoId']?.toString(),
       streamType: StreamType.values.firstWhere(
         (e) => e.name == json['streamType'],
-        orElse: () => (json['youtubeVideoId'] != null && json['youtubeVideoId'].toString().isNotEmpty)
+        orElse: () =>
+            (json['youtubeVideoId'] != null &&
+                json['youtubeVideoId'].toString().isNotEmpty)
             ? StreamType.youtube
             : StreamType.none,
       ),
       durationSec: (json['durationSec'] as num?)?.round() ?? 180,
-      genres: (json['genres'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
-      moods: (json['moods'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
+      genres: (json['genres'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      moods: (json['moods'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
       releaseYear: (json['releaseYear'] as num?)?.toInt(),
       source: MusicProviderId.values.firstWhere(
         (e) => e.name == json['source'],
@@ -209,7 +236,8 @@ class Playlist {
   final bool isSystem;
 
   bool get isLikedSongs =>
-      id == 'pl-liked' || (isSystem && name.trim().toLowerCase() == 'liked songs');
+      id == 'pl-liked' ||
+      (isSystem && name.trim().toLowerCase() == 'liked songs');
 
   Playlist copyWith({
     String? id,
@@ -232,14 +260,14 @@ class Playlist {
   }
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'description': description,
-        'coverUrl': coverUrl,
-        'trackIds': trackIds,
-        'createdAt': createdAt,
-        'isSystem': isSystem,
-      };
+    'id': id,
+    'name': name,
+    'description': description,
+    'coverUrl': coverUrl,
+    'trackIds': trackIds,
+    'createdAt': createdAt,
+    'isSystem': isSystem,
+  };
 
   factory Playlist.fromJson(Map<String, dynamic> json) {
     return Playlist(
@@ -247,7 +275,9 @@ class Playlist {
       name: (json['name'] ?? 'Untitled Playlist').toString(),
       description: (json['description'] ?? '').toString(),
       coverUrl: (json['coverUrl'] ?? '').toString(),
-      trackIds: (json['trackIds'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
+      trackIds: (json['trackIds'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
       createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
       isSystem: json['isSystem'] == true,
     );
@@ -309,28 +339,32 @@ class TasteProfile {
   }
 
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'displayName': displayName,
-        'genreWeights': genreWeights,
-        'artistWeights': artistWeights,
-        'moodWeights': moodWeights,
-        'likedTrackIds': likedTrackIds,
-        'dislikedTrackIds': dislikedTrackIds,
-        'playCounts': playCounts,
-        'recentTrackIds': recentTrackIds,
-        'seedArtists': seedArtists,
-        'preferredMood': preferredMood.id,
-      };
+    'version': version,
+    'displayName': displayName,
+    'genreWeights': genreWeights,
+    'artistWeights': artistWeights,
+    'moodWeights': moodWeights,
+    'likedTrackIds': likedTrackIds,
+    'dislikedTrackIds': dislikedTrackIds,
+    'playCounts': playCounts,
+    'recentTrackIds': recentTrackIds,
+    'seedArtists': seedArtists,
+    'preferredMood': preferredMood.id,
+  };
 
   factory TasteProfile.fromJson(Map<String, dynamic> json) {
     Map<String, double> toDoubleMap(dynamic raw) {
       if (raw is! Map) return const {};
-      return raw.map((k, v) => MapEntry(k.toString(), (v as num?)?.toDouble() ?? 0.0));
+      return raw.map(
+        (k, v) => MapEntry(k.toString(), (v as num?)?.toDouble() ?? 0.0),
+      );
     }
 
     Map<String, int> toIntMap(dynamic raw) {
       if (raw is! Map) return const {};
-      return raw.map((k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0));
+      return raw.map(
+        (k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0),
+      );
     }
 
     return TasteProfile(
@@ -339,11 +373,19 @@ class TasteProfile {
       genreWeights: toDoubleMap(json['genreWeights']),
       artistWeights: toDoubleMap(json['artistWeights']),
       moodWeights: toDoubleMap(json['moodWeights']),
-      likedTrackIds: (json['likedTrackIds'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
-      dislikedTrackIds: (json['dislikedTrackIds'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
+      likedTrackIds: (json['likedTrackIds'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      dislikedTrackIds: (json['dislikedTrackIds'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
       playCounts: toIntMap(json['playCounts']),
-      recentTrackIds: (json['recentTrackIds'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
-      seedArtists: (json['seedArtists'] as List<dynamic>? ?? const []).map((e) => e.toString()).toList(),
+      recentTrackIds: (json['recentTrackIds'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      seedArtists: (json['seedArtists'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
       preferredMood: MoodId.fromId(json['preferredMood']?.toString()),
     );
   }
@@ -377,11 +419,11 @@ class ApiVault {
   }
 
   Map<String, dynamic> toJson() => {
-        'version': version,
-        'youtubeApiKey': youtubeApiKey,
-        'githubRepoUrl': githubRepoUrl,
-        'backendUrl': backendUrl,
-      };
+    'version': version,
+    'youtubeApiKey': youtubeApiKey,
+    'githubRepoUrl': githubRepoUrl,
+    'backendUrl': backendUrl,
+  };
 
   factory ApiVault.fromJson(Map<String, dynamic> json) {
     final repo = (json['githubRepoUrl'] ?? '').toString().trim();
@@ -462,4 +504,412 @@ class NativePlaybackSnapshot {
       isBuffering: map['isBuffering'] == true,
     );
   }
+}
+
+@immutable
+class PlayerSettings {
+  const PlayerSettings({
+    this.version = 1,
+    this.crossfadeSec = 0,
+    this.gapless = true,
+    this.skipSilence = false,
+    this.loudnessNormalization = false,
+    this.audioQuality = AudioQuality.auto,
+    this.playbackSpeed = 1.0,
+    this.pitchSemitones = 0,
+    this.dynamicAlbumTint = true,
+    this.lyricsAutoLoad = true,
+    this.lyricsFontScale = 1.0,
+    this.contentCountry = 'AUTO',
+    this.hideExplicit = false,
+    this.pauseListenHistory = false,
+  });
+
+  final int version;
+  final int crossfadeSec;
+  final bool gapless;
+  final bool skipSilence;
+  final bool loudnessNormalization;
+  final AudioQuality audioQuality;
+  final double playbackSpeed;
+  final int pitchSemitones;
+  final bool dynamicAlbumTint;
+  final bool lyricsAutoLoad;
+  final double lyricsFontScale;
+  final String contentCountry;
+  final bool hideExplicit;
+  final bool pauseListenHistory;
+
+  double get pitchRatio => math.pow(2.0, pitchSemitones / 12.0).toDouble();
+
+  static int clampCrossfade(int value) => value.clamp(0, 12);
+
+  static double clampSpeed(double value) {
+    if (!value.isFinite) return 1.0;
+    return ((value.clamp(0.5, 2.0) * 100).roundToDouble()) / 100.0;
+  }
+
+  static int clampPitchSemitones(int value) => value.clamp(-6, 6);
+
+  static double clampLyricsFontScale(double value) {
+    if (!value.isFinite) return 1.0;
+    return ((value.clamp(0.85, 1.4) * 100).roundToDouble()) / 100.0;
+  }
+
+  static String normalizeCountry(String? raw) {
+    final trimmed = (raw ?? '').trim().toUpperCase();
+    if (trimmed.isEmpty || trimmed == 'AUTO') return 'AUTO';
+    if (RegExp(r'^[A-Z]{2}$').hasMatch(trimmed)) return trimmed;
+    return 'AUTO';
+  }
+
+  PlayerSettings copyWith({
+    int? crossfadeSec,
+    bool? gapless,
+    bool? skipSilence,
+    bool? loudnessNormalization,
+    AudioQuality? audioQuality,
+    double? playbackSpeed,
+    int? pitchSemitones,
+    bool? dynamicAlbumTint,
+    bool? lyricsAutoLoad,
+    double? lyricsFontScale,
+    String? contentCountry,
+    bool? hideExplicit,
+    bool? pauseListenHistory,
+  }) {
+    return PlayerSettings(
+      version: version,
+      crossfadeSec: crossfadeSec != null
+          ? clampCrossfade(crossfadeSec)
+          : this.crossfadeSec,
+      gapless: gapless ?? this.gapless,
+      skipSilence: skipSilence ?? this.skipSilence,
+      loudnessNormalization:
+          loudnessNormalization ?? this.loudnessNormalization,
+      audioQuality: audioQuality ?? this.audioQuality,
+      playbackSpeed: playbackSpeed != null
+          ? clampSpeed(playbackSpeed)
+          : this.playbackSpeed,
+      pitchSemitones: pitchSemitones != null
+          ? clampPitchSemitones(pitchSemitones)
+          : this.pitchSemitones,
+      dynamicAlbumTint: dynamicAlbumTint ?? this.dynamicAlbumTint,
+      lyricsAutoLoad: lyricsAutoLoad ?? this.lyricsAutoLoad,
+      lyricsFontScale: lyricsFontScale != null
+          ? clampLyricsFontScale(lyricsFontScale)
+          : this.lyricsFontScale,
+      contentCountry: contentCountry != null
+          ? normalizeCountry(contentCountry)
+          : this.contentCountry,
+      hideExplicit: hideExplicit ?? this.hideExplicit,
+      pauseListenHistory: pauseListenHistory ?? this.pauseListenHistory,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'version': version,
+    'crossfadeSec': crossfadeSec,
+    'gapless': gapless,
+    'skipSilence': skipSilence,
+    'loudnessNormalization': loudnessNormalization,
+    'audioQuality': audioQuality.name,
+    'playbackSpeed': playbackSpeed,
+    'pitchSemitones': pitchSemitones,
+    'dynamicAlbumTint': dynamicAlbumTint,
+    'lyricsAutoLoad': lyricsAutoLoad,
+    'lyricsFontScale': lyricsFontScale,
+    'contentCountry': contentCountry,
+    'hideExplicit': hideExplicit,
+    'pauseListenHistory': pauseListenHistory,
+  };
+
+  static int _safeIntRound(dynamic raw, int fallback) {
+    if (raw is int) return raw;
+    if (raw is num && raw.isFinite) return raw.round();
+    return fallback;
+  }
+
+  static int _safeIntTrunc(dynamic raw, int fallback) {
+    if (raw is int) return raw;
+    if (raw is num && raw.isFinite) return raw.toInt();
+    return fallback;
+  }
+
+  static double _safeDouble(dynamic raw, double fallback) {
+    if (raw is num && raw.isFinite) return raw.toDouble();
+    return fallback;
+  }
+
+  factory PlayerSettings.fromJson(Map<String, dynamic> json) {
+    final rawCrossfade = _safeIntRound(json['crossfadeSec'], 0);
+    final rawSpeed = _safeDouble(json['playbackSpeed'], 1.0);
+    final rawPitch = _safeIntRound(json['pitchSemitones'], 0);
+    final rawFontScale = _safeDouble(json['lyricsFontScale'], 1.0);
+    final rawQuality = json['audioQuality'];
+    final rawCountry = json['contentCountry'];
+
+    return PlayerSettings(
+      version: _safeIntTrunc(json['version'], 1),
+      crossfadeSec: clampCrossfade(rawCrossfade),
+      gapless: json['gapless'] is bool ? json['gapless'] as bool : true,
+      skipSilence: json['skipSilence'] is bool
+          ? json['skipSilence'] as bool
+          : false,
+      loudnessNormalization: json['loudnessNormalization'] is bool
+          ? json['loudnessNormalization'] as bool
+          : false,
+      audioQuality: AudioQualityX.fromName(
+        rawQuality is String ? rawQuality : null,
+      ),
+      playbackSpeed: clampSpeed(rawSpeed),
+      pitchSemitones: clampPitchSemitones(rawPitch),
+      dynamicAlbumTint: json['dynamicAlbumTint'] is bool
+          ? json['dynamicAlbumTint'] as bool
+          : true,
+      lyricsAutoLoad: json['lyricsAutoLoad'] is bool
+          ? json['lyricsAutoLoad'] as bool
+          : true,
+      lyricsFontScale: clampLyricsFontScale(rawFontScale),
+      contentCountry: normalizeCountry(
+        rawCountry is String ? rawCountry : null,
+      ),
+      hideExplicit: json['hideExplicit'] is bool
+          ? json['hideExplicit'] as bool
+          : false,
+      pauseListenHistory: json['pauseListenHistory'] is bool
+          ? json['pauseListenHistory'] as bool
+          : false,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is PlayerSettings &&
+        other.version == version &&
+        other.crossfadeSec == crossfadeSec &&
+        other.gapless == gapless &&
+        other.skipSilence == skipSilence &&
+        other.loudnessNormalization == loudnessNormalization &&
+        other.audioQuality == audioQuality &&
+        other.playbackSpeed == playbackSpeed &&
+        other.pitchSemitones == pitchSemitones &&
+        other.dynamicAlbumTint == dynamicAlbumTint &&
+        other.lyricsAutoLoad == lyricsAutoLoad &&
+        other.lyricsFontScale == lyricsFontScale &&
+        other.contentCountry == contentCountry &&
+        other.hideExplicit == hideExplicit &&
+        other.pauseListenHistory == pauseListenHistory;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    version,
+    crossfadeSec,
+    gapless,
+    skipSilence,
+    loudnessNormalization,
+    audioQuality,
+    playbackSpeed,
+    pitchSemitones,
+    dynamicAlbumTint,
+    lyricsAutoLoad,
+    lyricsFontScale,
+    contentCountry,
+    hideExplicit,
+    pauseListenHistory,
+  );
+}
+
+@immutable
+class ExploreCategory {
+  const ExploreCategory({
+    required this.id,
+    required this.title,
+    required this.colorValue,
+    this.browseId = '',
+    this.params = '',
+    this.artworkUrl = '',
+    this.query = '',
+  });
+
+  final String id;
+  final String title;
+  final int colorValue;
+  final String browseId;
+  final String params;
+  final String artworkUrl;
+  final String query;
+
+  ExploreCategory copyWith({
+    String? id,
+    String? title,
+    int? colorValue,
+    String? browseId,
+    String? params,
+    String? artworkUrl,
+    String? query,
+  }) {
+    return ExploreCategory(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      colorValue: colorValue ?? this.colorValue,
+      browseId: browseId ?? this.browseId,
+      params: params ?? this.params,
+      artworkUrl: artworkUrl ?? this.artworkUrl,
+      query: query ?? this.query,
+    );
+  }
+
+  factory ExploreCategory.fromMap(
+    Map<dynamic, dynamic> map, {
+    int fallbackColor = 0xFF7C5CFF,
+  }) {
+    final rawColor = (map['colorValue'] as num?)?.toInt() ?? 0;
+    final safeColor = rawColor != 0
+        ? ((rawColor & 0x00FFFFFF) | 0xFF000000)
+        : fallbackColor;
+    final title = (map['title'] ?? '').toString().trim();
+    return ExploreCategory(
+      id: (map['id'] ?? title).toString(),
+      title: title.isEmpty ? 'Browse' : title,
+      colorValue: safeColor,
+      browseId: (map['browseId'] ?? '').toString(),
+      params: (map['params'] ?? '').toString(),
+      artworkUrl: (map['artworkUrl'] ?? '').toString(),
+      query: (map['query'] ?? title).toString(),
+    );
+  }
+}
+
+@immutable
+class RemotePlaylistSummary {
+  const RemotePlaylistSummary({
+    required this.id,
+    required this.title,
+    this.subtitle = '',
+    this.artworkUrl = '',
+    this.browseId = '',
+    this.playlistId = '',
+    this.youtubeVideoId = '',
+    this.itemType = 'playlist',
+    this.collageArtworks = const [],
+  });
+
+  final String id;
+  final String title;
+  final String subtitle;
+  final String artworkUrl;
+  final String browseId;
+  final String playlistId;
+  final String youtubeVideoId;
+  final String itemType; // 'playlist' | 'track'
+  final List<String> collageArtworks;
+
+  bool get isPlayableTrack => itemType == 'track' && youtubeVideoId.isNotEmpty;
+
+  factory RemotePlaylistSummary.fromMap(Map<dynamic, dynamic> map) {
+    final rawCollageArtworks =
+        map['collageArtworks'] as List<dynamic>? ??
+        map['artworkUrls'] as List<dynamic>? ??
+        const <dynamic>[];
+    return RemotePlaylistSummary(
+      id: (map['id'] ?? '').toString(),
+      title: (map['title'] ?? '').toString(),
+      subtitle: (map['subtitle'] ?? map['viewCountText'] ?? map['artist'] ?? '')
+          .toString(),
+      artworkUrl: (map['artworkUrl'] ?? '').toString(),
+      browseId: (map['browseId'] ?? '').toString(),
+      playlistId: (map['playlistId'] ?? '').toString(),
+      youtubeVideoId: (map['youtubeVideoId'] ?? '').toString(),
+      itemType: (map['itemType'] ?? 'playlist').toString(),
+      collageArtworks: rawCollageArtworks
+          .map((e) => e.toString())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class BrowseCategoryResult {
+  const BrowseCategoryResult({
+    this.tracks = const [],
+    this.playlists = const [],
+  });
+
+  final List<Track> tracks;
+  final List<RemotePlaylistSummary> playlists;
+}
+
+enum HomeShelfKind {
+  similarToArtist,
+  communityPlaylists,
+  editorial,
+  newReleases;
+
+  static HomeShelfKind fromName(String? raw) {
+    return switch (raw) {
+      'similarToArtist' || 'similar_artist' => HomeShelfKind.similarToArtist,
+      'communityPlaylists' ||
+      'community_playlists' => HomeShelfKind.communityPlaylists,
+      'newReleases' || 'new_releases' => HomeShelfKind.newReleases,
+      _ => HomeShelfKind.editorial,
+    };
+  }
+}
+
+@immutable
+class HomeShelf {
+  const HomeShelf({
+    required this.id,
+    required this.title,
+    this.strapline = '',
+    required this.kind,
+    this.headerArtworkUrl = '',
+    this.moreBrowseId = '',
+    this.items = const [],
+  });
+
+  final String id;
+  final String title;
+  final String strapline;
+  final HomeShelfKind kind;
+  final String headerArtworkUrl;
+  final String moreBrowseId;
+  final List<RemotePlaylistSummary> items;
+
+  factory HomeShelf.fromMap(Map<dynamic, dynamic> map) {
+    final rawItems = map['items'] as List<dynamic>? ?? const [];
+    return HomeShelf(
+      id: (map['id'] ?? '').toString(),
+      title: (map['title'] ?? '').toString(),
+      strapline: (map['strapline'] ?? map['kicker'] ?? '').toString(),
+      kind: HomeShelfKind.fromName((map['kind'] ?? map['type'])?.toString()),
+      headerArtworkUrl:
+          (map['headerArtworkUrl'] ?? map['artistAvatarUrl'] ?? '').toString(),
+      moreBrowseId: (map['moreBrowseId'] ?? '').toString(),
+      items: rawItems
+          .whereType<Map<dynamic, dynamic>>()
+          .map(RemotePlaylistSummary.fromMap)
+          .where((item) => item.title.isNotEmpty)
+          .toList(growable: false),
+    );
+  }
+}
+
+@immutable
+class RemotePlaylistDetail {
+  const RemotePlaylistDetail({
+    this.title = '',
+    this.subtitle = '',
+    this.artworkUrl = '',
+    this.tracks = const [],
+  });
+
+  final String title;
+  final String subtitle;
+  final String artworkUrl;
+  final List<Track> tracks;
 }

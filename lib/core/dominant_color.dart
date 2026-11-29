@@ -5,6 +5,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/music_models.dart';
 import 'format_utils.dart';
+import 'theme.dart';
 
 @immutable
 class TrackTintPalette {
@@ -26,6 +27,16 @@ class TrackTintPalette {
   final Color drawerSurface;
   final Color glowColor;
 }
+
+const TrackTintPalette obsidianDefaultTint = TrackTintPalette(
+  cardBg: Color(0x6B7C5CFF),
+  cardBorder: Color(0x3DA78BFA),
+  subtextColor: RiVibeColors.accentBright,
+  accentColor: RiVibeColors.accent,
+  deepSurface: RiVibeColors.bgCanvas,
+  drawerSurface: RiVibeColors.bgSurface,
+  glowColor: Color(0x8C7C5CFF),
+);
 
 const List<List<int>> _fallbackRgbPalettes = [
   [148, 58, 66],  // Deep rose / burgundy

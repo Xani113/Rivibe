@@ -1,6 +1,8 @@
 import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
 import '../core/theme.dart';
 import '../models/music_models.dart';
 import '../state/library_provider.dart';
@@ -27,8 +29,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     MoodId.jazz,
   ];
 
-  final PageController _multiPageController = PageController(viewportFraction: 0.92);
-  final PageController _singlePageController = PageController(viewportFraction: 1.0);
+  final PageController _multiPageController = PageController(
+    viewportFraction: 0.92,
+  );
+  final PageController _singlePageController = PageController(
+    viewportFraction: 1.0,
+  );
 
   @override
   void dispose() {
@@ -46,16 +52,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           recentTracks: s.recentTracks,
           activeMood: s.activeMood,
           isLoadingCatalog: s.isLoadingCatalog,
+          homeShelves: s.homeShelves,
+          isLoadingHomeShelves: s.isLoadingHomeShelves,
           likedIds: s.tasteProfile.likedTrackIds,
         ),
       ),
     );
     final playerSlice = ref.watch(
       playerProvider.select(
-        (s) => (
-          currentTrackId: s.currentTrack?.id,
-          isPlaying: s.isPlaying,
-        ),
+        (s) => (currentTrackId: s.currentTrack?.id, isPlaying: s.isPlaying),
       ),
     );
     final libraryNotifier = ref.read(libraryProvider.notifier);
@@ -91,17 +96,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       onTap: () => libraryNotifier.setActiveMood(mood),
                       child: AnimatedContainer(
                         duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 7,
+                        ),
                         decoration: BoxDecoration(
-                          color: active ? RiVibeColors.accent : const Color(0xFF121620),
+                          color: active
+                              ? RiVibeColors.accent
+                              : const Color(0xFF121620),
                           borderRadius: BorderRadius.circular(999),
                           border: Border.all(
-                            color: active ? const Color(0xFF8D70FF) : RiVibeColors.borderSubtle,
+                            color: active
+                                ? const Color(0xFF8D70FF)
+                                : RiVibeColors.borderSubtle,
                           ),
                           boxShadow: active
                               ? [
                                   BoxShadow(
-                                    color: RiVibeColors.accent.withValues(alpha: 0.35),
+                                    color: RiVibeColors.accent.withValues(
+                                      alpha: 0.35,
+                                    ),
                                     blurRadius: 14,
                                     offset: const Offset(0, 4),
                                   ),
@@ -114,7 +128,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
-                            color: active ? Colors.white : RiVibeColors.textSecondary,
+                            color: active
+                                ? Colors.white
+                                : RiVibeColors.textSecondary,
                           ),
                         ),
                       ),
@@ -143,7 +159,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                       Text(
                         'Quick Picks',
-                        style: TextStyle(fontSize: 19, fontWeight: FontWeight.w700),
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ],
                   ),
@@ -156,9 +175,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       ),
                       style: OutlinedButton.styleFrom(
                         backgroundColor: const Color(0xFF121620),
-                        side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.12),
+                        ),
                         shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
+                        ),
                         minimumSize: Size.zero,
                       ),
                       child: const Text(
@@ -184,11 +208,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 SizedBox(
                   height: math.min(4, quickPicks.length) * 66.0,
                   child: PageView.builder(
-                    controller: pageCount > 1 ? _multiPageController : _singlePageController,
+                    controller: pageCount > 1
+                        ? _multiPageController
+                        : _singlePageController,
                     padEnds: false,
                     itemCount: pageCount,
                     itemBuilder: (_, pageIdx) {
-                      final slice = quickPicks.skip(pageIdx * 4).take(4).toList(growable: false);
+                      final slice = quickPicks
+                          .skip(pageIdx * 4)
+                          .take(4)
+                          .toList(growable: false);
                       return Padding(
                         padding: const EdgeInsets.only(right: 10),
                         child: Column(
@@ -201,7 +230,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   track: entry.value,
                                   index: pageIdx * 4 + entry.key,
                                   compact: true,
-                                  isActive: playerSlice.currentTrackId == entry.value.id,
+                                  isActive:
+                                      playerSlice.currentTrackId ==
+                                      entry.value.id,
                                   isPlaying: playerSlice.isPlaying,
                                   isLiked: likedIds.contains(entry.value.id),
                                   onPlay: () => playerNotifier.playTrack(
@@ -209,11 +240,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                     contextTracks: tracks,
                                     appendSimilar: true,
                                   ),
-                                  onAddToQueue: () => playerNotifier.addToQueue(entry.value),
-                                  onToggleLike: () => libraryNotifier.toggleLike(entry.value),
-                                  onOpenMenu: () => overlayNotifier.openTrackMenu(
-                                    TrackMenuTarget(track: entry.value),
-                                  ),
+                                  onAddToQueue: () =>
+                                      playerNotifier.addToQueue(entry.value),
+                                  onToggleLike: () =>
+                                      libraryNotifier.toggleLike(entry.value),
+                                  onOpenMenu: () =>
+                                      overlayNotifier.openTrackMenu(
+                                        TrackMenuTarget(track: entry.value),
+                                      ),
                                 ),
                               )
                               .toList(growable: false),
@@ -256,18 +290,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
               ],
-
-              if (moreTracks.isNotEmpty) ...[
-                const SizedBox(height: 18),
-                const Text(
-                  'More to Explore',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 10),
-              ],
             ]),
           ),
         ),
+        for (final shelf in libSlice.homeShelves)
+          if (shelf.items.isNotEmpty)
+            SliverPadding(
+              padding: const EdgeInsets.only(top: 18),
+              sliver: SliverToBoxAdapter(
+                child: _HomeShelfSection(
+                  shelf: shelf,
+                  onOpenArtist: (artist) =>
+                      overlayNotifier.openArtistInfo(artist),
+                  onOpenPlaylist: overlayNotifier.openRemotePlaylist,
+                ),
+              ),
+            ),
+        if (libSlice.homeShelves.isEmpty && libSlice.isLoadingHomeShelves)
+          const SliverToBoxAdapter(
+            child: Padding(
+              padding: EdgeInsets.symmetric(vertical: 20),
+              child: Center(
+                child: SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            ),
+          ),
+        if (moreTracks.isNotEmpty)
+          const SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, 20, 16, 10),
+            sliver: SliverToBoxAdapter(
+              child: Text(
+                'More to Explore',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
         if (moreTracks.isNotEmpty)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 122),
@@ -303,6 +363,241 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 }
 
+class _HomeShelfSection extends StatelessWidget {
+  const _HomeShelfSection({
+    required this.shelf,
+    required this.onOpenArtist,
+    required this.onOpenPlaylist,
+  });
+
+  final HomeShelf shelf;
+  final ValueChanged<String> onOpenArtist;
+  final ValueChanged<RemotePlaylistSummary> onOpenPlaylist;
+
+  @override
+  Widget build(BuildContext context) {
+    final isArtistShelf = shelf.kind == HomeShelfKind.similarToArtist;
+    final artistName = shelf.title
+        .replaceFirst(RegExp(r'^Similar to\s+', caseSensitive: false), '')
+        .trim();
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (isArtistShelf)
+            Semantics(
+              button: true,
+              label: 'Open artist $artistName',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: artistName.isEmpty
+                    ? null
+                    : () => onOpenArtist(artistName),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Row(
+                    children: [
+                      ArtworkImage(
+                        src: shelf.headerArtworkUrl,
+                        width: 40,
+                        height: 40,
+                        borderRadius: BorderRadius.circular(20),
+                        maxCacheDimension: 120,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              shelf.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (shelf.strapline.isNotEmpty)
+                              Text(
+                                shelf.strapline.toUpperCase(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 9,
+                                  letterSpacing: 1.2,
+                                  fontWeight: FontWeight.w700,
+                                  color: RiVibeColors.textMuted,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                      const Icon(
+                        Icons.arrow_forward_rounded,
+                        color: RiVibeColors.textMuted,
+                        size: 19,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else ...[
+            if (shelf.strapline.isNotEmpty) ...[
+              Text(
+                shelf.strapline.toUpperCase(),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 9,
+                  letterSpacing: 1.3,
+                  fontWeight: FontWeight.w700,
+                  color: RiVibeColors.accentBright,
+                ),
+              ),
+              const SizedBox(height: 3),
+            ],
+            Text(
+              shelf.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            ),
+          ],
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 218,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: shelf.items.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              itemBuilder: (context, index) => _HomeShelfCard(
+                summary: shelf.items[index],
+                showPlayBadge: shelf.kind == HomeShelfKind.newReleases,
+                onTap: () => onOpenPlaylist(shelf.items[index]),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HomeShelfCard extends StatelessWidget {
+  const _HomeShelfCard({
+    required this.summary,
+    required this.showPlayBadge,
+    required this.onTap,
+  });
+
+  final RemotePlaylistSummary summary;
+  final bool showPlayBadge;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final collages = summary.collageArtworks;
+
+    return SizedBox(
+      width: 148,
+      child: Semantics(
+        button: true,
+        label:
+            '${summary.title}${summary.subtitle.isEmpty ? '' : ', ${summary.subtitle}'}',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        if (collages.isNotEmpty)
+                          GridView.count(
+                            physics: const NeverScrollableScrollPhysics(),
+                            padding: EdgeInsets.zero,
+                            crossAxisCount: 2,
+                            mainAxisSpacing: 2,
+                            crossAxisSpacing: 2,
+                            children: List.generate(4, (index) {
+                              final image = collages[index % collages.length];
+                              return ArtworkImage(
+                                src: image,
+                                width: 72,
+                                height: 72,
+                                maxCacheDimension: 160,
+                              );
+                            }),
+                          )
+                        else
+                          ArtworkImage(
+                            src: summary.artworkUrl,
+                            youtubeVideoId: summary.youtubeVideoId.isNotEmpty
+                                ? summary.youtubeVideoId
+                                : null,
+                            maxCacheDimension: 240,
+                          ),
+                        if (showPlayBadge)
+                          Positioned(
+                            right: 8,
+                            bottom: 8,
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: const BoxDecoration(
+                                color: RiVibeColors.accent,
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 7),
+                Text(
+                  summary.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (summary.subtitle.isNotEmpty)
+                  Text(
+                    summary.subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: RiVibeColors.textMuted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _SquareTrackCard extends StatelessWidget {
   const _SquareTrackCard({
     super.key,
@@ -327,7 +622,9 @@ class _SquareTrackCard extends StatelessWidget {
       width: width,
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: isActive ? RiVibeColors.accent.withValues(alpha: 0.08) : const Color(0xFF10131B),
+        color: isActive
+            ? RiVibeColors.accent.withValues(alpha: 0.08)
+            : const Color(0xFF10131B),
         borderRadius: BorderRadius.circular(18),
         border: Border.all(
           color: isActive
@@ -365,8 +662,15 @@ class _SquareTrackCard extends StatelessWidget {
                         ),
                         alignment: Alignment.center,
                         child: isPlaying
-                            ? const EqualizerBars(color: Colors.white, height: 12)
-                            : const Icon(Icons.play_arrow_rounded, size: 18, color: Colors.white),
+                            ? const EqualizerBars(
+                                color: Colors.white,
+                                height: 12,
+                              )
+                            : const Icon(
+                                Icons.play_arrow_rounded,
+                                size: 18,
+                                color: Colors.white,
+                              ),
                       ),
                     ),
                 ],
@@ -389,14 +693,19 @@ class _SquareTrackCard extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
-                          color: isActive ? RiVibeColors.accentBright : RiVibeColors.textPrimary,
+                          color: isActive
+                              ? RiVibeColors.accentBright
+                              : RiVibeColors.textPrimary,
                         ),
                       ),
                       Text(
                         track.artist,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontSize: 11, color: RiVibeColors.textMuted),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: RiVibeColors.textMuted,
+                        ),
                       ),
                     ],
                   ),
@@ -408,7 +717,11 @@ class _SquareTrackCard extends StatelessWidget {
                 padding: EdgeInsets.zero,
                 constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
                 onPressed: onAddToQueue,
-                icon: const Icon(Icons.playlist_add_rounded, size: 17, color: RiVibeColors.textMuted),
+                icon: const Icon(
+                  Icons.playlist_add_rounded,
+                  size: 17,
+                  color: RiVibeColors.textMuted,
+                ),
               ),
             ],
           ),

@@ -6,12 +6,14 @@ import '../core/dominant_color.dart';
 import '../core/format_utils.dart';
 import '../engine/vibe_engine.dart';
 import '../models/music_models.dart';
+import '../services/history_storage.dart';
 import '../services/music_apis.dart';
 import '../services/native_audio_bridge.dart';
 import '../services/seed_catalog.dart';
 import '../services/storage_service.dart';
 import 'app_providers.dart';
 import 'library_provider.dart';
+import 'settings_provider.dart';
 
 @immutable
 class PlayerState {
@@ -122,6 +124,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
   StorageService get _storage => ref.read(storageServiceProvider);
   NativeAudioBridge get _bridge => ref.read(nativeAudioBridgeProvider);
   MusicApiService get _api => ref.read(musicApiServiceProvider);
+  HistoryStorage get _history => ref.read(historyStorageProvider);
 
   StreamSubscription<NativeAudioEvent>? _eventSub;
   Timer? _toastTimer;
@@ -137,10 +140,17 @@ class PlayerNotifier extends Notifier<PlayerState> {
   Track? _sessionSeedTrack;
   List<Track>? _unshuffledQueue;
 
+  // History tracking
+  final Stopwatch _listenStopwatch = Stopwatch();
+
   Track? get _effectiveSeedTrack => _sessionSeedTrack ?? state.queue.firstOrNull ?? state.currentTrack;
 
   @override
   PlayerState build() {
+    // Eagerly trigger settings initialization & native engine sync on startup
+    // without subscribing PlayerNotifier to settings rebuilds.
+    ref.read(settingsProvider);
+
     final saved = _storage.loadSavedQueue();
     final initialQueue = saved?.queue ?? seedTracks.take(4).toList();
     final initialIdx = saved?.queueIndex ?? 0;
@@ -245,20 +255,26 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
   }
 
-  void _loadLyricsForTrack(Track? track) {
+  Future<void> loadLyricsForCurrentTrack({bool force = false}) {
+    return _loadLyricsForTrack(state.currentTrack, force: force);
+  }
+
+  Future<void> _loadLyricsForTrack(Track? track, {bool force = false}) async {
     final seq = ++_lyricsRequestSeq;
     if (track == null) {
       state = state.copyWith(clearLyrics: true, isLoadingLyrics: false);
       return;
     }
+    final autoLoad = ref.read(settingsProvider).lyricsAutoLoad;
+    if (!force && !autoLoad) {
+      state = state.copyWith(clearLyrics: true, isLoadingLyrics: false);
+      return;
+    }
     state = state.copyWith(clearLyrics: true, isLoadingLyrics: true);
-    unawaited(
-      _api.fetchLyrics(track.artist, track.title).then((result) {
-        if (seq == _lyricsRequestSeq) {
-          state = state.copyWith(lyrics: result, isLoadingLyrics: false);
-        }
-      }),
-    );
+    final result = await _api.fetchLyrics(track.artist, track.title);
+    if (seq == _lyricsRequestSeq) {
+      state = state.copyWith(lyrics: result, isLoadingLyrics: false);
+    }
   }
 
   void _persistQueue() {
@@ -304,10 +320,18 @@ class PlayerNotifier extends Notifier<PlayerState> {
       case TrackAutoAdvancedEvent(:final trackId):
         final matchIdx = state.queue.indexWhere((t) => t.id == trackId);
         if (matchIdx >= 0) {
+          if (state.currentTrack?.id == trackId && matchIdx == state.queueIndex) {
+            return;
+          }
           final prev = state.currentTrack;
-          if (prev != null) ref.read(libraryProvider.notifier).recordComplete(prev);
+          if (prev != null) {
+            ref.read(libraryProvider.notifier).recordComplete(prev);
+            unawaited(_logHistoryIfEligible(prev));
+          }
+          _stopListenTracking();
           final nextTrack = state.queue[matchIdx];
           ref.read(libraryProvider.notifier).recordPlay(nextTrack);
+          _startListenTracking(nextTrack);
           state = state.copyWith(
             currentTrack: nextTrack,
             queueIndex: matchIdx,
@@ -331,6 +355,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
         final curr = state.currentTrack;
         if (curr != null && (trackId.isEmpty || curr.id == trackId)) {
           ref.read(libraryProvider.notifier).recordComplete(curr);
+          unawaited(_logHistoryIfEligible(curr));
+          _stopListenTracking();
           unawaited(nextTrack(userSkipped: false));
         }
       case PlaybackErrorEvent(:final message):
@@ -355,6 +381,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
     _refreshTint(track);
     _loadLyricsForTrack(track);
+    _startListenTracking(track);
 
     final playable = await _api.resolveFullSongTrack(track);
     if (reqId != _playRequestSeq) return playable;
@@ -409,6 +436,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
     try {
       final lib = ref.read(libraryProvider);
+      final hideExplicit = ref.read(settingsProvider).hideExplicit;
       final existingIds = state.queue.map((t) => t.id).toSet();
 
       var fresh = await _api.fetchPersonalizedRecommendations(seedTrack, lib.activeMood);
@@ -416,11 +444,16 @@ class PlayerNotifier extends Notifier<PlayerState> {
         ref.read(libraryProvider.notifier).registerTracks(fresh);
       }
 
-      var candidates = fresh.where((f) => !existingIds.contains(f.id)).toList();
+      var candidates = fresh
+          .where((f) => !existingIds.contains(f.id) && (!hideExplicit || !f.explicit))
+          .toList();
       if (candidates.length < 8) {
         final updatedLib = ref.read(libraryProvider);
+        final catalogPool = hideExplicit
+            ? updatedLib.catalog.where((t) => !t.explicit).toList()
+            : updatedLib.catalog;
         final rankedCatalog = rankRecommendations(
-          updatedLib.catalog,
+          catalogPool,
           updatedLib.tasteProfile,
           limit: 25,
           maxPerArtist: 3,
@@ -441,7 +474,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
         final fallbackSearch = await _api.searchAllMusic(primaryArtist);
         if (fallbackSearch.isNotEmpty) {
           ref.read(libraryProvider.notifier).registerTracks(fallbackSearch);
-          candidates = fallbackSearch.where((t) => !existingIds.contains(t.id)).toList();
+          candidates = fallbackSearch
+              .where((t) => !existingIds.contains(t.id) && (!hideExplicit || !t.explicit))
+              .toList();
         }
       }
 
@@ -449,7 +484,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       final remaining = math.max(0, state.queue.length - 1 - state.queueIndex);
       final desired = math.max(15, 30 - remaining);
       final additions = candidates
-          .where((t) => !currentExisting.contains(t.id))
+          .where((t) => !currentExisting.contains(t.id) && (!hideExplicit || !t.explicit))
           .take(desired)
           .toList();
       if (additions.isEmpty) return const [];
@@ -479,13 +514,17 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _userInitiated = true;
     _sessionSeedTrack = track;
     final lib = ref.read(libraryProvider);
+    final hideExplicit = ref.read(settingsProvider).hideExplicit;
     final shouldAppend = appendSimilar || contextTracks == null || contextTracks.length <= 1;
 
+    final radioPool = hideExplicit
+        ? lib.catalog.where((t) => !t.explicit || t.id == track.id).toList()
+        : lib.catalog;
     final baseList = appendSimilar
         ? [track]
         : (contextTracks != null && contextTracks.isNotEmpty)
             ? contextTracks
-            : buildTrackRadioQueue(track, lib.catalog, lib.tasteProfile, limit: 40);
+            : buildTrackRadioQueue(track, radioPool, lib.tasteProfile, limit: 40);
 
     final foundIdx = baseList.indexWhere((t) => t.id == track.id);
     final rawQueue = foundIdx >= 0 ? baseList : [track, ...baseList];
@@ -678,7 +717,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _userInitiated = true;
     _sessionSeedTrack = seedTrack;
     final lib = ref.read(libraryProvider);
-    final initialQ = buildTrackRadioQueue(seedTrack, lib.catalog, lib.tasteProfile, limit: 40);
+    final hideExplicit = ref.read(settingsProvider).hideExplicit;
+    final initialPool = hideExplicit
+        ? lib.catalog.where((t) => !t.explicit || t.id == seedTrack.id).toList()
+        : lib.catalog;
+    final initialQ = buildTrackRadioQueue(seedTrack, initialPool, lib.tasteProfile, limit: 40);
     state = state.copyWith(queue: initialQ, queueIndex: 0);
     ref.read(libraryProvider.notifier).recordPlay(seedTrack);
     showToast('Starting radio from "${seedTrack.title}"');
@@ -687,9 +730,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final fresh = await _api.fetchPersonalizedRecommendations(seedTrack, lib.activeMood);
     ref.read(libraryProvider.notifier).registerTracks(fresh);
     final updatedLib = ref.read(libraryProvider);
+    final updatedHideExplicit = ref.read(settingsProvider).hideExplicit;
+    final combinedPool = [...fresh, ...updatedLib.catalog];
+    final filteredCombined = updatedHideExplicit
+        ? combinedPool.where((t) => !t.explicit || t.id == seedTrack.id).toList()
+        : combinedPool;
     final enriched = buildTrackRadioQueue(
       seedTrack,
-      [...fresh, ...updatedLib.catalog],
+      filteredCombined,
       updatedLib.tasteProfile,
       limit: 45,
     );
@@ -847,6 +895,32 @@ class PlayerNotifier extends Notifier<PlayerState> {
     if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining < 5) {
       unawaited(_extendQueueNearEnd(seed));
     }
+  }
+
+  void _startListenTracking(Track track) {
+    _listenStopwatch.reset();
+    _listenStopwatch.start();
+  }
+
+  void _stopListenTracking() {
+    _listenStopwatch.stop();
+  }
+
+  Future<void> _logHistoryIfEligible(Track track) async {
+    final listenedSec = _listenStopwatch.elapsed.inSeconds;
+    if (listenedSec < 15) return;
+    _listenStopwatch.reset();
+    final entry = PlayHistoryEntry(
+      trackId: track.id,
+      title: track.title,
+      artist: track.artist,
+      artworkUrl: track.artworkUrl,
+      durationSec: track.durationSec,
+      playedAtMs: DateTime.now().millisecondsSinceEpoch,
+      listenedSec: listenedSec,
+      sourceType: track.audioUrl != null ? 'local' : 'stream',
+    );
+    unawaited(_history.insert(entry));
   }
 
   Future<void> prevTrack() async {

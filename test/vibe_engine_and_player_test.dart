@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:rivibe/core/format_utils.dart';
 import 'package:rivibe/engine/vibe_engine.dart';
 import 'package:rivibe/models/music_models.dart';
+import 'package:rivibe/services/history_storage.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
 import 'package:rivibe/services/storage_service.dart';
 import 'package:rivibe/state/app_providers.dart';
 import 'package:rivibe/state/library_provider.dart';
 import 'package:rivibe/state/player_provider.dart';
+import 'package:rivibe/state/settings_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _UnitFakeBridge implements NativeAudioBridge {
@@ -20,6 +24,14 @@ class _UnitFakeBridge implements NativeAudioBridge {
   int pauseCount = 0;
   int resumeCount = 0;
   RepeatMode? lastRepeatMode;
+
+  final List<Map<String, dynamic>> engineConfigs = [];
+  int openEqualizerCount = 0;
+  bool equalizerAvailable = true;
+  int clearStreamCacheCount = 0;
+  final List<({String jsonPayload, String fileName})> exportedBackups = [];
+  bool exportBackupResult = true;
+  String? mockImportPayload;
 
   @override
   bool get isNativeAvailable => false;
@@ -85,11 +97,81 @@ class _UnitFakeBridge implements NativeAudioBridge {
 
   @override
   Future<void> minimizeApp() async {}
+
+  @override
+  Future<void> configureAudioEngine({
+    required int crossfadeSec,
+    required bool gapless,
+    required bool skipSilence,
+    required bool loudnessNormalization,
+    required AudioQuality audioQuality,
+    required double playbackSpeed,
+    required double pitch,
+    required String contentCountry,
+  }) async {
+    engineConfigs.add({
+      'crossfadeSec': crossfadeSec,
+      'gapless': gapless,
+      'skipSilence': skipSilence,
+      'loudnessNormalization': loudnessNormalization,
+      'audioQuality': audioQuality,
+      'playbackSpeed': playbackSpeed,
+      'pitch': pitch,
+      'contentCountry': contentCountry,
+    });
+  }
+
+  @override
+  Future<bool> openSystemEqualizer() async {
+    openEqualizerCount++;
+    return equalizerAvailable;
+  }
+
+  @override
+  Future<void> clearStreamCache() async {
+    clearStreamCacheCount++;
+  }
+
+  @override
+  Future<bool> exportBackupFile({
+    required String jsonPayload,
+    required String fileName,
+  }) async {
+    exportedBackups.add((jsonPayload: jsonPayload, fileName: fileName));
+    return exportBackupResult;
+  }
+
+  @override
+  Future<String?> importBackupFile() async => mockImportPayload;
+
+  @override
+  Future<List<ExploreCategory>> fetchExploreCategories({String? countryCode}) async => const [];
+
+  @override
+  Future<BrowseCategoryResult> fetchBrowseCategory({
+    required String browseId,
+    String params = '',
+    String fallbackQuery = '',
+    int limit = 24,
+  }) async =>
+      const BrowseCategoryResult();
+
+  @override
+  Future<List<HomeShelf>> fetchHomeShelves({String? countryCode}) async => const [];
+
+  @override
+  Future<RemotePlaylistDetail> fetchPlaylistTracks({
+    String playlistId = '',
+    String browseId = '',
+    int limit = 40,
+  }) async =>
+      const RemotePlaylistDetail();
 }
 
 class _UnitFakeApi extends MusicApiService {
   _UnitFakeApi(super.bridge);
   int searchCalls = 0;
+  int lyricsCalls = 0;
   final List<String> recommendationSeeds = [];
   List<Track> recommendationResults = const [];
   ArtistProfileInfo? artistProfileOverride;
@@ -123,12 +205,15 @@ class _UnitFakeApi extends MusicApiService {
   Future<Track> resolveFullSongTrack(Track track) async => track;
 
   @override
-  Future<LyricsResult> fetchLyrics(String artist, String title) async => LyricsResult(
-        artist: artist,
-        title: title,
-        lyrics: 'Test lyrics line',
-        source: 'mock',
-      );
+  Future<LyricsResult> fetchLyrics(String artist, String title) async {
+    lyricsCalls++;
+    return LyricsResult(
+      artist: artist,
+      title: title,
+      lyrics: 'Test lyrics line',
+      source: 'mock',
+    );
+  }
 }
 
 Track _makeTrack(
@@ -138,6 +223,7 @@ Track _makeTrack(
   int durationSec = 200,
   List<String> genres = const ['Indie'],
   List<String> moods = const ['chill'],
+  bool explicit = false,
 }) {
   return Track(
     id: id,
@@ -151,6 +237,7 @@ Track _makeTrack(
     genres: genres,
     moods: moods,
     source: MusicProviderId.audius,
+    explicit: explicit,
     popularity: 80,
   );
 }
@@ -447,6 +534,367 @@ void main() {
         containsAll(['t-1', 't-2']),
       );
       expect(st.isLoadingArtistProfile, isFalse);
+    });
+  });
+
+  group('PlayerSettings, Storage Backup & SettingsProvider (M1)', () {
+    test('PlayerSettings clamps bounds, computes pitchRatio, and migrates partial JSON safely', () {
+      const defaults = PlayerSettings();
+      expect(defaults.crossfadeSec, 0);
+      expect(defaults.gapless, isTrue);
+      expect(defaults.skipSilence, isFalse);
+      expect(defaults.loudnessNormalization, isFalse);
+      expect(defaults.audioQuality, AudioQuality.auto);
+      expect(defaults.playbackSpeed, 1.0);
+      expect(defaults.pitchSemitones, 0);
+      expect(defaults.pitchRatio, 1.0);
+      expect(defaults.contentCountry, 'AUTO');
+
+      final clamped = defaults.copyWith(
+        crossfadeSec: 99,
+        playbackSpeed: 4.5,
+        pitchSemitones: -12,
+        lyricsFontScale: 0.2,
+        contentCountry: ' in ',
+      );
+      expect(clamped.crossfadeSec, 12);
+      expect(clamped.playbackSpeed, 2.0);
+      expect(clamped.pitchSemitones, -6);
+      expect(clamped.pitchRatio, closeTo(math.pow(2.0, -6 / 12.0), 0.0001));
+      expect(clamped.lyricsFontScale, 0.85);
+      expect(clamped.contentCountry, 'IN');
+
+      // Backwards-compatible migration from empty/partial/invalid JSON
+      final migrated = PlayerSettings.fromJson({
+        'crossfadeSec': -5,
+        'playbackSpeed': double.nan,
+        'contentCountry': '123',
+        'audioQuality': 'medium',
+      });
+      expect(migrated.crossfadeSec, 0);
+      expect(migrated.playbackSpeed, 1.0);
+      expect(migrated.contentCountry, 'AUTO');
+      expect(migrated.audioQuality, AudioQuality.medium);
+      expect(migrated.dynamicAlbumTint, isTrue);
+      expect(migrated.lyricsAutoLoad, isTrue);
+
+      // Non-finite numbers and mismatched JSON field types must fall back safely without throwing
+      final nonFinite = PlayerSettings.fromJson({
+        'version': double.nan,
+        'crossfadeSec': double.nan,
+        'playbackSpeed': double.infinity,
+        'pitchSemitones': double.negativeInfinity,
+        'lyricsFontScale': double.nan,
+      });
+      expect(nonFinite.version, 1);
+      expect(nonFinite.crossfadeSec, 0);
+      expect(nonFinite.playbackSpeed, 1.0);
+      expect(nonFinite.pitchSemitones, 0);
+      expect(nonFinite.lyricsFontScale, 1.0);
+
+      final wrongTypes = PlayerSettings.fromJson({
+        'version': '1',
+        'crossfadeSec': '5',
+        'playbackSpeed': '1.25',
+        'pitchSemitones': <dynamic>[],
+        'lyricsFontScale': <String, dynamic>{},
+        'gapless': 'false',
+        'skipSilence': 'true',
+        'audioQuality': 42,
+        'contentCountry': ['IN'],
+      });
+      expect(wrongTypes.version, 1);
+      expect(wrongTypes.crossfadeSec, 0);
+      expect(wrongTypes.playbackSpeed, 1.0);
+      expect(wrongTypes.pitchSemitones, 0);
+      expect(wrongTypes.lyricsFontScale, 1.0);
+      expect(wrongTypes.gapless, isTrue);
+      expect(wrongTypes.skipSilence, isFalse);
+      expect(wrongTypes.audioQuality, AudioQuality.auto);
+      expect(wrongTypes.contentCountry, 'AUTO');
+    });
+
+    test('StorageService persists PlayerSettings and validates rivibe_backup_v1 export/import',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = StorageService(prefs);
+
+      const customSettings = PlayerSettings(
+        crossfadeSec: 6,
+        skipSilence: true,
+        loudnessNormalization: true,
+        audioQuality: AudioQuality.high,
+        playbackSpeed: 1.25,
+        pitchSemitones: 2,
+        contentCountry: 'IN',
+        hideExplicit: true,
+      );
+      await storage.savePlayerSettings(customSettings);
+      expect(storage.loadPlayerSettings(), customSettings);
+
+      final customTrack = _makeTrack('yt-exp-1', title: 'Exported Track', artist: 'Tester');
+      await storage.saveTracksCache([customTrack]);
+      await storage.savePlaylists([
+        ...storage.loadPlaylists(),
+        Playlist(
+          id: 'pl-custom-1',
+          name: 'Night Drive',
+          description: 'Roadtrip',
+          coverUrl: '',
+          trackIds: const ['yt-exp-1'],
+          createdAt: 123456,
+        ),
+      ]);
+      await storage.saveApiVault(const ApiVault(backendUrl: 'https://sync.example.com'));
+
+      final exported = storage.exportBackupJson(
+        playHistory: const [
+          {'id': 'h-1', 'trackId': 'yt-exp-1'},
+        ],
+      );
+      final decodedExport = jsonDecode(exported) as Map<String, dynamic>;
+      expect(decodedExport['schema'], StorageService.backupSchema);
+      expect((decodedExport['playHistory'] as List).length, 1);
+
+      // Restore into a fresh SharedPreferences instance
+      SharedPreferences.setMockInitialValues({});
+      final freshPrefs = await SharedPreferences.getInstance();
+      final freshStorage = StorageService(freshPrefs);
+
+      await expectLater(
+        () => freshStorage.importBackupJson('{"schema":"other","version":1}'),
+        throwsFormatException,
+      );
+      await expectLater(
+        () => freshStorage.importBackupJson('{"schema":"rivibe_backup_v1","version":"1"}'),
+        throwsFormatException,
+      );
+      await expectLater(
+        () => freshStorage.importBackupJson('{not-json'),
+        throwsFormatException,
+      );
+
+      // Atomic rollback: pre-existing settings remain untouched if a later nested section fails
+      const initialSettings = PlayerSettings(crossfadeSec: 4, audioQuality: AudioQuality.medium);
+      await freshStorage.savePlayerSettings(initialSettings);
+
+      final malformedTasteBackup = jsonEncode({
+        'schema': StorageService.backupSchema,
+        'version': 1,
+        'settings': {'crossfadeSec': 9, 'audioQuality': 'high'},
+        'tasteProfile': {
+          'version': 1,
+          'genreWeights': {'indie': 'not-a-number'},
+        },
+      });
+      await expectLater(
+        () => freshStorage.importBackupJson(malformedTasteBackup),
+        throwsFormatException,
+      );
+      expect(freshStorage.loadPlayerSettings(), initialSettings);
+
+      final malformedPlaylistBackup = jsonEncode({
+        'schema': StorageService.backupSchema,
+        'version': 1,
+        'settings': {'crossfadeSec': 11, 'audioQuality': 'low'},
+        'tasteProfile': const TasteProfile(displayName: 'New Listener').toJson(),
+        'playlists': [
+          {'id': 'pl-1', 'name': 'Test', 'createdAt': 'bad-timestamp'},
+        ],
+      });
+      await expectLater(
+        () => freshStorage.importBackupJson(malformedPlaylistBackup),
+        throwsFormatException,
+      );
+      expect(freshStorage.loadPlayerSettings(), initialSettings);
+
+      final importResult = await freshStorage.importBackupJson(exported);
+      expect(importResult.restoredSettings, isTrue);
+      expect(importResult.playlistCount, 2);
+      expect(importResult.trackCount, 1);
+      expect(importResult.playHistoryCount, 1);
+      expect(freshStorage.loadPlayerSettings(), customSettings);
+      expect(freshStorage.loadApiVault().backendUrl, 'https://sync.example.com');
+      expect(freshStorage.loadSavedTracks().any((t) => t.id == 'yt-exp-1'), isTrue);
+    });
+
+    test('SettingsNotifier syncs engine-only fields, filters explicit tracks, and respects lyricsAutoLoad & dedup',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final fakeBridge = _UnitFakeBridge();
+      final fakeApi = _UnitFakeApi(fakeBridge);
+      final container = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(fakeBridge),
+          musicApiServiceProvider.overrideWithValue(fakeApi),
+        ],
+      );
+      addTearDown(() async {
+        await fakeBridge.controller.close();
+        container.dispose();
+      });
+
+      // Reading playerProvider triggers eager settings initialization + microtask sync
+      final player = container.read(playerProvider.notifier);
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeBridge.engineConfigs.length, 1);
+
+      var libraryRebuildCount = 0;
+      container.listen<LibraryState>(libraryProvider, (_, _) {
+        libraryRebuildCount++;
+      });
+
+      final settingsNotifier = container.read(settingsProvider.notifier);
+      // UI-only changes must NOT trigger native engine sync or library rebuilds
+      settingsNotifier.setDynamicAlbumTint(false);
+      settingsNotifier.setLyricsFontScale(1.2);
+      settingsNotifier.setPauseListenHistory(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeBridge.engineConfigs.length, 1);
+      expect(libraryRebuildCount, 0);
+
+      // Engine changes must sync pitchRatio to native bridge without rebuilding library
+      settingsNotifier.setCrossfadeSec(5);
+      settingsNotifier.setPitchSemitones(3);
+      expect(fakeBridge.engineConfigs.length, 3);
+      expect(fakeBridge.engineConfigs.last['crossfadeSec'], 5);
+      expect(
+        fakeBridge.engineConfigs.last['pitch'] as double,
+        closeTo(math.pow(2.0, 3 / 12.0), 0.0001),
+      );
+      expect(libraryRebuildCount, 0);
+
+      // Hide explicit filters homeTracks and searchResults via hideExplicit listener
+      final lib = container.read(libraryProvider.notifier);
+      final cleanTrack = _makeTrack('clean-1', title: 'Clean Song', explicit: false);
+      final explicitTrack = _makeTrack('exp-1', title: 'Explicit Song', explicit: true);
+      lib.registerTracks([cleanTrack, explicitTrack]);
+      expect(
+        container.read(libraryProvider).homeTracks.any((t) => t.id == 'exp-1'),
+        isTrue,
+      );
+
+      settingsNotifier.setHideExplicit(true);
+      expect(
+        container.read(libraryProvider).homeTracks.any((t) => t.id == 'exp-1'),
+        isFalse,
+      );
+
+      // lyricsAutoLoad = false skips auto-fetch until force: true
+      final callsBefore = fakeApi.lyricsCalls;
+      settingsNotifier.setLyricsAutoLoad(false);
+      await player.playTrack(cleanTrack, contextTracks: [cleanTrack, explicitTrack]);
+      await Future<void>.delayed(Duration.zero);
+      expect(fakeApi.lyricsCalls, callsBefore);
+
+      await player.loadLyricsForCurrentTrack(force: true);
+      expect(fakeApi.lyricsCalls, callsBefore + 1);
+
+      // TrackAutoAdvancedEvent dedup guard prevents duplicate playCount increment
+      fakeBridge.controller.add(
+        const TrackAutoAdvancedEvent(trackId: 'exp-1', previousTrackId: 'clean-1'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(container.read(playerProvider).queueIndex, 1);
+      final playsAfterFirst =
+          container.read(libraryProvider).tasteProfile.playCounts['exp-1'] ?? 0;
+
+      // Duplicate event for same trackId + queueIndex must be ignored
+      fakeBridge.controller.add(
+        const TrackAutoAdvancedEvent(trackId: 'exp-1', previousTrackId: 'clean-1'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        container.read(libraryProvider).tasteProfile.playCounts['exp-1'],
+        playsAfterFirst,
+      );
+    });
+  });
+
+  group('HistoryStorage & Pause Listen History (M2)', () {
+    test('supports insert, fetchAll, fetchSince, deleteEntry, clear & legacy migration', () async {
+      final history = HistoryStorage.inMemory();
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final twoDaysAgo = nowMs - const Duration(days: 2).inMilliseconds;
+
+      await history.insert(
+        PlayHistoryEntry(
+          trackId: 't-old',
+          title: 'Older Track',
+          artist: 'Artist A',
+          artworkUrl: '',
+          durationSec: 180,
+          playedAtMs: twoDaysAgo,
+          listenedSec: 180,
+          sourceType: 'stream',
+        ),
+      );
+      await history.insert(
+        PlayHistoryEntry(
+          trackId: 't-new',
+          title: 'Recent Track',
+          artist: 'Artist B',
+          artworkUrl: '',
+          durationSec: 200,
+          playedAtMs: nowMs,
+          listenedSec: 120,
+          sourceType: 'local',
+        ),
+      );
+
+      final all = await history.fetchAll();
+      expect(all.map((e) => e.trackId).toList(), ['t-new', 't-old']);
+
+      final sinceOneDay = await history.fetchSince(
+        nowMs - const Duration(days: 1).inMilliseconds,
+      );
+      expect(sinceOneDay.map((e) => e.trackId).toList(), ['t-new']);
+
+      await history.deleteEntry(all.first);
+      expect((await history.fetchAll()).map((e) => e.trackId).toList(), ['t-old']);
+
+      await history.clear();
+      expect(await history.fetchAll(), isEmpty);
+
+      // Legacy migration populates once when empty and skips on second call
+      final migratedFirst = await history.migrateFromRecentTracks(_sampleCatalog().take(2).toList());
+      expect(migratedFirst, isTrue);
+      expect((await history.fetchAll()).length, 2);
+
+      final migratedSecond = await history.migrateFromRecentTracks(_sampleCatalog());
+      expect(migratedSecond, isFalse);
+    });
+
+    test('pauseListenHistory prevents appending new tracks to recentTrackIds', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final bridge = _UnitFakeBridge();
+      final container = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(bridge),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(bridge)),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+        ],
+      );
+      addTearDown(() async {
+        await bridge.controller.close();
+        container.dispose();
+      });
+
+      final tracks = _sampleCatalog();
+      final lib = container.read(libraryProvider.notifier);
+      final settings = container.read(settingsProvider.notifier);
+
+      lib.recordPlay(tracks[0]);
+      expect(container.read(libraryProvider).tasteProfile.recentTrackIds, ['t-1']);
+
+      settings.setPauseListenHistory(true);
+      lib.recordPlay(tracks[1]);
+      expect(container.read(libraryProvider).tasteProfile.recentTrackIds, ['t-1']);
     });
   });
 }

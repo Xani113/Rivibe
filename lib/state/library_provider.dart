@@ -7,6 +7,7 @@ import '../models/music_models.dart';
 import '../services/music_apis.dart';
 import '../services/storage_service.dart';
 import 'app_providers.dart';
+import 'settings_provider.dart';
 
 @immutable
 class LibraryState {
@@ -26,6 +27,9 @@ class LibraryState {
     required this.isLoadingCatalog,
     this.matchedArtistProfile,
     this.isLoadingArtistProfile = false,
+    this.exploreCategories = const [],
+    this.homeShelves = const [],
+    this.isLoadingHomeShelves = false,
   });
 
   final TasteProfile tasteProfile;
@@ -43,6 +47,9 @@ class LibraryState {
   final bool isLoadingCatalog;
   final ArtistProfileInfo? matchedArtistProfile;
   final bool isLoadingArtistProfile;
+  final List<ExploreCategory> exploreCategories;
+  final List<HomeShelf> homeShelves;
+  final bool isLoadingHomeShelves;
 
   LibraryState copyWith({
     TasteProfile? tasteProfile,
@@ -61,6 +68,9 @@ class LibraryState {
     ArtistProfileInfo? matchedArtistProfile,
     bool clearMatchedArtistProfile = false,
     bool? isLoadingArtistProfile,
+    List<ExploreCategory>? exploreCategories,
+    List<HomeShelf>? homeShelves,
+    bool? isLoadingHomeShelves,
   }) {
     return LibraryState(
       tasteProfile: tasteProfile ?? this.tasteProfile,
@@ -80,15 +90,29 @@ class LibraryState {
           ? null
           : (matchedArtistProfile ?? this.matchedArtistProfile),
       isLoadingArtistProfile: isLoadingArtistProfile ?? this.isLoadingArtistProfile,
+      exploreCategories: exploreCategories ?? this.exploreCategories,
+      homeShelves: homeShelves ?? this.homeShelves,
+      isLoadingHomeShelves: isLoadingHomeShelves ?? this.isLoadingHomeShelves,
     );
   }
 }
 
-List<Track> _computeHomeTracks(List<Track> catalog, TasteProfile taste, MoodId mood) {
+List<Track> _computeHomeTracks(
+  List<Track> catalog,
+  TasteProfile taste,
+  MoodId mood, {
+  bool hideExplicit = false,
+}) {
   final playable = catalog
-      .where((t) => t.source != MusicProviderId.seed && t.streamType != StreamType.none)
+      .where(
+        (t) =>
+            t.source != MusicProviderId.seed &&
+            t.streamType != StreamType.none &&
+            (!hideExplicit || !t.explicit),
+      )
       .toList();
-  final pool = playable.isNotEmpty ? playable : catalog;
+  final fallbackPool = hideExplicit ? catalog.where((t) => !t.explicit).toList() : catalog;
+  final pool = playable.isNotEmpty ? playable : fallbackPool;
   return rankRecommendations(
     pool,
     taste,
@@ -110,6 +134,9 @@ class LibraryNotifier extends Notifier<LibraryState> {
   Timer? _searchDebounce;
   Timer? _catalogSaveDebounce;
   int _searchRequestSeq = 0;
+  List<Track> _rawSearchResults = const [];
+
+  bool get _hideExplicit => ref.read(settingsProvider).hideExplicit;
 
   @override
   LibraryState build() {
@@ -118,19 +145,48 @@ class LibraryNotifier extends Notifier<LibraryState> {
       _catalogSaveDebounce?.cancel();
     });
 
+    ref.listen<bool>(
+      settingsProvider.select((s) => s.hideExplicit),
+      (prev, next) {
+        if (prev != next) {
+          _applyHideExplicitFilter(next);
+        }
+      },
+    );
+
+    ref.listen<String>(
+      settingsProvider.select((s) => s.contentCountry),
+      (prev, next) {
+        if (prev != next) {
+          unawaited(refreshExploreAndHomeShelves());
+        }
+      },
+    );
+
     final taste = _storage.loadTasteProfile();
     final vault = _storage.loadApiVault();
     final playlists = _storage.loadPlaylists();
     final catalog = _storage.loadSavedTracks();
     final recentSearches = _storage.loadRecentSearches();
+    final hideExplicit = _hideExplicit;
 
     final trackById = {for (final t in catalog) t.id: t};
-    final initialHome = _computeHomeTracks(catalog, taste, taste.preferredMood);
+    final initialHome = _computeHomeTracks(
+      catalog,
+      taste,
+      taste.preferredMood,
+      hideExplicit: hideExplicit,
+    );
     final initialLiked = _computeIdsToTracks(taste.likedTrackIds, trackById);
     final initialRecent = _computeIdsToTracks(taste.recentTrackIds, trackById);
     final hasCachedLive = catalog.any((t) => t.source != MusicProviderId.seed);
 
-    Future.microtask(() => loadDiscovery(taste.preferredMood));
+    Future.microtask(() {
+      loadDiscovery(taste.preferredMood);
+      if (initialRecent.isNotEmpty) {
+        unawaited(ref.read(historyStorageProvider).migrateFromRecentTracks(initialRecent));
+      }
+    });
 
     return LibraryState(
       tasteProfile: taste,
@@ -146,6 +202,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
       searchResults: const [],
       isSearching: false,
       isLoadingCatalog: !hasCachedLive,
+      exploreCategories: MusicApiService.defaultExploreCategories,
+      homeShelves: MusicApiService.buildFallbackHomeShelves(
+        tasteProfile: taste,
+        catalog: catalog,
+      ),
     );
   }
 
@@ -199,6 +260,48 @@ class LibraryNotifier extends Notifier<LibraryState> {
     return (merged: merged, changed: true);
   }
 
+  void _applyHideExplicitFilter(bool hideExplicit) {
+    final visibleSearch = hideExplicit
+        ? _rawSearchResults.where((t) => !t.explicit).toList(growable: false)
+        : _rawSearchResults;
+    state = state.copyWith(
+      homeTracks: _computeHomeTracks(
+        state.catalog,
+        state.tasteProfile,
+        state.activeMood,
+        hideExplicit: hideExplicit,
+      ),
+      searchResults: visibleSearch,
+    );
+  }
+
+  void reloadFromStorage() {
+    final taste = _storage.loadTasteProfile();
+    final vault = _storage.loadApiVault();
+    final playlists = _storage.loadPlaylists();
+    final catalog = _storage.loadSavedTracks();
+    final recentSearches = _storage.loadRecentSearches();
+    final hideExplicit = _hideExplicit;
+    final trackById = {for (final t in catalog) t.id: t};
+
+    state = state.copyWith(
+      tasteProfile: taste,
+      apiVault: vault,
+      playlists: playlists,
+      catalog: catalog,
+      recentSearches: recentSearches,
+      activeMood: taste.preferredMood,
+      homeTracks: _computeHomeTracks(
+        catalog,
+        taste,
+        taste.preferredMood,
+        hideExplicit: hideExplicit,
+      ),
+      likedTracks: _computeIdsToTracks(taste.likedTrackIds, trackById),
+      recentTracks: _computeIdsToTracks(taste.recentTrackIds, trackById),
+    );
+  }
+
   void registerTracks(List<Track> incoming) {
     if (incoming.isEmpty) return;
     final res = _mergeTracks(state.catalog, incoming);
@@ -207,7 +310,12 @@ class LibraryNotifier extends Notifier<LibraryState> {
     final trackById = {for (final t in merged) t.id: t};
     state = state.copyWith(
       catalog: merged,
-      homeTracks: _computeHomeTracks(merged, state.tasteProfile, state.activeMood),
+      homeTracks: _computeHomeTracks(
+        merged,
+        state.tasteProfile,
+        state.activeMood,
+        hideExplicit: _hideExplicit,
+      ),
       likedTracks: _computeIdsToTracks(state.tasteProfile.likedTrackIds, trackById),
       recentTracks: _computeIdsToTracks(state.tasteProfile.recentTrackIds, trackById),
     );
@@ -224,6 +332,34 @@ class LibraryNotifier extends Notifier<LibraryState> {
     if (state.isLoadingCatalog) {
       state = state.copyWith(isLoadingCatalog: false);
     }
+    unawaited(refreshExploreAndHomeShelves());
+  }
+
+  Future<void> refreshExploreAndHomeShelves() async {
+    final country = ref.read(settingsProvider).contentCountry;
+    state = state.copyWith(isLoadingHomeShelves: true);
+    try {
+      final results = await Future.wait([
+        _api.fetchExploreCategories(
+          countryCode: country,
+          catalogFallback: state.catalog,
+        ),
+        _api.fetchHomeShelves(
+          countryCode: country,
+          tasteProfile: state.tasteProfile,
+          catalogFallback: state.catalog,
+        ),
+      ]);
+      final cats = results[0] as List<ExploreCategory>;
+      final shelves = results[1] as List<HomeShelf>;
+      state = state.copyWith(
+        exploreCategories: cats,
+        homeShelves: shelves,
+        isLoadingHomeShelves: false,
+      );
+    } catch (_) {
+      state = state.copyWith(isLoadingHomeShelves: false);
+    }
   }
 
   void setActiveMood(MoodId mood) {
@@ -232,7 +368,12 @@ class LibraryNotifier extends Notifier<LibraryState> {
     state = state.copyWith(
       activeMood: mood,
       tasteProfile: nextTaste,
-      homeTracks: _computeHomeTracks(state.catalog, nextTaste, mood),
+      homeTracks: _computeHomeTracks(
+        state.catalog,
+        nextTaste,
+        mood,
+        hideExplicit: _hideExplicit,
+      ),
     );
     unawaited(_storage.saveTasteProfile(nextTaste));
     unawaited(loadDiscovery(mood));
@@ -280,6 +421,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       _searchRequestSeq++;
+      _rawSearchResults = const [];
       if (state.searchQuery.isNotEmpty ||
           state.searchResults.isNotEmpty ||
           state.isSearching ||
@@ -306,12 +448,16 @@ class LibraryNotifier extends Notifier<LibraryState> {
       );
       final results = await _api.searchAllMusic(trimmed);
       if (seq != _searchRequestSeq) return;
+      _rawSearchResults = results;
       registerTracks(results);
 
-      final artistCandidate = _detectMatchedArtist(trimmed, results, state.catalog);
+      final visibleResults = _hideExplicit
+          ? results.where((t) => !t.explicit).toList(growable: false)
+          : results;
+      final artistCandidate = _detectMatchedArtist(trimmed, visibleResults, state.catalog);
       state = state.copyWith(
         searchQuery: query,
-        searchResults: results,
+        searchResults: visibleResults,
         isSearching: false,
         isLoadingArtistProfile: artistCandidate != null,
       );
@@ -372,7 +518,12 @@ class LibraryNotifier extends Notifier<LibraryState> {
     state = state.copyWith(
       tasteProfile: nextTaste,
       playlists: nextPlaylists,
-      homeTracks: _computeHomeTracks(state.catalog, nextTaste, state.activeMood),
+      homeTracks: _computeHomeTracks(
+        state.catalog,
+        nextTaste,
+        state.activeMood,
+        hideExplicit: _hideExplicit,
+      ),
       likedTracks: _computeIdsToTracks(nextTaste.likedTrackIds, trackById),
     );
     unawaited(_storage.saveTasteProfile(nextTaste));
@@ -381,7 +532,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
 
   void recordPlay(Track track) {
     registerTracks([track]);
-    final nextTaste = applyInteractionToTaste(state.tasteProfile, track, TasteInteraction.play);
+    final pauseHistory = ref.read(settingsProvider).pauseListenHistory;
+    final rawNext = applyInteractionToTaste(state.tasteProfile, track, TasteInteraction.play);
+    final nextTaste = pauseHistory
+        ? rawNext.copyWith(recentTrackIds: state.tasteProfile.recentTrackIds)
+        : rawNext;
     final trackById = {for (final t in state.catalog) t.id: t};
     state = state.copyWith(
       tasteProfile: nextTaste,

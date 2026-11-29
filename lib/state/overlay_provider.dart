@@ -29,25 +29,32 @@ class OverlayState {
   const OverlayState({
     this.activeTab = AppTab.home,
     this.activePlaylistId,
+    this.librarySubTab = 'playlists',
     this.nowPlayingOpen = false,
     this.nowPlayingTab = 'queue',
     this.nowPlayingExpanded = false,
     this.trackMenu,
     this.artistInfo,
+    this.activeCategory,
+    this.activeRemotePlaylist,
   });
 
   final AppTab activeTab;
   final String? activePlaylistId;
+  final String librarySubTab; // 'playlists' | 'liked' | 'history' | 'stats'
   final bool nowPlayingOpen;
   final String nowPlayingTab; // 'queue' | 'lyrics'
   final bool nowPlayingExpanded;
   final TrackMenuTarget? trackMenu;
   final ArtistInfoTarget? artistInfo;
+  final ExploreCategory? activeCategory;
+  final RemotePlaylistSummary? activeRemotePlaylist;
 
   OverlayState copyWith({
     AppTab? activeTab,
     String? activePlaylistId,
     bool clearActivePlaylistId = false,
+    String? librarySubTab,
     bool? nowPlayingOpen,
     String? nowPlayingTab,
     bool? nowPlayingExpanded,
@@ -55,16 +62,26 @@ class OverlayState {
     bool clearTrackMenu = false,
     ArtistInfoTarget? artistInfo,
     bool clearArtistInfo = false,
+    ExploreCategory? activeCategory,
+    bool clearActiveCategory = false,
+    RemotePlaylistSummary? activeRemotePlaylist,
+    bool clearActiveRemotePlaylist = false,
   }) {
     return OverlayState(
       activeTab: activeTab ?? this.activeTab,
       activePlaylistId:
           clearActivePlaylistId ? null : (activePlaylistId ?? this.activePlaylistId),
+      librarySubTab: librarySubTab ?? this.librarySubTab,
       nowPlayingOpen: nowPlayingOpen ?? this.nowPlayingOpen,
       nowPlayingTab: nowPlayingTab ?? this.nowPlayingTab,
       nowPlayingExpanded: nowPlayingExpanded ?? this.nowPlayingExpanded,
       trackMenu: clearTrackMenu ? null : (trackMenu ?? this.trackMenu),
       artistInfo: clearArtistInfo ? null : (artistInfo ?? this.artistInfo),
+      activeCategory:
+          clearActiveCategory ? null : (activeCategory ?? this.activeCategory),
+      activeRemotePlaylist: clearActiveRemotePlaylist
+          ? null
+          : (activeRemotePlaylist ?? this.activeRemotePlaylist),
     );
   }
 }
@@ -75,6 +92,14 @@ class OverlayNotifier extends Notifier<OverlayState> {
 
   void selectTab(AppTab tab) {
     state = state.copyWith(activeTab: tab, clearActivePlaylistId: true);
+  }
+
+  void selectLibrarySubTab(String subTab) {
+    state = state.copyWith(
+      activeTab: AppTab.library,
+      librarySubTab: subTab,
+      clearActivePlaylistId: true,
+    );
   }
 
   void selectPlaylist(String? playlistId) {
@@ -125,6 +150,28 @@ class OverlayNotifier extends Notifier<OverlayState> {
 
   void closeArtistInfo() {
     state = state.copyWith(clearArtistInfo: true);
+  }
+
+  void openCategory(ExploreCategory category) {
+    state = state.copyWith(
+      clearTrackMenu: true,
+      activeCategory: category,
+    );
+  }
+
+  void closeCategory() {
+    state = state.copyWith(clearActiveCategory: true);
+  }
+
+  void openRemotePlaylist(RemotePlaylistSummary playlist) {
+    state = state.copyWith(
+      clearTrackMenu: true,
+      activeRemotePlaylist: playlist,
+    );
+  }
+
+  void closeRemotePlaylist() {
+    state = state.copyWith(clearActiveRemotePlaylist: true);
   }
 }
 

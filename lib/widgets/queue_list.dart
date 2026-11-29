@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/dominant_color.dart';
 import '../core/format_utils.dart';
 import '../core/theme.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
+import '../state/settings_provider.dart';
 import 'artwork_image.dart';
 
 class QueueList extends ConsumerWidget {
@@ -33,10 +35,13 @@ class QueueList extends ConsumerWidget {
     );
     final playerNotifier = ref.read(playerProvider.notifier);
     final overlayNotifier = ref.read(overlayProvider.notifier);
+    final dynamicTint = ref.watch(
+      settingsProvider.select((s) => s.dynamicAlbumTint),
+    );
 
     final queue = slice.queue;
     final queueIndex = slice.queueIndex;
-    final activeTint = slice.activeTint;
+    final activeTint = dynamicTint ? slice.activeTint : obsidianDefaultTint;
 
     if (queue.isEmpty) {
       return Center(

@@ -358,4 +358,271 @@ class MusicApiService {
       source: 'unavailable',
     );
   }
+
+  static const List<ExploreCategory> defaultExploreCategories = [
+    ExploreCategory(id: 'cat-hindi', title: 'Hindi', colorValue: 0xFFE91E63, query: 'Hindi Bollywood Hits'),
+    ExploreCategory(id: 'cat-punjabi', title: 'Punjabi', colorValue: 0xFFFF5722, query: 'Punjabi Hits'),
+    ExploreCategory(id: 'cat-indian-hiphop', title: 'Indian Hip-Hop', colorValue: 0xFFD97706, query: 'Indian Hip Hop Desi Rap'),
+    ExploreCategory(id: 'cat-charts', title: 'Charts', colorValue: 0xFF2563EB, query: 'Top Trending Songs'),
+    ExploreCategory(id: 'cat-chill', title: 'Chill', colorValue: 0xFF0891B2, query: 'Chill Indie Vibes'),
+    ExploreCategory(id: 'cat-workout', title: 'Workout', colorValue: 0xFFDC2626, query: 'Workout Energy Hits'),
+    ExploreCategory(id: 'cat-focus', title: 'Focus', colorValue: 0xFF7C3AED, query: 'Lo-Fi Study Focus'),
+    ExploreCategory(id: 'cat-love', title: 'Romance', colorValue: 0xFFDB2777, query: 'Romantic Hindi Songs'),
+    ExploreCategory(id: 'cat-sleep', title: 'Sleep', colorValue: 0xFF1E3A8A, query: 'Calm Ambient Sleep'),
+    ExploreCategory(id: 'cat-party', title: 'Party', colorValue: 0xFF9333EA, query: 'Party Dance Anthems'),
+    ExploreCategory(id: 'cat-90s', title: '90s Hits', colorValue: 0xFFB45309, query: '90s Bollywood Hits'),
+    ExploreCategory(id: 'cat-lofi', title: 'Lo-Fi', colorValue: 0xFF475569, query: 'Lo-Fi Beats'),
+    ExploreCategory(id: 'cat-rock', title: 'Rock', colorValue: 0xFF3F3F46, query: 'Classic Alternative Rock'),
+    ExploreCategory(id: 'cat-indie', title: 'Indie', colorValue: 0xFF15803D, query: 'Indie Pop India'),
+    ExploreCategory(id: 'cat-pop', title: 'Pop', colorValue: 0xFFBE185D, query: 'Modern Pop Hits'),
+    ExploreCategory(id: 'cat-classical', title: 'Classical', colorValue: 0xFF1D4ED8, query: 'Classical Instrumental'),
+  ];
+
+  static String _pickArtworkForCategory(
+    String title,
+    String query,
+    List<Track> catalog,
+    int fallbackIndex,
+  ) {
+    final withArt = catalog.where((t) => t.artworkUrl.isNotEmpty).toList(growable: false);
+    if (withArt.isEmpty) return '';
+    final tokens = normalizeText('$title $query')
+        .split(' ')
+        .where((w) => w.length >= 3)
+        .toSet();
+    for (final t in withArt) {
+      final hay = normalizeText('${t.title} ${t.artist} ${t.album} ${t.genres.join(' ')} ${t.moods.join(' ')}');
+      if (tokens.any(hay.contains)) {
+        return t.artworkUrl;
+      }
+    }
+    return withArt[fallbackIndex % withArt.length].artworkUrl;
+  }
+
+  Future<List<ExploreCategory>> fetchExploreCategories({
+    String? countryCode,
+    List<Track> catalogFallback = const [],
+  }) async {
+    final nativeCats = await _bridge.fetchExploreCategories(countryCode: countryCode);
+    final merged = <ExploreCategory>[];
+    final seenTitles = <String>{};
+
+    for (var i = 0; i < nativeCats.length; i++) {
+      final cat = nativeCats[i];
+      final key = cat.title.toLowerCase();
+      if (!seenTitles.add(key)) continue;
+      final defaultMatch = defaultExploreCategories
+          .where((d) => d.title.toLowerCase() == key)
+          .firstOrNull;
+      final paletteColor = defaultMatch?.colorValue ??
+          defaultExploreCategories[i % defaultExploreCategories.length].colorValue;
+      final art = cat.artworkUrl.isNotEmpty
+          ? cat.artworkUrl
+          : _pickArtworkForCategory(cat.title, cat.query, catalogFallback, i);
+      merged.add(
+        cat.copyWith(
+          colorValue: cat.colorValue != 0xFF7C5CFF ? cat.colorValue : paletteColor,
+          artworkUrl: art,
+        ),
+      );
+    }
+
+    for (var i = 0; i < defaultExploreCategories.length; i++) {
+      final cat = defaultExploreCategories[i];
+      if (!seenTitles.add(cat.title.toLowerCase())) continue;
+      final art = _pickArtworkForCategory(cat.title, cat.query, catalogFallback, i);
+      merged.add(cat.copyWith(artworkUrl: art));
+    }
+
+    return merged.take(24).toList(growable: false);
+  }
+
+  Future<BrowseCategoryResult> fetchBrowseCategory(
+    ExploreCategory category, {
+    List<Track> catalogFallback = const [],
+  }) async {
+    final query = category.query.isNotEmpty ? category.query : category.title;
+    final native = await _bridge.fetchBrowseCategory(
+      browseId: category.browseId,
+      params: category.params,
+      fallbackQuery: query,
+      limit: 24,
+    );
+    if (native.tracks.isNotEmpty || native.playlists.isNotEmpty) {
+      return native;
+    }
+
+    final searched = await searchAllMusic(query);
+    if (searched.isNotEmpty) {
+      return BrowseCategoryResult(tracks: searched);
+    }
+
+    final needle = normalizeText(category.title);
+    final matchedLocal = catalogFallback
+        .where(
+          (t) =>
+              normalizeText('${t.title} ${t.artist} ${t.genres.join(' ')} ${t.moods.join(' ')}')
+                  .contains(needle),
+        )
+        .toList(growable: false);
+    return BrowseCategoryResult(
+      tracks: matchedLocal.isNotEmpty
+          ? matchedLocal
+          : catalogFallback.take(12).toList(growable: false),
+    );
+  }
+
+  Future<List<HomeShelf>> fetchHomeShelves({
+    String? countryCode,
+    TasteProfile? tasteProfile,
+    List<Track> catalogFallback = const [],
+  }) async {
+    final nativeShelves = await _bridge.fetchHomeShelves(countryCode: countryCode);
+    if (nativeShelves.isNotEmpty) {
+      return nativeShelves;
+    }
+    return buildFallbackHomeShelves(
+      tasteProfile: tasteProfile ?? const TasteProfile(),
+      catalog: catalogFallback,
+    );
+  }
+
+  Future<RemotePlaylistDetail> fetchPlaylistTracks({
+    required RemotePlaylistSummary summary,
+    List<Track> catalogFallback = const [],
+  }) async {
+    if (summary.browseId.isNotEmpty || summary.playlistId.isNotEmpty) {
+      final native = await _bridge.fetchPlaylistTracks(
+        playlistId: summary.playlistId,
+        browseId: summary.browseId,
+        limit: 40,
+      );
+      if (native.tracks.isNotEmpty) {
+        return native;
+      }
+    }
+
+    final fallback = await searchAllMusic(summary.title);
+    final tracks = fallback.isNotEmpty
+        ? fallback
+        : catalogFallback.take(12).toList(growable: false);
+    return RemotePlaylistDetail(
+      title: summary.title,
+      subtitle: summary.subtitle,
+      artworkUrl: summary.artworkUrl,
+      tracks: tracks,
+    );
+  }
+
+  static List<HomeShelf> buildFallbackHomeShelves({
+    required TasteProfile tasteProfile,
+    required List<Track> catalog,
+  }) {
+    if (catalog.isEmpty) return const [];
+    final shelves = <HomeShelf>[];
+
+    RemotePlaylistSummary toCard(Track t) => RemotePlaylistSummary(
+          id: t.id,
+          title: t.title,
+          subtitle: t.artist,
+          artworkUrl: t.artworkUrl,
+          youtubeVideoId: t.youtubeVideoId ?? '',
+          itemType: (t.youtubeVideoId?.isNotEmpty ?? false) ? 'track' : 'playlist',
+        );
+
+    // 1. Similar to Top Listened Artists (matches Photo 1)
+    final artistCounts = <String, int>{};
+    for (final t in catalog) {
+      final count = tasteProfile.playCounts[t.id] ?? 0;
+      if (count > 0) {
+        for (final a in splitArtistNames(t.artist)) {
+          artistCounts[a] = (artistCounts[a] ?? 0) + count;
+        }
+      }
+    }
+    if (artistCounts.isEmpty) {
+      for (final t in catalog.take(6)) {
+        final primary = splitArtistNames(t.artist).firstOrNull;
+        if (primary != null && primary.isNotEmpty) {
+          artistCounts[primary] = (artistCounts[primary] ?? 0) + 1;
+        }
+      }
+    }
+    final topArtists = artistCounts.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+
+    for (final entry in topArtists.take(2)) {
+      final needle = normalizeText(entry.key);
+      final artistMatches = catalog
+          .where((t) => normalizeText(t.artist).contains(needle))
+          .toList(growable: false);
+      final related = artistMatches.isNotEmpty
+          ? artistMatches
+          : catalog.take(6).toList(growable: false);
+      final headerArt = related.map((t) => t.artworkUrl).where((u) => u.isNotEmpty).firstOrNull ?? '';
+      shelves.add(
+        HomeShelf(
+          id: 'similar-${needle.replaceAll(' ', '-')}',
+          title: 'Similar to ${entry.key}',
+          strapline: 'SIMILAR TO',
+          kind: HomeShelfKind.similarToArtist,
+          headerArtworkUrl: headerArt,
+          items: related.take(8).map(toCard).toList(growable: false),
+        ),
+      );
+    }
+
+    // 2. Trending Community Playlists (2x2 collage cards)
+    final withArt = catalog.where((t) => t.artworkUrl.isNotEmpty).toList(growable: false);
+    List<String> collageAt(int offset) {
+      if (withArt.isEmpty) return const [];
+      return [
+        for (var i = 0; i < 4; i++) withArt[(offset + i) % withArt.length].artworkUrl,
+      ];
+    }
+
+    shelves.add(
+      HomeShelf(
+        id: 'community-playlists',
+        title: 'Trending community playlists',
+        kind: HomeShelfKind.communityPlaylists,
+        items: [
+          RemotePlaylistSummary(
+            id: 'comm-chill',
+            title: 'Late Night Essentials',
+            subtitle: 'Curated Mix • ${catalog.length} tracks',
+            artworkUrl: withArt.firstOrNull?.artworkUrl ?? '',
+            collageArtworks: collageAt(0),
+          ),
+          RemotePlaylistSummary(
+            id: 'comm-indie',
+            title: 'Indie & Acoustic Gems',
+            subtitle: 'Community Mix • Chill',
+            artworkUrl: withArt.length > 1 ? withArt[1].artworkUrl : (withArt.firstOrNull?.artworkUrl ?? ''),
+            collageArtworks: collageAt(2),
+          ),
+          RemotePlaylistSummary(
+            id: 'comm-hype',
+            title: 'Workout & Drive Mix',
+            subtitle: 'Community Mix • Upbeat',
+            artworkUrl: withArt.length > 2 ? withArt[2].artworkUrl : (withArt.firstOrNull?.artworkUrl ?? ''),
+            collageArtworks: collageAt(4),
+          ),
+        ],
+      ),
+    );
+
+    // 3. New Releases shelf
+    shelves.add(
+      HomeShelf(
+        id: 'new-releases',
+        title: 'New releases',
+        strapline: 'FRESH IN YOUR MIX',
+        kind: HomeShelfKind.newReleases,
+        items: catalog.take(10).map(toCard).toList(growable: false),
+      ),
+    );
+
+    return shelves;
+  }
 }

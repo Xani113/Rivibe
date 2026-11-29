@@ -1,11 +1,13 @@
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/dominant_color.dart';
 import '../core/format_utils.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart';
 import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
+import '../state/settings_provider.dart';
 import 'artwork_image.dart';
 import 'queue_list.dart';
 
@@ -48,143 +50,247 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
 
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: const Color(0xFF0E121B),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setModalState) {
-          final currentPlayer = ref.watch(
+      builder: (ctx) => Consumer(
+        builder: (ctx, modalRef, _) {
+          final currentPlayer = modalRef.watch(
             playerProvider.select(
               (s) => (infiniteRadio: s.infiniteRadio, sleepTimerMode: s.sleepTimerMode),
             ),
           );
+          final audioTuning = modalRef.watch(
+            settingsProvider.select(
+              (s) => (speed: s.playbackSpeed, pitch: s.pitchSemitones),
+            ),
+          );
+          final settingsNotifier = modalRef.read(settingsProvider.notifier);
+
           return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.24),
-                        borderRadius: BorderRadius.circular(2),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.82,
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.24),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'ADD TO PLAYLIST',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 1.0,
-                      color: RiVibeColors.textMuted,
+                    const SizedBox(height: 12),
+                    const Text(
+                      'ADD TO PLAYLIST',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.0,
+                        color: RiVibeColors.textMuted,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 6),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 160),
-                    child: ListView(
-                      shrinkWrap: true,
-                      children: playlists
-                          .map(
-                            (pl) => ListTile(
-                              dense: true,
-                              title: Text(pl.name, style: const TextStyle(fontSize: 13)),
-                              onTap: () {
-                                libraryNotifier.addTrackToPlaylist(pl.id, track);
-                                playerNotifier.showToast('Added to "${pl.name}"');
-                                Navigator.pop(ctx);
-                              },
-                            ),
-                          )
-                          .toList(),
-                    ),
-                  ),
-                  const Divider(color: RiVibeColors.borderSubtle),
-                  SwitchListTile.adaptive(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      'Autoplay similar',
-                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
-                    ),
-                    value: currentPlayer.infiniteRadio,
-                    activeTrackColor: RiVibeColors.accent,
-                    onChanged: (val) {
-                      playerNotifier.setInfiniteRadio(val);
-                      setModalState(() {});
-                    },
-                  ),
-                  const Divider(color: RiVibeColors.borderSubtle),
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 8),
-                    child: Row(
-                      children: [
-                        Icon(Icons.dark_mode_rounded, size: 15, color: RiVibeColors.accentBright),
-                        SizedBox(width: 6),
-                        Text(
-                          'SLEEP TIMER',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.0,
-                            color: RiVibeColors.textMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Row(
-                    children: SleepTimerMode.values.map((mode) {
-                      final selected = currentPlayer.sleepTimerMode == mode;
-                      return Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 3),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () {
-                              playerNotifier.setSleepTimer(mode);
-                              Navigator.pop(ctx);
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              decoration: BoxDecoration(
-                                color: selected ? RiVibeColors.accent : RiVibeColors.bgElevated,
-                                borderRadius: BorderRadius.circular(10),
+                    const SizedBox(height: 6),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 160),
+                      child: ListView(
+                        shrinkWrap: true,
+                        children: playlists
+                            .map(
+                              (pl) => ListTile(
+                                dense: true,
+                                title: Text(pl.name, style: const TextStyle(fontSize: 13)),
+                                onTap: () {
+                                  libraryNotifier.addTrackToPlaylist(pl.id, track);
+                                  playerNotifier.showToast('Added to "${pl.name}"');
+                                  Navigator.pop(ctx);
+                                },
                               ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                mode.label,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                  color: selected ? Colors.white : RiVibeColors.textSecondary,
+                            )
+                            .toList(),
+                      ),
+                    ),
+                    const Divider(color: RiVibeColors.borderSubtle),
+                    SwitchListTile.adaptive(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Autoplay similar',
+                        style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w500),
+                      ),
+                      value: currentPlayer.infiniteRadio,
+                      activeTrackColor: RiVibeColors.accent,
+                      onChanged: playerNotifier.setInfiniteRadio,
+                    ),
+                    const Divider(color: RiVibeColors.borderSubtle),
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          Icon(Icons.speed_rounded, size: 15, color: RiVibeColors.accentBright),
+                          SizedBox(width: 6),
+                          Text(
+                            'PLAYBACK SPEED & PITCH',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.0,
+                              color: RiVibeColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Row(
+                      children: [0.75, 1.0, 1.25, 1.5].map((speedOpt) {
+                        final selected = (audioTuning.speed - speedOpt).abs() < 0.01;
+                        return Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () => settingsNotifier.setPlaybackSpeed(speedOpt),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: selected ? RiVibeColors.accent : RiVibeColors.bgElevated,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  '${speedOpt}x',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: selected ? Colors.white : RiVibeColors.textSecondary,
+                                  ),
                                 ),
                               ),
                             ),
                           ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        const Text(
+                          'Pitch shift',
+                          style: TextStyle(fontSize: 12.5, color: RiVibeColors.textSecondary),
                         ),
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 8),
-                  ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.person_outline_rounded, color: RiVibeColors.accentBright),
-                    title: Text('Know about ${track.artist}', style: const TextStyle(fontSize: 13)),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      overlayNotifier.openArtistInfo(track.artist, track);
-                    },
-                  ),
-                ],
+                        const Spacer(),
+                        IconButton(
+                          tooltip: 'Decrease pitch',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: audioTuning.pitch > -6
+                              ? () => settingsNotifier.setPitchSemitones(audioTuning.pitch - 1)
+                              : null,
+                          icon: const Icon(Icons.remove_circle_outline_rounded, size: 20),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => settingsNotifier.setPitchSemitones(0),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: RiVibeColors.bgElevated,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '${audioTuning.pitch > 0 ? '+${audioTuning.pitch}' : '${audioTuning.pitch}'} st',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Increase pitch',
+                          visualDensity: VisualDensity.compact,
+                          onPressed: audioTuning.pitch < 6
+                              ? () => settingsNotifier.setPitchSemitones(audioTuning.pitch + 1)
+                              : null,
+                          icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
+                        ),
+                      ],
+                    ),
+                    const Divider(color: RiVibeColors.borderSubtle),
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          Icon(Icons.dark_mode_rounded, size: 15, color: RiVibeColors.accentBright),
+                          SizedBox(width: 6),
+                          Text(
+                            'SLEEP TIMER',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.0,
+                              color: RiVibeColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Row(
+                      children: SleepTimerMode.values.map((mode) {
+                        final selected = currentPlayer.sleepTimerMode == mode;
+                        return Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () {
+                                playerNotifier.setSleepTimer(mode);
+                                Navigator.pop(ctx);
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: selected ? RiVibeColors.accent : RiVibeColors.bgElevated,
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  mode.label,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: selected ? Colors.white : RiVibeColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 8),
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.person_outline_rounded, color: RiVibeColors.accentBright),
+                      title: Text('Know about ${track.artist}', style: const TextStyle(fontSize: 13)),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        overlayNotifier.openArtistInfo(track.artist, track);
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
           );
@@ -232,7 +338,8 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
     final isOpen = overlaySlice.nowPlayingOpen;
     final expanded = overlaySlice.nowPlayingExpanded;
     final activeTab = overlaySlice.nowPlayingTab;
-    final tint = playerSlice.activeTint;
+    final dynamicTint = ref.watch(settingsProvider.select((s) => s.dynamicAlbumTint));
+    final tint = dynamicTint ? playerSlice.activeTint : obsidianDefaultTint;
     final screenH = MediaQuery.sizeOf(context).height;
     final safeTop = MediaQuery.viewPaddingOf(context).top;
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
@@ -1017,6 +1124,8 @@ class _NowPlayingSeekSection extends ConsumerWidget {
         ),
       ),
     );
+    final dynamicTint = ref.watch(settingsProvider.select((s) => s.dynamicAlbumTint));
+    final accentColor = dynamicTint ? bar.accentColor : RiVibeColors.accent;
     final playerNotifier = ref.read(playerProvider.notifier);
     final canSeek = bar.duration.isFinite && bar.duration > 0;
     final clampedTime = canSeek ? bar.currentTime.clamp(0.0, bar.duration) : 0.0;
@@ -1028,10 +1137,10 @@ class _NowPlayingSeekSection extends ConsumerWidget {
           SliderTheme(
             data: SliderTheme.of(context).copyWith(
               trackHeight: 4.5,
-              activeTrackColor: bar.accentColor,
+              activeTrackColor: accentColor,
               inactiveTrackColor: Colors.white.withValues(alpha: 0.18),
-              thumbColor: bar.accentColor,
-              overlayColor: bar.accentColor.withValues(alpha: 0.2),
+              thumbColor: accentColor,
+              overlayColor: accentColor.withValues(alpha: 0.2),
               thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
               overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
               trackShape: const RoundedRectSliderTrackShape(),
@@ -1088,6 +1197,14 @@ class _LyricsBody extends ConsumerWidget {
         ),
       ),
     );
+    final lyricsSettings = ref.watch(
+      settingsProvider.select(
+        (s) => (
+          fontScale: s.lyricsFontScale,
+          autoLoad: s.lyricsAutoLoad,
+        ),
+      ),
+    );
     if (slice.isLoading) {
       return const Center(
         child: Text(
@@ -1097,7 +1214,41 @@ class _LyricsBody extends ConsumerWidget {
       );
     }
     final lyrics = slice.lyrics;
+    if (lyrics == null && !lyricsSettings.autoLoad) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.lyrics_outlined, size: 32, color: RiVibeColors.textMuted),
+              const SizedBox(height: 10),
+              const Text(
+                'Auto-load lyrics is paused',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: RiVibeColors.textPrimary,
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Load lyrics on demand for this track.',
+                style: TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
+              ),
+              const SizedBox(height: 14),
+              FilledButton.tonal(
+                onPressed: () =>
+                    ref.read(playerProvider.notifier).loadLyricsForCurrentTrack(force: true),
+                child: const Text('Load Lyrics'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     final synced = lyrics?.syncedLines;
+    final fontScale = lyricsSettings.fontScale;
     if (synced != null && synced.isNotEmpty) {
       final isOpen = ref.watch(
         overlayProvider.select((s) => s.nowPlayingOpen && s.nowPlayingExpanded),
@@ -1134,7 +1285,7 @@ class _LyricsBody extends ConsumerWidget {
               child: Text(
                 line.text,
                 style: TextStyle(
-                  fontSize: active ? 16 : 14,
+                  fontSize: (active ? 16.0 : 14.0) * fontScale,
                   fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                   color: active ? const Color(0xFFC4B5FD) : const Color(0x85F4F5F7),
                 ),
@@ -1151,7 +1302,11 @@ class _LyricsBody extends ConsumerWidget {
       children: [
         Text(
           lyrics?.lyrics ?? 'Lyrics are not available for this track right now.',
-          style: const TextStyle(fontSize: 14, height: 1.65, color: Color(0xD6F4F5F7)),
+          style: TextStyle(
+            fontSize: 14.0 * fontScale,
+            height: 1.65,
+            color: const Color(0xD6F4F5F7),
+          ),
         ),
       ],
     );

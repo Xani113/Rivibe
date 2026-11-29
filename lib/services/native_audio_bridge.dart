@@ -59,6 +59,33 @@ abstract class NativeAudioBridge {
   Future<void> stop();
   Future<NativePlaybackSnapshot?> getPlaybackState();
   Future<void> minimizeApp();
+  Future<void> configureAudioEngine({
+    required int crossfadeSec,
+    required bool gapless,
+    required bool skipSilence,
+    required bool loudnessNormalization,
+    required AudioQuality audioQuality,
+    required double playbackSpeed,
+    required double pitch,
+    required String contentCountry,
+  });
+  Future<bool> openSystemEqualizer();
+  Future<void> clearStreamCache();
+  Future<bool> exportBackupFile({required String jsonPayload, required String fileName});
+  Future<String?> importBackupFile();
+  Future<List<ExploreCategory>> fetchExploreCategories({String? countryCode});
+  Future<BrowseCategoryResult> fetchBrowseCategory({
+    required String browseId,
+    String params = '',
+    String fallbackQuery = '',
+    int limit = 24,
+  });
+  Future<List<HomeShelf>> fetchHomeShelves({String? countryCode});
+  Future<RemotePlaylistDetail> fetchPlaylistTracks({
+    String playlistId = '',
+    String browseId = '',
+    int limit = 40,
+  });
 }
 
 Set<String> _inferMoods(String seed) {
@@ -299,5 +326,165 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
     try {
       await _channel.invokeMethod<void>('minimizeApp');
     } catch (_) {}
+  }
+
+  @override
+  Future<void> configureAudioEngine({
+    required int crossfadeSec,
+    required bool gapless,
+    required bool skipSilence,
+    required bool loudnessNormalization,
+    required AudioQuality audioQuality,
+    required double playbackSpeed,
+    required double pitch,
+    required String contentCountry,
+  }) async {
+    try {
+      await _channel.invokeMethod<void>('configureAudioEngine', {
+        'crossfadeSec': crossfadeSec,
+        'gapless': gapless,
+        'skipSilence': skipSilence,
+        'loudnessNormalization': loudnessNormalization,
+        'audioQuality': audioQuality.name,
+        'playbackSpeed': playbackSpeed,
+        'pitch': pitch,
+        'contentCountry': contentCountry,
+      });
+    } catch (_) {}
+  }
+
+  @override
+  Future<bool> openSystemEqualizer() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('openSystemEqualizer');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> clearStreamCache() async {
+    try {
+      await _channel.invokeMethod<void>('clearStreamCache');
+    } catch (_) {}
+  }
+
+  @override
+  Future<bool> exportBackupFile({
+    required String jsonPayload,
+    required String fileName,
+  }) async {
+    try {
+      final res = await _channel.invokeMethod<bool>('exportBackupFile', {
+        'jsonPayload': jsonPayload,
+        'fileName': fileName,
+      });
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<String?> importBackupFile() async {
+    try {
+      return await _channel.invokeMethod<String>('importBackupFile');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<Track> _parseTrackList(dynamic rawTracks) {
+    if (rawTracks is! List) return const [];
+    return rawTracks
+        .whereType<Map<dynamic, dynamic>>()
+        .map(normalizeNativeTrackDto)
+        .where((t) => (t.youtubeVideoId?.isNotEmpty ?? false) && t.title.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  @override
+  Future<List<ExploreCategory>> fetchExploreCategories({String? countryCode}) async {
+    try {
+      final res = await _channel.invokeMapMethod<dynamic, dynamic>('fetchExploreCategories', {
+        'countryCode': countryCode ?? '',
+      });
+      final raw = res?['categories'] as List<dynamic>? ?? const [];
+      return raw
+          .whereType<Map<dynamic, dynamic>>()
+          .map(ExploreCategory.fromMap)
+          .where((c) => c.title.isNotEmpty)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<BrowseCategoryResult> fetchBrowseCategory({
+    required String browseId,
+    String params = '',
+    String fallbackQuery = '',
+    int limit = 24,
+  }) async {
+    try {
+      final res = await _channel.invokeMapMethod<dynamic, dynamic>('fetchBrowseCategory', {
+        'browseId': browseId,
+        'params': params,
+        'fallbackQuery': fallbackQuery,
+        'limit': limit,
+      });
+      final tracks = _parseTrackList(res?['tracks']);
+      final rawPlaylists = res?['playlists'] as List<dynamic>? ?? const [];
+      final playlists = rawPlaylists
+          .whereType<Map<dynamic, dynamic>>()
+          .map(RemotePlaylistSummary.fromMap)
+          .where((p) => p.title.isNotEmpty)
+          .toList(growable: false);
+      return BrowseCategoryResult(tracks: tracks, playlists: playlists);
+    } catch (_) {
+      return const BrowseCategoryResult();
+    }
+  }
+
+  @override
+  Future<List<HomeShelf>> fetchHomeShelves({String? countryCode}) async {
+    try {
+      final res = await _channel.invokeMapMethod<dynamic, dynamic>('fetchHomeShelves', {
+        'countryCode': countryCode ?? '',
+      });
+      final raw = res?['shelves'] as List<dynamic>? ?? const [];
+      return raw
+          .whereType<Map<dynamic, dynamic>>()
+          .map(HomeShelf.fromMap)
+          .where((s) => s.title.isNotEmpty && s.items.isNotEmpty)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<RemotePlaylistDetail> fetchPlaylistTracks({
+    String playlistId = '',
+    String browseId = '',
+    int limit = 40,
+  }) async {
+    try {
+      final res = await _channel.invokeMapMethod<dynamic, dynamic>('fetchPlaylistTracks', {
+        'playlistId': playlistId,
+        'browseId': browseId,
+        'limit': limit,
+      });
+      return RemotePlaylistDetail(
+        title: (res?['title'] ?? '').toString(),
+        subtitle: (res?['subtitle'] ?? '').toString(),
+        artworkUrl: (res?['artworkUrl'] ?? '').toString(),
+        tracks: _parseTrackList(res?['tracks']),
+      );
+    } catch (_) {
+      return const RemotePlaylistDetail();
+    }
   }
 }

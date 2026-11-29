@@ -1,7 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/format_utils.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart' hide RepeatMode;
+import '../services/history_storage.dart';
+import '../services/music_apis.dart';
+import '../state/app_providers.dart';
 import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
@@ -20,15 +24,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   late final TextEditingController _controller = TextEditingController(
     text: ref.read(libraryProvider).searchQuery,
   );
-
-  static const _quickSearches = [
-    'Synthwave',
-    'Lo-Fi Beats',
-    'Miles Davis',
-    'Porter Robinson',
-    'Troye Sivan',
-    'Ambient Study',
-  ];
 
   @override
   void dispose() {
@@ -55,6 +50,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           matchedArtistProfile: s.matchedArtistProfile,
           isLoadingArtistProfile: s.isLoadingArtistProfile,
           recentSearches: s.recentSearches,
+          exploreCategories: s.exploreCategories,
           likedIds: s.tasteProfile.likedTrackIds,
         ),
       ),
@@ -268,7 +264,19 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   const SizedBox(height: 20),
                 ],
                 const Text(
-                  'BROWSE BY VIBE & ARTIST',
+                  'BROWSE ARTISTS',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                    color: RiVibeColors.textMuted,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _BrowseArtistsStrip(onSelectArtist: _applyQuery),
+                const SizedBox(height: 20),
+                const Text(
+                  'BROWSE BY VIBE & GENRE',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -319,44 +327,25 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           SliverPadding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
             sliver: SliverGrid.builder(
-              itemCount: _quickSearches.length,
+              itemCount: (libSlice.exploreCategories.isNotEmpty
+                      ? libSlice.exploreCategories
+                      : MusicApiService.defaultExploreCategories)
+                  .length,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 2,
                 mainAxisSpacing: 10,
                 crossAxisSpacing: 10,
-                childAspectRatio: 2.05,
+                childAspectRatio: 1.82,
               ),
               itemBuilder: (_, idx) {
-                final term = _quickSearches[idx];
-                return InkWell(
-                  key: ValueKey('qs-$term'),
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () => _applyQuery(term),
-                  child: Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF10131B),
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: RiVibeColors.borderSubtle),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          term,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 2),
-                        const Text(
-                          'Tap to search tracks',
-                          style: TextStyle(fontSize: 11, color: RiVibeColors.textMuted),
-                        ),
-                      ],
-                    ),
-                  ),
+                final cats = libSlice.exploreCategories.isNotEmpty
+                    ? libSlice.exploreCategories
+                    : MusicApiService.defaultExploreCategories;
+                final cat = cats[idx];
+                return _VibeCategoryCard(
+                  key: ValueKey('vibe-${cat.id}'),
+                  category: cat,
+                  onTap: () => overlayNotifier.openCategory(cat),
                 );
               },
             ),
@@ -575,6 +564,245 @@ class _ArtistSearchProfileCard extends StatelessWidget {
               ],
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+
+// ─────────────────────────────────────────────
+//  Browse Artists strip (from history + catalog)
+// ─────────────────────────────────────────────
+class _BrowseArtistsStrip extends ConsumerWidget {
+  const _BrowseArtistsStrip({required this.onSelectArtist});
+  final ValueChanged<String> onSelectArtist;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(historyRevisionProvider);
+    final recentTracks = ref.watch(libraryProvider.select((s) => s.recentTracks));
+    final catalog = ref.watch(libraryProvider.select((s) => s.catalog));
+
+    return FutureBuilder<List<PlayHistoryEntry>>(
+      future: ref.read(historyStorageProvider).fetchAll(limit: 200),
+      builder: (ctx, snap) {
+        final entries = snap.data ?? const <PlayHistoryEntry>[];
+        final seen = <String>{};
+        final artists = <({String name, String artworkUrl})>[];
+
+        void addArtist(String rawArtist, String artworkUrl) {
+          for (final single in splitArtistNames(rawArtist)) {
+            final clean = single.trim();
+            final key = normalizeText(clean);
+            if (clean.isEmpty || key.isEmpty || !seen.add(key)) continue;
+            artists.add((name: clean, artworkUrl: artworkUrl));
+            if (artists.length >= 10) return;
+          }
+        }
+
+        for (final e in entries) {
+          addArtist(e.artist, e.artworkUrl);
+          if (artists.length >= 10) break;
+        }
+        if (artists.length < 6) {
+          for (final t in recentTracks) {
+            addArtist(t.artist, t.artworkUrl);
+            if (artists.length >= 10) break;
+          }
+        }
+        if (artists.length < 6) {
+          for (final t in catalog) {
+            addArtist(t.artist, t.artworkUrl);
+            if (artists.length >= 10) break;
+          }
+        }
+
+        if (artists.isEmpty) return const SizedBox.shrink();
+
+        const palette = [
+          Color(0xFF7C3AED),
+          Color(0xFFE91E63),
+          Color(0xFF2196F3),
+          Color(0xFF00BCD4),
+          Color(0xFFFF5722),
+          Color(0xFF4CAF50),
+          Color(0xFFFF9800),
+          Color(0xFF9C27B0),
+        ];
+
+        return SizedBox(
+          height: 86,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: artists.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 14),
+            itemBuilder: (_, i) {
+              final artist = artists[i];
+              final initial =
+                  artist.name.isNotEmpty ? artist.name[0].toUpperCase() : '?';
+              final col = palette[i % palette.length];
+              return GestureDetector(
+                key: ValueKey('browse-artist-${artist.name}'),
+                onTap: () => onSelectArtist(artist.name),
+                child: Column(
+                  children: [
+                    Container(
+                      width: 60,
+                      height: 60,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: col,
+                        border: Border.all(color: RiVibeColors.borderSubtle),
+                      ),
+                      child: artist.artworkUrl.isNotEmpty
+                          ? ClipOval(
+                              child: ArtworkImage(
+                                src: artist.artworkUrl,
+                                width: 60,
+                                height: 60,
+                                maxCacheDimension: 180,
+                              ),
+                            )
+                          : Center(
+                              child: Text(
+                                initial,
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                    ),
+                    const SizedBox(height: 5),
+                    SizedBox(
+                      width: 62,
+                      child: Text(
+                        artist.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          color: RiVibeColors.textSecondary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+// ─────────────────────────────────────────────
+//  Velune Photo-3 Vibe & Genre Card
+// ─────────────────────────────────────────────
+class _VibeCategoryCard extends StatelessWidget {
+  const _VibeCategoryCard({
+    super.key,
+    required this.category,
+    required this.onTap,
+  });
+
+  final ExploreCategory category;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final baseColor = Color(category.colorValue);
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(14),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      baseColor,
+                      Color.lerp(baseColor, Colors.black, 0.34) ?? baseColor,
+                    ],
+                  ),
+                ),
+              ),
+              // Slanted album artwork cover on bottom-right matching Velune Photo 3
+              Positioned(
+                right: -8,
+                bottom: -8,
+                child: Transform.rotate(
+                  angle: 0.38,
+                  child: Container(
+                    width: 60,
+                    height: 60,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      color: Colors.black.withValues(alpha: 0.24),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.35),
+                          blurRadius: 10,
+                          offset: const Offset(-2, 3),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: category.artworkUrl.isNotEmpty
+                          ? ArtworkImage(
+                              src: category.artworkUrl,
+                              width: 60,
+                              height: 60,
+                              maxCacheDimension: 180,
+                            )
+                          : Center(
+                              child: Icon(
+                                Icons.music_note_rounded,
+                                size: 26,
+                                color: Colors.white.withValues(alpha: 0.55),
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 58, 12),
+                child: Align(
+                  alignment: Alignment.topLeft,
+                  child: Text(
+                    category.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      height: 1.15,
+                      color: Colors.white,
+                      shadows: [
+                        Shadow(
+                          blurRadius: 4,
+                          color: Colors.black38,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -17,12 +17,20 @@ public final class NativeStreamRegistry {
         void onPreviousRequested();
     }
 
+    public interface AudioConfigChangeListener {
+        void onAudioConfigChanged(AudioQualityConfig.AudioEngineConfig config);
+    }
+
     private static volatile NativeStreamRegistry instance;
 
     private final OkHttpClient apiHttpClient;
     private final OkHttpClient mediaHttpClient;
     private final InnertubeMusicClient innertubeClient;
     private volatile MediaTransportActionListener transportListener;
+    private volatile AudioConfigChangeListener audioConfigListener;
+    private volatile AudioQualityConfig.AudioEngineConfig audioConfig =
+            AudioQualityConfig.AudioEngineConfig.defaults();
+    private volatile int activeAudioSessionId = 0;
 
     private NativeStreamRegistry() {
         this.apiHttpClient = new OkHttpClient.Builder()
@@ -105,5 +113,42 @@ public final class NativeStreamRegistry {
             return true;
         }
         return false;
+    }
+
+    public AudioQualityConfig.AudioEngineConfig getAudioConfig() {
+        return audioConfig;
+    }
+
+    public void setAudioConfigChangeListener(AudioConfigChangeListener listener) {
+        this.audioConfigListener = listener;
+    }
+
+    public void updateAudioConfig(AudioQualityConfig.AudioEngineConfig next) {
+        if (next == null) return;
+        AudioQualityConfig.AudioEngineConfig prev = this.audioConfig;
+        this.audioConfig = next;
+
+        innertubeClient.setContentCountry(next.contentCountry);
+        if (!prev.audioQuality.equals(next.audioQuality)
+                || !prev.contentCountry.equals(next.contentCountry)) {
+            innertubeClient.clearStreamCache();
+        }
+
+        AudioConfigChangeListener listener = this.audioConfigListener;
+        if (listener != null) {
+            listener.onAudioConfigChanged(next);
+        }
+    }
+
+    public void clearStreamCache() {
+        innertubeClient.clearStreamCache();
+    }
+
+    public int getActiveAudioSessionId() {
+        return activeAudioSessionId;
+    }
+
+    public void setActiveAudioSessionId(int sessionId) {
+        this.activeAudioSessionId = sessionId;
     }
 }

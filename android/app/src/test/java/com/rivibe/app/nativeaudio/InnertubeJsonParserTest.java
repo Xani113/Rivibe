@@ -91,4 +91,100 @@ public class InnertubeJsonParserTest {
         assertFalse(token.contains("+"));
         assertFalse(token.contains("/"));
     }
+
+    @Test
+    public void selectAudioCandidates_respectsAutoHighMediumAndLowBitrates() throws Exception {
+        String playerJson = "{"
+                + "\"streamingData\":{\"adaptiveFormats\":["
+                + "{\"itag\":251,\"mimeType\":\"audio/webm; codecs=\\\"opus\\\"\",\"bitrate\":256000,\"approxDurationMs\":\"215000\",\"url\":\"https://high.example\"},"
+                + "{\"itag\":250,\"mimeType\":\"audio/webm; codecs=\\\"opus\\\"\",\"bitrate\":145000,\"approxDurationMs\":\"215000\",\"url\":\"https://med.example\"},"
+                + "{\"itag\":249,\"mimeType\":\"audio/webm; codecs=\\\"opus\\\"\",\"bitrate\":64000,\"approxDurationMs\":\"215000\",\"url\":\"https://low.example\"}"
+                + "]}}";
+        JSONObject root = new JSONObject(playerJson);
+
+        List<InnertubeJsonParser.StreamCandidate> autoList =
+                InnertubeJsonParser.selectAudioCandidates(root, "auto");
+        assertEquals(251, autoList.get(0).itag);
+
+        List<InnertubeJsonParser.StreamCandidate> highList =
+                InnertubeJsonParser.selectAudioCandidates(root, "high");
+        assertEquals(251, highList.get(0).itag);
+
+        List<InnertubeJsonParser.StreamCandidate> medList =
+                InnertubeJsonParser.selectAudioCandidates(root, "medium");
+        assertEquals(250, medList.get(0).itag);
+
+        List<InnertubeJsonParser.StreamCandidate> lowList =
+                InnertubeJsonParser.selectAudioCandidates(root, "low");
+        assertEquals(249, lowList.get(0).itag);
+    }
+
+    @Test
+    public void youTubeClientConfig_buildContextUsesExplicitContentCountry() throws Exception {
+        JSONObject indiaCtx = YouTubeClientConfig.WEB_REMIX.buildContext("CgTest", null, "in");
+        assertEquals("IN", indiaCtx.getJSONObject("client").getString("gl"));
+
+        JSONObject autoCtx = YouTubeClientConfig.WEB_REMIX.buildContext("CgTest", null, "AUTO");
+        String gl = autoCtx.getJSONObject("client").getString("gl");
+        assertEquals(2, gl.length());
+    }
+
+    @Test
+    public void parseExploreCategories_andBrowseCategoryExtractTilesAndPlaylists() throws Exception {
+        String exploreJson = "{"
+                + "\"contents\":{\"singleColumnBrowseResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{\"content\":{\"sectionListRenderer\":{\"contents\":[{\"gridRenderer\":{\"items\":[{"
+                + "\"musicNavigationButtonRenderer\":{"
+                + "\"buttonText\":{\"runs\":[{\"text\":\"Hindi\"}]},"
+                + "\"solid\":{\"leftStripeColor\":-1482929},"
+                + "\"clickCommand\":{\"browseEndpoint\":{\"browseId\":\"FEmusic_moods_and_genres_category\",\"params\":\"ggMPOg1uX1pMaVZ\"}}"
+                + "}}]}}]}}}}]}}}";
+
+        JSONArray cats = InnertubeJsonParser.parseExploreCategories(new JSONObject(exploreJson));
+        assertEquals(1, cats.length());
+        JSONObject hindi = cats.getJSONObject(0);
+        assertEquals("Hindi", hindi.getString("title"));
+        assertEquals("FEmusic_moods_and_genres_category", hindi.getString("browseId"));
+        assertTrue(hindi.getLong("colorValue") != 0L);
+
+        String catBrowseJson = "{"
+                + "\"contents\":{\"singleColumnBrowseResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{\"content\":{\"sectionListRenderer\":{\"contents\":[{\"musicCarouselShelfRenderer\":{\"contents\":[{"
+                + "\"musicTwoRowItemRenderer\":{"
+                + "\"title\":{\"runs\":[{\"text\":\"Bollywood Hits\"}]},"
+                + "\"subtitle\":{\"runs\":[{\"text\":\"Playlist • 12K views\"}]},"
+                + "\"thumbnailRenderer\":{\"musicThumbnailRenderer\":{\"thumbnail\":{\"thumbnails\":[{\"url\":\"https://example.invalid/thumb=w120-h120\"}]}}},"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"VLRDCLAK5uy_abc\"}}"
+                + "}}]}}]}}}}]}}}";
+
+        JSONObject browse = InnertubeJsonParser.parseBrowseCategory(new JSONObject(catBrowseJson), 20);
+        JSONArray playlists = browse.getJSONArray("playlists");
+        assertEquals(1, playlists.length());
+        assertEquals("Bollywood Hits", playlists.getJSONObject(0).getString("title"));
+        assertEquals("RDCLAK5uy_abc", playlists.getJSONObject(0).getString("playlistId"));
+    }
+
+    @Test
+    public void parseHomeShelves_andPlaylistBrowseExtractEditorialAndTracks() throws Exception {
+        String homeJson = "{"
+                + "\"contents\":{\"singleColumnBrowseResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{\"content\":{\"sectionListRenderer\":{\"contents\":[{"
+                + "\"musicCarouselShelfRenderer\":{"
+                + "\"header\":{\"musicCarouselShelfBasicHeaderRenderer\":{"
+                + "\"strapline\":{\"runs\":[{\"text\":\"SIMILAR TO\"}]},"
+                + "\"title\":{\"runs\":[{\"text\":\"Similar to Arijit Singh\"}]},"
+                + "\"thumbnail\":{\"musicThumbnailRenderer\":{\"thumbnail\":{\"thumbnails\":[{\"url\":\"https://example.invalid/ar=w120-h120\"}]}}}"
+                + "}},"
+                + "\"contents\":[{\"musicTwoRowItemRenderer\":{"
+                + "\"title\":{\"runs\":[{\"text\":\"Pritam Mix\"}]},"
+                + "\"subtitle\":{\"runs\":[{\"text\":\"YouTube Music\"}]},"
+                + "\"thumbnailRenderer\":{\"musicThumbnailRenderer\":{\"thumbnail\":{\"thumbnails\":[{\"url\":\"https://example.invalid/mix.jpg\"}]}}},"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"VLRDAM123\"}}"
+                + "}}]"
+                + "}}]}}}}]}}}";
+
+        JSONArray shelves = InnertubeJsonParser.parseHomeShelves(new JSONObject(homeJson), null);
+        assertEquals(1, shelves.length());
+        JSONObject shelf = shelves.getJSONObject(0);
+        assertEquals("similarToArtist", shelf.getString("kind"));
+        assertEquals("Similar to Arijit Singh", shelf.getString("title"));
+        assertEquals(1, shelf.getJSONArray("items").length());
+    }
 }

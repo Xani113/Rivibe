@@ -1,18 +1,23 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:rivibe/app.dart';
+import 'package:rivibe/core/theme.dart';
 import 'package:rivibe/models/music_models.dart';
 import 'package:rivibe/screens/home_screen.dart';
+import 'package:rivibe/screens/settings_screen.dart';
+import 'package:rivibe/services/history_storage.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
 import 'package:rivibe/services/storage_service.dart';
 import 'package:rivibe/state/app_providers.dart';
 import 'package:rivibe/state/overlay_provider.dart';
 import 'package:rivibe/state/player_provider.dart';
+import 'package:rivibe/state/settings_provider.dart';
 import 'package:rivibe/widgets/artwork_image.dart';
 import 'package:rivibe/widgets/player_bar.dart';
 import 'package:rivibe/widgets/playlist_cover.dart';
@@ -23,6 +28,13 @@ class _WidgetFakeBridge implements NativeAudioBridge {
       StreamController<NativeAudioEvent>.broadcast();
 
   int minimizeCount = 0;
+  final List<Map<String, dynamic>> engineConfigs = [];
+  int openEqualizerCount = 0;
+  bool equalizerAvailable = true;
+  int clearStreamCacheCount = 0;
+  final List<({String jsonPayload, String fileName})> exportedBackups = [];
+  bool exportBackupResult = true;
+  String? mockImportPayload;
 
   @override
   bool get isNativeAvailable => false;
@@ -80,6 +92,75 @@ class _WidgetFakeBridge implements NativeAudioBridge {
   Future<void> minimizeApp() async {
     minimizeCount++;
   }
+
+  @override
+  Future<void> configureAudioEngine({
+    required int crossfadeSec,
+    required bool gapless,
+    required bool skipSilence,
+    required bool loudnessNormalization,
+    required AudioQuality audioQuality,
+    required double playbackSpeed,
+    required double pitch,
+    required String contentCountry,
+  }) async {
+    engineConfigs.add({
+      'crossfadeSec': crossfadeSec,
+      'gapless': gapless,
+      'skipSilence': skipSilence,
+      'loudnessNormalization': loudnessNormalization,
+      'audioQuality': audioQuality,
+      'playbackSpeed': playbackSpeed,
+      'pitch': pitch,
+      'contentCountry': contentCountry,
+    });
+  }
+
+  @override
+  Future<bool> openSystemEqualizer() async {
+    openEqualizerCount++;
+    return equalizerAvailable;
+  }
+
+  @override
+  Future<void> clearStreamCache() async {
+    clearStreamCacheCount++;
+  }
+
+  @override
+  Future<bool> exportBackupFile({
+    required String jsonPayload,
+    required String fileName,
+  }) async {
+    exportedBackups.add((jsonPayload: jsonPayload, fileName: fileName));
+    return exportBackupResult;
+  }
+
+  @override
+  Future<String?> importBackupFile() async => mockImportPayload;
+
+  @override
+  Future<List<ExploreCategory>> fetchExploreCategories({String? countryCode}) async => const [];
+
+  @override
+  Future<BrowseCategoryResult> fetchBrowseCategory({
+    required String browseId,
+    String params = '',
+    String fallbackQuery = '',
+    int limit = 24,
+  }) async =>
+      const BrowseCategoryResult();
+
+  @override
+  Future<List<HomeShelf>> fetchHomeShelves({String? countryCode}) async => const [];
+
+  @override
+  Future<RemotePlaylistDetail> fetchPlaylistTracks({
+    String playlistId = '',
+    String browseId = '',
+    int limit = 40,
+  }) async =>
+      const RemotePlaylistDetail();
 }
 
 List<Track> _widgetCatalog() => const [
@@ -172,8 +253,9 @@ class _WidgetFakeApi extends MusicApiService {
 
 Future<ProviderContainer> _pumpRiVibeApp(
   WidgetTester tester,
-  _WidgetFakeBridge fakeBridge,
-) async {
+  _WidgetFakeBridge fakeBridge, {
+  HistoryStorage? historyStorage,
+}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final storage = StorageService(prefs);
@@ -185,6 +267,7 @@ Future<ProviderContainer> _pumpRiVibeApp(
         storageServiceProvider.overrideWithValue(storage),
         nativeAudioBridgeProvider.overrideWithValue(fakeBridge),
         musicApiServiceProvider.overrideWithValue(_WidgetFakeApi(fakeBridge)),
+        historyStorageProvider.overrideWithValue(historyStorage ?? HistoryStorage.inMemory()),
       ],
       child: const RiVibeApp(),
     ),
@@ -523,5 +606,270 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(container.read(overlayProvider).artistInfo?.artistQuery, 'Arpit Bala');
+  });
+
+  testWidgets(
+      'SettingsScreen renders 5 Obsidian categories, syncs audio controls, clears cache & runs SAF backup flow',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    bridge.equalizerAvailable = false;
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    expect(find.text('AUDIO & PLAYBACK'), findsOneWidget);
+
+    // Tap Medium quality chip
+    await tester.tap(find.text('Med'));
+    await tester.pump();
+    expect(container.read(settingsProvider).audioQuality, AudioQuality.medium);
+    expect(bridge.engineConfigs.last['audioQuality'], AudioQuality.medium);
+
+    final settingsScrollable = find
+        .descendant(of: find.byType(SettingsScreen), matching: find.byType(Scrollable))
+        .first;
+
+    Future<void> scrollToSafeArea(Finder target) async {
+      await tester.scrollUntilVisible(target, 220, scrollable: settingsScrollable);
+      await tester.pump();
+      while (tester.getRect(target).bottom > 740) {
+        await tester.drag(settingsScrollable, const Offset(0, -180));
+        await tester.pump();
+      }
+    }
+
+    // System Equalizer fallback toast when unavailable
+    await scrollToSafeArea(find.text('System Equalizer'));
+    await tester.tap(find.text('System Equalizer'));
+    await tester.pump();
+    expect(bridge.openEqualizerCount, 1);
+    expect(
+      container.read(playerProvider).toastMessage,
+      'System Equalizer is unavailable on this device',
+    );
+
+    // Content & Discovery + Appearance & Lyrics sections
+    await scrollToSafeArea(find.text('CONTENT & DISCOVERY'));
+    expect(find.text('CONTENT & DISCOVERY'), findsOneWidget);
+
+    await scrollToSafeArea(find.text('APPEARANCE & LYRICS'));
+    expect(find.text('APPEARANCE & LYRICS'), findsOneWidget);
+
+    // Privacy & Cache -> Clear Cache invokes native clearStreamCache()
+    await scrollToSafeArea(find.text('PRIVACY & CACHE'));
+    expect(find.text('PRIVACY & CACHE'), findsOneWidget);
+    await scrollToSafeArea(find.text('Clear Cache'));
+    await tester.tap(find.text('Clear Cache'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(bridge.clearStreamCacheCount, 1);
+
+    // Backup, Sync & About -> Export & Import Backup
+    await scrollToSafeArea(find.text('BACKUP, SYNC & ABOUT'));
+    expect(find.text('BACKUP, SYNC & ABOUT'), findsOneWidget);
+    await scrollToSafeArea(find.text('Export Backup'));
+    await tester.tap(find.text('Export Backup'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(bridge.exportedBackups.length, 1);
+    final exportedMap = jsonDecode(bridge.exportedBackups.first.jsonPayload) as Map<String, dynamic>;
+    expect(exportedMap['schema'], StorageService.backupSchema);
+
+    // Import valid backup with crossfadeSec = 7
+    final modifiedExport = Map<String, dynamic>.from(exportedMap);
+    modifiedExport['settings'] = const PlayerSettings(crossfadeSec: 7).toJson();
+    bridge.mockImportPayload = jsonEncode(modifiedExport);
+    await scrollToSafeArea(find.text('Import Backup'));
+    await tester.tap(find.text('Import Backup'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(container.read(settingsProvider).crossfadeSec, 7);
+
+    // Import invalid backup shows validation toast
+    bridge.mockImportPayload = '{"schema":"invalid"}';
+    await tester.tap(find.text('Import Backup'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(container.read(playerProvider).toastMessage, contains('Invalid backup'));
+
+    container.read(playerProvider.notifier).clearToast();
+    await tester.pump(const Duration(milliseconds: 50));
+  });
+
+  testWidgets(
+      'NowPlayingSheet & PlayerBar honor dynamicAlbumTint, lyricsAutoLoad, lyricsFontScale, and quick speed/pitch controls',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+    final settingsNotifier = container.read(settingsProvider.notifier);
+
+    // Disabling dynamicAlbumTint switches mini-player progress bar to RiVibeColors.accent
+    settingsNotifier.setDynamicAlbumTint(false);
+    settingsNotifier.setLyricsAutoLoad(false);
+    settingsNotifier.setLyricsFontScale(1.25);
+    await tester.pump();
+
+    final barContainer = tester.widget<Container>(
+      find.descendant(
+        of: find.descendant(
+          of: find.byType(PlayerBar),
+          matching: find.byType(FractionallySizedBox),
+        ),
+        matching: find.byType(Container),
+      ),
+    );
+    expect(barContainer.color, RiVibeColors.accent);
+
+    // Open NowPlayingSheet and expand Lyrics tab while lyricsAutoLoad == false
+    await tester.tap(
+      find.descendant(
+        of: find.byType(PlayerBar),
+        matching: find.text('Rakhlo Tum Chupaake'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 420));
+
+    // Re-trigger track load with lyricsAutoLoad=false so initial lyrics are cleared
+    await container.read(playerProvider.notifier).playTrack(_widgetCatalog()[1], contextTracks: _widgetCatalog());
+    await tester.pump();
+
+    await tester.tap(find.text('Lyrics').hitTestable());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 380));
+
+    expect(find.text('Auto-load lyrics is paused'), findsOneWidget);
+    await tester.tap(find.text('Load Lyrics'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Scaled synced lyric line should reflect 16.0 * 1.25 = 20.0 (or 14.0 * 1.25 = 17.5)
+    final lyricText = tester.widget<Text>(find.text('First verse line'));
+    expect(lyricText.style?.fontSize, closeTo(20.0, 0.1));
+
+    // Collapse drawer and open menu dialog -> verify speed & pitch controls
+    await tester.tap(find.byTooltip('Minimize panel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.tap(find.byTooltip('Playlist options'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('PLAYBACK SPEED & PITCH'), findsOneWidget);
+    await tester.tap(find.text('1.25x'));
+    await tester.pump();
+    expect(container.read(settingsProvider).playbackSpeed, 1.25);
+
+    await tester.tap(find.byTooltip('Increase pitch'));
+    await tester.pump();
+    expect(container.read(settingsProvider).pitchSemitones, 1);
+
+    container.read(playerProvider.notifier).clearToast();
+    await tester.pump(const Duration(milliseconds: 50));
+  });
+
+  testWidgets('Library History groups by date, filters Local/text, shuffles & shows Stats ranges',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final history = HistoryStorage.inMemory();
+    final now = DateTime.now();
+    final todayMs = DateTime(now.year, now.month, now.day, 12, 0).millisecondsSinceEpoch;
+    final yesterdayMs = DateTime(now.year, now.month, now.day)
+        .subtract(const Duration(hours: 12))
+        .millisecondsSinceEpoch;
+    final oldMs = DateTime(now.year - 1, 5, 10, 10, 0).millisecondsSinceEpoch;
+
+    await history.insert(
+      PlayHistoryEntry(
+        trackId: 'wt-1',
+        title: 'Rakhlo Tum Chupaake',
+        artist: 'Arpit Bala, Adil',
+        artworkUrl: '',
+        durationSec: 205,
+        playedAtMs: todayMs,
+        listenedSec: 180,
+        sourceType: 'local',
+      ),
+    );
+    await history.insert(
+      PlayHistoryEntry(
+        trackId: 'wt-2',
+        title: 'Shaayar',
+        artist: 'Bharat Chauhan, Seedhe Maut',
+        artworkUrl: '',
+        durationSec: 275,
+        playedAtMs: yesterdayMs,
+        listenedSec: 240,
+        sourceType: 'stream',
+      ),
+    );
+    await history.insert(
+      PlayHistoryEntry(
+        trackId: 'wt-3',
+        title: '11K',
+        artist: 'Seedhe Maut',
+        artworkUrl: '',
+        durationSec: 174,
+        playedAtMs: oldMs,
+        listenedSec: 120,
+        sourceType: 'stream',
+      ),
+    );
+
+    final container = await _pumpRiVibeApp(tester, bridge, historyStorage: history);
+
+    // Top-bar shortcut navigates straight to Library -> History
+    await tester.tap(find.byTooltip('Listening history'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('Yesterday'), findsOneWidget);
+    expect(find.text('Older'), findsOneWidget);
+
+    // Toggle Local filter chip -> narrows down to local entry only
+    await tester.tap(find.text('Local'));
+    await tester.pump();
+    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('Older'), findsNothing);
+
+    // Shuffle FAB plays from filtered history
+    await tester.tap(find.byType(FloatingActionButton));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(container.read(playerProvider).currentTrack?.id, 'wt-1');
+
+    // Open Stats via top-bar shortcut & verify 1W vs All Time range toggle
+    await tester.tap(find.byTooltip('Listening stats'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('Top Artists'), findsOneWidget);
+    expect(find.text('Top Songs'), findsOneWidget);
+    expect(find.text('Top Moods & Genres'), findsOneWidget);
+    expect(find.text('2'), findsWidgets); // 2 plays within 1W
+
+    await tester.tap(find.text('All Time'));
+    await tester.pump();
+    expect(find.text('3'), findsWidgets); // 3 plays across All Time
   });
 }
