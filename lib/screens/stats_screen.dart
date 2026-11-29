@@ -48,14 +48,9 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
       scrollCacheExtent: const ScrollCacheExtent.pixels(300),
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
-              const Text(
-                'Stats',
-                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 10),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(

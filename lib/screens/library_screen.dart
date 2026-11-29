@@ -208,13 +208,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           scrollCacheExtent: const ScrollCacheExtent.pixels(300),
           slivers: [
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
-                  const Text('Library',
-                      style: TextStyle(
-                          fontSize: 21, fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 10),
                   // ── Sub-tab chips ──
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,

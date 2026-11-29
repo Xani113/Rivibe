@@ -670,11 +670,13 @@ void main() {
     expect(find.byIcon(Icons.settings_outlined), findsNothing);
     expect(find.text('History'), findsOneWidget);
     expect(find.text('Stats'), findsOneWidget);
+    expect(find.byKey(const ValueKey('global-shuffle-fab')), findsOneWidget);
 
     // Switch to Search tab
     await tester.tap(find.text('Search'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 220));
+    expect(find.byKey(const ValueKey('global-shuffle-fab')), findsOneWidget);
 
     // Enter an artist query and pump past the 280ms search debounce
     await tester.enterText(find.byType(TextField), 'Arpit Bala');
@@ -1060,10 +1062,13 @@ void main() {
 
     final container = await _pumpRiVibeApp(tester, bridge);
 
-    // Open Account & Settings sheet from top-left Avatar
+    // Open left-side Account & Settings drawer from top-left Avatar
     await tester.tap(find.byKey(const ValueKey('profile-avatar-btn')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 280));
+    final closeDrawerRect = tester.getRect(find.byTooltip('Close account drawer'));
+    expect(closeDrawerRect.right, lessThanOrEqualTo(340));
+    expect(find.text('Your RiVibe Account'), findsOneWidget);
 
     await tester.tap(find.text('Create Account'));
     await tester.pump();
@@ -1078,10 +1083,10 @@ void main() {
     expect(find.text('Sameer'), findsWidgets);
     expect(find.text('Synced'), findsOneWidget);
 
-    // Close modal sheet
-    await tester.tapAt(const Offset(200, 40));
+    // Close left-side account drawer by tapping backdrop on the right
+    await tester.tapAt(const Offset(390, 400));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 280));
 
     // Avatar now reflects logged-in user initial 'S'
     expect(
@@ -1201,5 +1206,18 @@ void main() {
     await tester.tap(find.byTooltip('Remove from cache'));
     await tester.pump();
     expect(bridge.offlineCachedEntries, isEmpty);
+
+    // Verify Spotify-style contextual header titles replace RiVibe logo & Shuffle FAB spans all tabs
+    expect(find.text('Your Library'), findsOneWidget);
+    expect(find.text('RiVibe'), findsNothing);
+    expect(find.byKey(const ValueKey('global-shuffle-fab')), findsOneWidget);
+    await tester.tap(find.text('History'));
+    await tester.pump();
+    expect(find.text('Your History'), findsOneWidget);
+    expect(find.byKey(const ValueKey('global-shuffle-fab')), findsOneWidget);
+    await tester.tap(find.text('Stats'));
+    await tester.pump();
+    expect(find.text('Your Stats'), findsOneWidget);
+    expect(find.byKey(const ValueKey('global-shuffle-fab')), findsOneWidget);
   });
 }

@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../core/theme.dart';
@@ -7,14 +8,53 @@ import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 
 Future<void> showAccountAuthSheet(BuildContext context) {
-  return showModalBottomSheet<void>(
+  return showGeneralDialog<void>(
     context: context,
-    isScrollControlled: true,
-    backgroundColor: const Color(0xFF10131C),
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-    ),
-    builder: (ctx) => const _AccountAuthSheet(),
+    barrierDismissible: true,
+    barrierLabel: 'Dismiss account drawer',
+    barrierColor: Colors.black.withValues(alpha: 0.62),
+    transitionDuration: const Duration(milliseconds: 240),
+    pageBuilder: (ctx, _, _) {
+      final drawerWidth = math.min(MediaQuery.sizeOf(ctx).width * 0.84, 340.0);
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: Material(
+          color: const Color(0xFF10131C),
+          elevation: 16,
+          clipBehavior: Clip.antiAlias,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.horizontal(right: Radius.circular(24)),
+          ),
+          child: SizedBox(
+            width: drawerWidth,
+            height: double.infinity,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onHorizontalDragEnd: (details) {
+                if ((details.primaryVelocity ?? 0) < -280) {
+                  Navigator.of(ctx).maybePop();
+                }
+              },
+              child: const _AccountAuthSheet(),
+            ),
+          ),
+        ),
+      );
+    },
+    transitionBuilder: (_, animation, _, child) {
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: Curves.easeOutCubic,
+        reverseCurve: Curves.easeInCubic,
+      );
+      return SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(-1, 0),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
+      );
+    },
   );
 }
 
@@ -75,22 +115,27 @@ class _AccountAuthSheetState extends ConsumerState<_AccountAuthSheet> {
       child: Padding(
         padding: EdgeInsets.only(bottom: bottomInset),
         child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Center(
-                child: Container(
-                  width: 36,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.24),
-                    borderRadius: BorderRadius.circular(2),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  IconButton(
+                    tooltip: 'Close account drawer',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const Icon(
+                      Icons.close_rounded,
+                      size: 20,
+                      color: RiVibeColors.textSecondary,
+                    ),
                   ),
-                ),
+                ],
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 4),
               if (auth.user != null) ...[
                 Row(
                   children: [
@@ -235,7 +280,9 @@ class _AccountAuthSheetState extends ConsumerState<_AccountAuthSheet> {
                   ],
                 ),
                 const SizedBox(height: 14),
-                Row(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
                     ChoiceChip(
                       label: const Text('Sign In', style: TextStyle(fontSize: 12)),
@@ -246,7 +293,6 @@ class _AccountAuthSheetState extends ConsumerState<_AccountAuthSheet> {
                         setState(() => _isSignUp = false);
                       },
                     ),
-                    const SizedBox(width: 8),
                     ChoiceChip(
                       label: const Text('Create Account', style: TextStyle(fontSize: 12)),
                       selected: _isSignUp,

@@ -315,7 +315,7 @@ class _ObsidianTopBar extends ConsumerWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: 12),
                 if (showHomePills)
                   Expanded(
                     child: SizedBox(
@@ -365,36 +365,28 @@ class _ObsidianTopBar extends ConsumerWidget {
                       ),
                     ),
                   )
-                else ...[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.asset(
-                      'assets/images/rivibe-logo.png',
-                      width: 26,
-                      height: 26,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) => Container(
-                        width: 26,
-                        height: 26,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: const Text(
-                          'R',
-                          style: TextStyle(
-                            color: Colors.black,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 15,
-                          ),
-                        ),
+                else
+                  Expanded(
+                    child: Text(
+                      settingsOpen
+                          ? 'Settings'
+                          : switch (activeTab) {
+                              AppTab.home => 'Discover',
+                              AppTab.search => 'Search',
+                              AppTab.library => 'Your Library',
+                              AppTab.history => 'Your History',
+                              AppTab.stats => 'Your Stats',
+                            },
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.3,
+                        color: RiVibeColors.textPrimary,
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Text('RiVibe', style: brandCursiveStyle(fontSize: 22)),
-                ],
               ],
             ),
           ),
@@ -412,9 +404,16 @@ class _BottomDockLayer extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final activeTab = ref.watch(overlayProvider.select((s) => s.activeTab));
     final nowPlayingOpen = ref.watch(overlayProvider.select((s) => s.nowPlayingOpen));
+    final settingsOpen = ref.watch(overlayProvider.select((s) => s.settingsOpen));
+    final browseOpen = ref.watch(
+      overlayProvider.select(
+        (s) => s.activeCategory != null || s.activeRemotePlaylist != null,
+      ),
+    );
     final playbackNotice = ref.watch(playerProvider.select((s) => s.playbackNotice));
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 80;
     final hidden = keyboardOpen || nowPlayingOpen;
+    final showShuffleFab = !settingsOpen && !browseOpen;
 
     return RepaintBoundary(
       child: IgnorePointer(
@@ -425,7 +424,13 @@ class _BottomDockLayer extends ConsumerWidget {
           curve: Curves.easeOutCubic,
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.end,
             children: [
+              if (showShuffleFab)
+                Padding(
+                  padding: const EdgeInsets.only(right: 20, bottom: 12),
+                  child: _GlobalShuffleFab(activeTab: activeTab),
+                ),
               if (playbackNotice != null)
                 _PlaybackNoticeBanner(
                   message: playbackNotice,
@@ -440,6 +445,94 @@ class _BottomDockLayer extends ConsumerWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _GlobalShuffleFab extends ConsumerWidget {
+  const _GlobalShuffleFab({required this.activeTab});
+  final AppTab activeTab;
+
+  Future<void> _onShufflePressed(WidgetRef ref) async {
+    final lib = ref.read(libraryProvider);
+    final playerNotifier = ref.read(playerProvider.notifier);
+    final overlay = ref.read(overlayProvider);
+    final catalogById = {for (final t in lib.catalog) t.id: t};
+
+    List<Track> candidates = const [];
+    switch (activeTab) {
+      case AppTab.home:
+        candidates = lib.homeTracks.isNotEmpty ? lib.homeTracks : lib.catalog;
+      case AppTab.search:
+        final fromSearch = <Track>[
+          ...?lib.matchedArtistProfile?.topTracks,
+          ...lib.searchResults,
+        ];
+        candidates = fromSearch.isNotEmpty
+            ? fromSearch
+            : (lib.homeTracks.isNotEmpty ? lib.homeTracks : lib.catalog);
+      case AppTab.library:
+        final activePlaylistId = overlay.activePlaylistId;
+        if (activePlaylistId != null) {
+          final pl = lib.playlists.where((p) => p.id == activePlaylistId).firstOrNull;
+          if (pl != null) {
+            candidates = pl.trackIds.map((id) => catalogById[id]).whereType<Track>().toList();
+          }
+        } else {
+          candidates = switch (overlay.librarySubTab) {
+            'liked' => lib.likedTracks,
+            'local' => lib.localTracks,
+            'cached' => lib.cachedEntries.map((e) => e.toTrack()).toList(),
+            _ => <Track>[
+                for (final p in lib.playlists)
+                  ...p.trackIds.map((id) => catalogById[id]).whereType<Track>(),
+                ...lib.likedTracks,
+              ],
+          };
+        }
+        if (candidates.isEmpty) {
+          candidates = lib.homeTracks.isNotEmpty ? lib.homeTracks : lib.catalog;
+        }
+      case AppTab.history:
+        final rawEntries = await ref.read(historyStorageProvider).fetchAll(limit: 500);
+        final filtered = applyHistoryFilters(
+          rawEntries,
+          localOnly: ref.read(historyLocalOnlyProvider),
+          query: ref.read(historyQueryProvider),
+        );
+        candidates = filtered
+            .map((e) => trackFromHistoryEntry(e, catalogById))
+            .toList(growable: false);
+      case AppTab.stats:
+        final rawEntries = await ref.read(historyStorageProvider).fetchAll(limit: 500);
+        candidates = rawEntries.isNotEmpty
+            ? rawEntries.map((e) => trackFromHistoryEntry(e, catalogById)).toList(growable: false)
+            : (lib.homeTracks.isNotEmpty ? lib.homeTracks : lib.catalog);
+    }
+
+    final seen = <String>{};
+    final unique = <Track>[
+      for (final t in candidates)
+        if (seen.add(t.id)) t,
+    ];
+    if (unique.isEmpty) {
+      playerNotifier.showToast('No tracks available to shuffle');
+      return;
+    }
+
+    unique.shuffle(math.Random());
+    await playerNotifier.playTrack(unique.first, contextTracks: unique);
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return FloatingActionButton(
+      key: const ValueKey('global-shuffle-fab'),
+      heroTag: 'global_shuffle_fab',
+      tooltip: 'Shuffle play',
+      backgroundColor: const Color(0xFF7C3AED),
+      onPressed: () => _onShufflePressed(ref),
+      child: const Icon(Icons.shuffle_rounded, color: Colors.white),
     );
   }
 }

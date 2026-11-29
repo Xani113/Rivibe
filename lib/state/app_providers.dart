@@ -38,6 +38,26 @@ class HistoryRevisionNotifier extends Notifier<int> {
 final historyRevisionProvider =
     NotifierProvider<HistoryRevisionNotifier, int>(HistoryRevisionNotifier.new);
 
+class HistoryLocalOnlyNotifier extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void setLocalOnly(bool value) => state = value;
+}
+
+final historyLocalOnlyProvider =
+    NotifierProvider<HistoryLocalOnlyNotifier, bool>(HistoryLocalOnlyNotifier.new);
+
+class HistoryQueryNotifier extends Notifier<String> {
+  @override
+  String build() => '';
+
+  void setQuery(String value) => state = value;
+}
+
+final historyQueryProvider =
+    NotifierProvider<HistoryQueryNotifier, String>(HistoryQueryNotifier.new);
+
 final historyEntriesProvider = FutureProvider<List<PlayHistoryEntry>>((ref) async {
   ref.watch(historyRevisionProvider);
   final storage = ref.read(historyStorageProvider);

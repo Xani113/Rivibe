@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../core/theme.dart';
@@ -85,9 +84,13 @@ class HistoryScreen extends ConsumerStatefulWidget {
 }
 
 class _HistoryScreenState extends ConsumerState<HistoryScreen> {
-  final TextEditingController _historySearchCtrl = TextEditingController();
-  bool _localOnlyHistory = false;
-  String _historyQuery = '';
+  late final TextEditingController _historySearchCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _historySearchCtrl = TextEditingController(text: ref.read(historyQueryProvider));
+  }
 
   @override
   void dispose() {
@@ -97,116 +100,103 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final localOnlyHistory = ref.watch(historyLocalOnlyProvider);
+    final historyQuery = ref.watch(historyQueryProvider);
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final bottomPad = 126.0 + keyboardInset;
 
-    return Stack(
-      children: [
-        CustomScrollView(
-          scrollCacheExtent: const ScrollCacheExtent.pixels(300),
-          slivers: [
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
-              sliver: SliverList(
-                delegate: SliverChildListDelegate([
-                  const Text(
-                    'History',
-                    style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
+    return CustomScrollView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(300),
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              Row(
+                children: [
+                  FilterChip(
+                    avatar: Icon(
+                      localOnlyHistory ? Icons.check_rounded : Icons.phone_android_rounded,
+                      size: 14,
+                      color: localOnlyHistory ? Colors.white : RiVibeColors.textSecondary,
+                    ),
+                    label: const Text('Local', style: TextStyle(fontSize: 12)),
+                    selected: localOnlyHistory,
+                    onSelected: (v) =>
+                        ref.read(historyLocalOnlyProvider.notifier).setLocalOnly(v),
+                    selectedColor: RiVibeColors.accent,
                   ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      FilterChip(
-                        avatar: Icon(
-                          _localOnlyHistory ? Icons.check_rounded : Icons.phone_android_rounded,
-                          size: 14,
-                          color: _localOnlyHistory ? Colors.white : RiVibeColors.textSecondary,
-                        ),
-                        label: const Text('Local', style: TextStyle(fontSize: 12)),
-                        selected: _localOnlyHistory,
-                        onSelected: (v) => setState(() => _localOnlyHistory = v),
-                        selectedColor: RiVibeColors.accent,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: SizedBox(
-                          height: 36,
-                          child: TextField(
-                            controller: _historySearchCtrl,
-                            onChanged: (v) => setState(() => _historyQuery = v),
-                            style: const TextStyle(fontSize: 12.5),
-                            decoration: InputDecoration(
-                              hintText: 'Filter history...',
-                              hintStyle: const TextStyle(
-                                fontSize: 12,
-                                color: RiVibeColors.textMuted,
-                              ),
-                              filled: true,
-                              fillColor: const Color(0xFF10131B),
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 8,
-                              ),
-                              prefixIcon: const Icon(
-                                Icons.search_rounded,
-                                size: 16,
-                                color: RiVibeColors.textMuted,
-                              ),
-                              suffixIcon: _historyQuery.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      padding: EdgeInsets.zero,
-                                      icon: const Icon(Icons.close_rounded, size: 15),
-                                      onPressed: () {
-                                        _historySearchCtrl.clear();
-                                        setState(() => _historyQuery = '');
-                                      },
-                                    ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(color: RiVibeColors.borderSubtle),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(10),
-                                borderSide: const BorderSide(color: RiVibeColors.borderSubtle),
-                              ),
-                            ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: SizedBox(
+                      height: 36,
+                      child: TextField(
+                        controller: _historySearchCtrl,
+                        onChanged: (v) =>
+                            ref.read(historyQueryProvider.notifier).setQuery(v),
+                        style: const TextStyle(fontSize: 12.5),
+                        decoration: InputDecoration(
+                          hintText: 'Filter history...',
+                          hintStyle: const TextStyle(
+                            fontSize: 12,
+                            color: RiVibeColors.textMuted,
+                          ),
+                          filled: true,
+                          fillColor: const Color(0xFF10131B),
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            size: 16,
+                            color: RiVibeColors.textMuted,
+                          ),
+                          suffixIcon: historyQuery.isEmpty
+                              ? null
+                              : IconButton(
+                                  padding: EdgeInsets.zero,
+                                  icon: const Icon(Icons.close_rounded, size: 15),
+                                  onPressed: () {
+                                    _historySearchCtrl.clear();
+                                    ref.read(historyQueryProvider.notifier).setQuery('');
+                                  },
+                                ),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(color: RiVibeColors.borderSubtle),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: const BorderSide(color: RiVibeColors.borderSubtle),
                           ),
                         ),
                       ),
-                      IconButton(
-                        tooltip: 'Clear history',
-                        onPressed: () async {
-                          await ref.read(historyStorageProvider).clear();
-                          ref.read(historyRevisionProvider.notifier).bump();
-                        },
-                        icon: const Icon(
-                          Icons.delete_sweep_outlined,
-                          size: 20,
-                          color: RiVibeColors.textSecondary,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: 6),
-                ]),
+                  IconButton(
+                    tooltip: 'Clear history',
+                    onPressed: () async {
+                      await ref.read(historyStorageProvider).clear();
+                      ref.read(historyRevisionProvider.notifier).bump();
+                    },
+                    icon: const Icon(
+                      Icons.delete_sweep_outlined,
+                      size: 20,
+                      color: RiVibeColors.textSecondary,
+                    ),
+                  ),
+                ],
               ),
-            ),
-            _HistorySliver(
-              localOnly: _localOnlyHistory,
-              query: _historyQuery,
-              bottomPad: bottomPad,
-            ),
-          ],
-        ),
-        Positioned(
-          right: 20,
-          bottom: bottomPad + 8,
-          child: _HistoryShuffleFab(
-            localOnly: _localOnlyHistory,
-            query: _historyQuery,
+              const SizedBox(height: 6),
+            ]),
           ),
+        ),
+        _HistorySliver(
+          localOnly: localOnlyHistory,
+          query: historyQuery,
+          bottomPad: bottomPad,
         ),
       ],
     );
@@ -395,39 +385,6 @@ class _HistoryRow extends StatelessWidget {
           ],
         ),
       ),
-    );
-  }
-}
-
-class _HistoryShuffleFab extends ConsumerWidget {
-  const _HistoryShuffleFab({required this.localOnly, required this.query});
-
-  final bool localOnly;
-  final String query;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return FloatingActionButton(
-      heroTag: 'history_shuffle_fab',
-      backgroundColor: const Color(0xFF7C3AED),
-      onPressed: () async {
-        final rawEntries = await ref.read(historyStorageProvider).fetchAll(limit: 500);
-        final entries = applyHistoryFilters(
-          rawEntries,
-          localOnly: localOnly,
-          query: query,
-        );
-        if (entries.isEmpty) return;
-        final playerNotifier = ref.read(playerProvider.notifier);
-        final shuffled = List<PlayHistoryEntry>.from(entries)..shuffle(math.Random());
-        final catalog = ref.read(libraryProvider).catalog;
-        final idToTrack = {for (final t in catalog) t.id: t};
-        final tracks = shuffled
-            .map((e) => trackFromHistoryEntry(e, idToTrack))
-            .toList(growable: false);
-        await playerNotifier.playTrack(tracks.first, contextTracks: tracks);
-      },
-      child: const Icon(Icons.shuffle_rounded, color: Colors.white),
     );
   }
 }

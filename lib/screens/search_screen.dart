@@ -79,11 +79,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
-              const Text('Search', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 10),
               TextField(
                 controller: _controller,
                 focusNode: widget.focusNode,
