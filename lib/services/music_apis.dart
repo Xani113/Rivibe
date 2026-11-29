@@ -359,6 +359,15 @@ class MusicApiService {
     );
   }
 
+  // CC0 photograph of Shiva Nataraja used for devotional category artwork.
+  static const String _devotionalArtworkUrl =
+      'https://thumb.wikimedia.org/wikipedia/commons/thumb/b/b0/Shiva_as_Lord_of_the_Dance_%28Nataraja%29.jpg/500px-Shiva_as_Lord_of_the_Dance_%28Nataraja%29.jpg';
+
+  static bool _isDevotionalCategory(String title, String query) {
+    final normalized = normalizeText('$title $query');
+    return RegExp(r'\b(devotional|bhakti|bhajan|spiritual)\b').hasMatch(normalized);
+  }
+
   static const List<ExploreCategory> defaultExploreCategories = [
     ExploreCategory(id: 'cat-hindi', title: 'Hindi', colorValue: 0xFFE91E63, query: 'Hindi Bollywood Hits'),
     ExploreCategory(id: 'cat-punjabi', title: 'Punjabi', colorValue: 0xFFFF5722, query: 'Punjabi Hits'),
@@ -376,6 +385,13 @@ class MusicApiService {
     ExploreCategory(id: 'cat-indie', title: 'Indie', colorValue: 0xFF15803D, query: 'Indie Pop India'),
     ExploreCategory(id: 'cat-pop', title: 'Pop', colorValue: 0xFFBE185D, query: 'Modern Pop Hits'),
     ExploreCategory(id: 'cat-classical', title: 'Classical', colorValue: 0xFF1D4ED8, query: 'Classical Instrumental'),
+    ExploreCategory(
+      id: 'cat-devotional',
+      title: 'Devotional',
+      colorValue: 0xFFD97706,
+      query: 'Hindu devotional bhajans Krishna Shiva Vishnu Ganesh',
+      artworkUrl: _devotionalArtworkUrl,
+    ),
   ];
 
   static String _pickArtworkForCategory(
@@ -384,6 +400,7 @@ class MusicApiService {
     List<Track> catalog,
     int fallbackIndex,
   ) {
+    if (_isDevotionalCategory(title, query)) return _devotionalArtworkUrl;
     final withArt = catalog.where((t) => t.artworkUrl.isNotEmpty).toList(growable: false);
     if (withArt.isEmpty) return '';
     final tokens = normalizeText('$title $query')
@@ -416,9 +433,11 @@ class MusicApiService {
           .firstOrNull;
       final paletteColor = defaultMatch?.colorValue ??
           defaultExploreCategories[i % defaultExploreCategories.length].colorValue;
-      final art = cat.artworkUrl.isNotEmpty
-          ? cat.artworkUrl
-          : _pickArtworkForCategory(cat.title, cat.query, catalogFallback, i);
+      final art = _isDevotionalCategory(cat.title, cat.query)
+          ? _devotionalArtworkUrl
+          : (cat.artworkUrl.isNotEmpty
+                ? cat.artworkUrl
+                : _pickArtworkForCategory(cat.title, cat.query, catalogFallback, i));
       merged.add(
         cat.copyWith(
           colorValue: cat.colorValue != 0xFF7C5CFF ? cat.colorValue : paletteColor,
@@ -434,7 +453,16 @@ class MusicApiService {
       merged.add(cat.copyWith(artworkUrl: art));
     }
 
-    return merged.take(24).toList(growable: false);
+    final visible = merged.take(24).toList();
+    final devotionalCategory = merged
+        .skip(visible.length)
+        .where((cat) => _isDevotionalCategory(cat.title, cat.query))
+        .firstOrNull;
+    if (devotionalCategory != null &&
+        !visible.any((cat) => _isDevotionalCategory(cat.title, cat.query))) {
+      visible[visible.length - 1] = devotionalCategory;
+    }
+    return visible;
   }
 
   Future<BrowseCategoryResult> fetchBrowseCategory(

@@ -878,7 +878,7 @@ void main() {
     });
   });
 
-  group('Tier 2 — F9: Search Browse Artists & Vibe Grid Boundaries', () {
+  group('Tier 2 — F9: Search & Vibe Grid Boundaries', () {
     testWidgets('F9-T2-01 long category titles wrap inside 2-col tiles without overflow',
         (tester) async {
       final errors = <FlutterErrorDetails>[];
@@ -915,17 +915,17 @@ void main() {
       expect(errors.where((e) => e.toString().contains('overflowed')), isEmpty);
     });
 
-    testWidgets('F9-T2-02 Browse Artists with missing artworkUrl renders fallback avatar cleanly',
+    testWidgets('F9-T2-02 empty Search does not render a Browse Artists strip',
         (tester) async {
       await pumpRiVibeE2eApp(tester);
       await tapBottomTab(tester, 'Search');
       await pumpFrames(tester, count: 6);
 
-      expect(findTextContaining('Browse Artists'), findsOneWidget);
+      expect(findTextContaining('Browse Artists'), findsNothing);
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('F9-T2-03 recent searches + Browse Artists + Vibe grid scroll cleanly above dock',
+    testWidgets('F9-T2-03 recent searches + Vibe grid scroll cleanly above dock',
         (tester) async {
       await pumpRiVibeE2eApp(
         tester,
@@ -937,7 +937,7 @@ void main() {
       await pumpFrames(tester, count: 6);
 
       expect(find.text('RECENT SEARCHES'), findsOneWidget);
-      expect(findTextContaining('Browse Artists'), findsOneWidget);
+      expect(findTextContaining('Browse Artists'), findsNothing);
       expect(await scrollUntilVisible(tester, find.text('Indie')), isTrue);
       expect(tester.takeException(), isNull);
     });

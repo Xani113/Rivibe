@@ -229,14 +229,13 @@
 
 ---
 
-## Task 9: Upgrade empty SearchScreen with Browse Artists strip & colorful 2-column Vibe/Genre grid
-**Description:** Redesign the empty-query state of `SearchScreen` (matching Reference Photo 3) to replace the 6 monochrome dark cards with:
-1. A **`Browse Artists`** horizontal circular-avatar carousel seeded from top user-listened artists + featured artists (tapping populates search with that artist, displaying their Profile card + Songs).
-2. A **2-column colorful `Browse by Vibe & Genre` grid** using vibrant gradient/solid category tiles with bold category labels and bottom-right rotated (~22 deg) clipped square artwork thumbnails.
+## Task 9: Artist-first Search Results & colorful 2-column Vibe/Genre grid
+**Description:** Update `SearchScreen` so artist searches show the artist photo/profile before their songs, while the empty-query state keeps recent searches and a 2-column `Browse by Vibe & Genre` grid. Remove the separate `Browse Artists` carousel. Give the Devotional category deity artwork.
 
 **Acceptance criteria:**
-- [ ] Empty Search screen renders both `Browse Artists` circular strip and the vibrant 2-column rotated-art `Moods & Genres` grid smoothly at 60–120 FPS with bounded `maxCacheDimension` thumbnails.
-- [ ] Tapping an artist avatar jumps immediately into Search Artist Profile + Songs view for that artist.
+- [ ] Empty Search screen has no artist carousel and renders the 2-column rotated-art `Moods & Genres` grid smoothly with bounded `maxCacheDimension` thumbnails.
+- [ ] Searching an artist shows their photo/profile above their songs.
+- [ ] Devotional category artwork depicts a Hindu deity for both default and live categories.
 - [ ] Visual spacing, card contrast, and bottom clearance work seamlessly above `PlayerBar` + compact bottom nav.
 
 **Verification:**
@@ -285,7 +284,7 @@
 
 ## Checkpoint 3: After Tasks 8-10 (Explore & Artist Browse)
 - [ ] `flutter analyze` = 0 issues, Android + Flutter tests pass.
-- [ ] Screenshot visual parity audit on Realme phone matches Photo 3 colorful card & rotated thumbnail composition + interactive `Browse Artists` strip.
+- [ ] Screenshot audit on Realme phone confirms the Vibe/Genre grid, deity artwork, and artist-first search results.
 - [ ] Human checkpoint review before starting Phase 4.
 
 ---

@@ -1,11 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../core/format_utils.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart' hide RepeatMode;
-import '../services/history_storage.dart';
 import '../services/music_apis.dart';
-import '../state/app_providers.dart';
 import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
@@ -263,18 +260,6 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                   const SizedBox(height: 20),
                 ],
-                const Text(
-                  'BROWSE ARTISTS',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1.0,
-                    color: RiVibeColors.textMuted,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                _BrowseArtistsStrip(onSelectArtist: _applyQuery),
-                const SizedBox(height: 20),
                 const Text(
                   'BROWSE BY VIBE & GENRE',
                   style: TextStyle(
@@ -570,135 +555,6 @@ class _ArtistSearchProfileCard extends StatelessWidget {
   }
 }
 
-
-// ─────────────────────────────────────────────
-//  Browse Artists strip (from history + catalog)
-// ─────────────────────────────────────────────
-class _BrowseArtistsStrip extends ConsumerWidget {
-  const _BrowseArtistsStrip({required this.onSelectArtist});
-  final ValueChanged<String> onSelectArtist;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    ref.watch(historyRevisionProvider);
-    final recentTracks = ref.watch(libraryProvider.select((s) => s.recentTracks));
-    final catalog = ref.watch(libraryProvider.select((s) => s.catalog));
-
-    return FutureBuilder<List<PlayHistoryEntry>>(
-      future: ref.read(historyStorageProvider).fetchAll(limit: 200),
-      builder: (ctx, snap) {
-        final entries = snap.data ?? const <PlayHistoryEntry>[];
-        final seen = <String>{};
-        final artists = <({String name, String artworkUrl})>[];
-
-        void addArtist(String rawArtist, String artworkUrl) {
-          for (final single in splitArtistNames(rawArtist)) {
-            final clean = single.trim();
-            final key = normalizeText(clean);
-            if (clean.isEmpty || key.isEmpty || !seen.add(key)) continue;
-            artists.add((name: clean, artworkUrl: artworkUrl));
-            if (artists.length >= 10) return;
-          }
-        }
-
-        for (final e in entries) {
-          addArtist(e.artist, e.artworkUrl);
-          if (artists.length >= 10) break;
-        }
-        if (artists.length < 6) {
-          for (final t in recentTracks) {
-            addArtist(t.artist, t.artworkUrl);
-            if (artists.length >= 10) break;
-          }
-        }
-        if (artists.length < 6) {
-          for (final t in catalog) {
-            addArtist(t.artist, t.artworkUrl);
-            if (artists.length >= 10) break;
-          }
-        }
-
-        if (artists.isEmpty) return const SizedBox.shrink();
-
-        const palette = [
-          Color(0xFF7C3AED),
-          Color(0xFFE91E63),
-          Color(0xFF2196F3),
-          Color(0xFF00BCD4),
-          Color(0xFFFF5722),
-          Color(0xFF4CAF50),
-          Color(0xFFFF9800),
-          Color(0xFF9C27B0),
-        ];
-
-        return SizedBox(
-          height: 86,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: artists.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 14),
-            itemBuilder: (_, i) {
-              final artist = artists[i];
-              final initial =
-                  artist.name.isNotEmpty ? artist.name[0].toUpperCase() : '?';
-              final col = palette[i % palette.length];
-              return GestureDetector(
-                key: ValueKey('browse-artist-${artist.name}'),
-                onTap: () => onSelectArtist(artist.name),
-                child: Column(
-                  children: [
-                    Container(
-                      width: 60,
-                      height: 60,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: col,
-                        border: Border.all(color: RiVibeColors.borderSubtle),
-                      ),
-                      child: artist.artworkUrl.isNotEmpty
-                          ? ClipOval(
-                              child: ArtworkImage(
-                                src: artist.artworkUrl,
-                                width: 60,
-                                height: 60,
-                                maxCacheDimension: 180,
-                              ),
-                            )
-                          : Center(
-                              child: Text(
-                                initial,
-                                style: const TextStyle(
-                                  fontSize: 20,
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                    ),
-                    const SizedBox(height: 5),
-                    SizedBox(
-                      width: 62,
-                      child: Text(
-                        artist.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          color: RiVibeColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              );
-            },
-          ),
-        );
-      },
-    );
-  }
-}
 
 // ─────────────────────────────────────────────
 //  Velune Photo-3 Vibe & Genre Card

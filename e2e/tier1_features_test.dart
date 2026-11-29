@@ -860,14 +860,14 @@ void main() {
     });
   });
 
-  group('Tier 1 — F9: Search Browse Artists Strip & 2-Col Vibe Grid', () {
-    testWidgets('F9-T1-01 empty SearchScreen displays Browse Artists strip and 2-col Vibe grid',
+  group('Tier 1 — F9: Artist Search & 2-Col Vibe Grid', () {
+    testWidgets('F9-T1-01 empty SearchScreen hides Browse Artists and shows 2-col Vibe grid',
         (tester) async {
       await pumpRiVibeE2eApp(tester);
       await tapBottomTab(tester, 'Search');
       await pumpFrames(tester, count: 6);
 
-      expect(findTextContaining('Browse Artists'), findsOneWidget);
+      expect(findTextContaining('Browse Artists'), findsNothing);
       expect(
         findTextContaining('Browse by Vibe').evaluate().isNotEmpty ||
             findTextContaining('Moods & Genres').evaluate().isNotEmpty,
@@ -880,7 +880,7 @@ void main() {
       expect(punjabiRect.left, greaterThan(hindiRect.right));
     });
 
-    testWidgets('F9-T1-02 Browse Artists strip includes listened & featured artists',
+    testWidgets('F9-T1-02 listening history does not show a Browse Artists strip',
         (tester) async {
       final handle = await pumpRiVibeE2eApp(tester);
       await tester.tap(find.text('Play all').first);
@@ -893,20 +893,21 @@ void main() {
       await tapBottomTab(tester, 'Search');
       await pumpFrames(tester, count: 6);
 
-      expect(findTextContaining(track.artist.split(',').first.trim()), findsWidgets);
+      expect(findTextContaining('Browse Artists'), findsNothing);
+      expect(find.text('Hindi'), findsWidgets);
     });
 
-    testWidgets('F9-T1-03 tapping an artist avatar in Browse Artists opens Artist profile + songs',
+    testWidgets('F9-T1-03 searching an artist shows profile before their songs',
         (tester) async {
       await pumpRiVibeE2eApp(tester);
       await tapBottomTab(tester, 'Search');
       await pumpFrames(tester, count: 6);
 
-      final artistTap = find.text('Arijit Singh').first;
-      await tester.tap(artistTap);
-      await pumpFrames(tester, count: 10);
+      await tester.enterText(find.byType(TextField).first, 'Arijit Singh');
+      await pumpFrames(tester, count: 10, step: const Duration(milliseconds: 60));
 
-      expect(find.byKey(const ValueKey('search-artist-card')), findsOneWidget);
+      final artistCard = find.byKey(const ValueKey('search-artist-card'));
+      expect(artistCard, findsOneWidget);
       expect(find.text('ARTIST'), findsOneWidget);
     });
 
@@ -922,7 +923,7 @@ void main() {
       expect(rotatedArt, findsWidgets, reason: 'Vibe cards must include rotated square artwork');
     });
 
-    testWidgets('F9-T1-05 typing query switches to results and clearing restores Browse Artists & Vibe grid',
+    testWidgets('F9-T1-05 typing query switches to results and clearing restores the Vibe grid',
         (tester) async {
       await pumpRiVibeE2eApp(tester);
       await tapBottomTab(tester, 'Search');
@@ -934,7 +935,7 @@ void main() {
 
       await tester.tap(find.byTooltip('Clear search'));
       await pumpFrames(tester, count: 6);
-      expect(findTextContaining('Browse Artists'), findsOneWidget);
+      expect(findTextContaining('Browse Artists'), findsNothing);
       expect(find.text('Hindi'), findsWidgets);
     });
   });

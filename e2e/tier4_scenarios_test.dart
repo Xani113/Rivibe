@@ -120,24 +120,25 @@ void main() {
       expect(handle.container.read(playerProvider).shuffle, isTrue);
     });
 
-    testWidgets('J3 Search Discovery: Browse Artists -> Vibe Grid -> Category Browse -> Back Stack (F8+F9+F10)',
+    testWidgets('J3 Search Discovery: Artist Search -> Vibe Grid -> Category Browse -> Back Stack (F8+F9+F10)',
         (tester) async {
       final handle = await pumpRiVibeE2eApp(tester);
       await tapBottomTab(tester, 'Search');
       await pumpFrames(tester, count: 6);
 
-      expect(findTextContaining('Browse Artists'), findsOneWidget);
+      expect(findTextContaining('Browse Artists'), findsNothing);
       expect(find.text('Hindi'), findsWidgets);
       expect(find.text('Lo-Fi'), findsWidgets);
 
-      // Tap artist avatar -> artist profile + songs
-      await tester.tap(find.text('Arijit Singh').first);
-      await pumpFrames(tester, count: 8);
+      // Search for an artist; the profile header appears before the song list.
+      await tester.enterText(find.byType(TextField).first, 'Arijit Singh');
+      await pumpFrames(tester, count: 10, step: const Duration(milliseconds: 60));
       expect(find.byKey(const ValueKey('search-artist-card')), findsOneWidget);
 
       // Clear search -> Vibe grid restored
       await tester.tap(find.byTooltip('Clear search'));
       await pumpFrames(tester, count: 6);
+      expect(findTextContaining('Browse Artists'), findsNothing);
       expect(find.text('Hindi'), findsWidgets);
 
       // Tap Vibe card -> CategoryBrowseSheet -> Shuffle -> NowPlaying -> Back stack unwind

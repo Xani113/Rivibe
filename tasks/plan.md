@@ -4,7 +4,7 @@
 Upgrade **RiVibe** (Flutter + Android Media3/ExoPlayer + keyless Innertube client) toward feature parity with **Velune** while preserving RiVibe's Studio Iris Obsidian visual identity (`#090B10` / `#7C5CFF` / `#A78BFA`), low-jank performance on 60–120 Hz displays, and keyless zero-account operation. This plan covers four vertical areas requested from the reference screenshots and Velune settings comparison:
 1. **Rich Settings & Audio Engine** (Crossfade, Gapless, Skip Silence, Loudness Normalization, Speed/Pitch, Audio Quality, System EQ, Content Country/Explicit filter, Dynamic Tint/Lyrics customization, Cache Inspector, Backup/Restore).
 2. **Timestamped Listening History & Stats** (`Today` / `Yesterday` / `This week` / `Older`, `Local` filter, Shuffle FAB, and selectable Stats across `1W` / `1M` / `1Y` / `All Time`).
-3. **Explore / Browse Moods & Genres + Featured Artists in Search** (Photo 3: horizontal artist strip + vibrant 2-column rotated-artwork genre/mood grid backed by `FEmusic_moods_and_genres`).
+3. **Artist-first Search Results + Browse Moods & Genres** (Photo 3: artist photo/profile before songs, plus a vibrant 2-column rotated-artwork genre/mood grid backed by `FEmusic_moods_and_genres`; no separate artist carousel).
 4. **Rich Editorial & Community Home Shelves** (Photo 1: `Similar to <Artist>` carousels, `Trending community playlists` with 2x2 collage covers & view counts, editorial mood shelves with kickers, and `New releases`).
 
 ---
@@ -17,7 +17,7 @@ Upgrade **RiVibe** (Flutter + Android Media3/ExoPlayer + keyless Innertube clien
 | **Audio Engine** | Single `ExoPlayer` instance, hardcoded `"HIGHEST"` stream quality ([RiVibePlaybackService.java](file:///C:/Users/mkgsa/rivibe/android/app/src/main/java/com/rivibe/app/nativeaudio/RiVibePlaybackService.java)) | Configurable **Crossfade (`0–12s`)**, explicit **Gapless**, **Skip Silence**, **Loudness Normalization**, **Speed & Pitch**, dynamic **Audio Quality** (`Auto`/`High`/`Medium`/`Low`), and **System Equalizer** shortcut |
 | **Listening History** | Flat list of track IDs (`TasteProfile.recentTrackIds`) inside Library sub-tab without timestamps ([library_screen.dart](file:///C:/Users/mkgsa/rivibe/lib/screens/library_screen.dart)) | Persistent timestamped play ledger grouped by **Today / Yesterday / This week / Older**, source filter chip, search, & **Shuffle Play FAB** |
 | **Listening Stats** | Only raw `Map<String, int> playCounts` stored internally | Dedicated **Stats** view showing total listening time, track count, Top Artists, Top Songs, and Mood mix over `1W / 1M / 1Y / All` |
-| **Search Empty State / Browse** | `6` plain dark rectangular quick-search boxes | **Browse Artists** avatar strip + **2-column vibrant colored Moods & Genres grid** with tilted square album art & drill-down pages |
+| **Search Empty State / Browse** | `6` plain dark rectangular quick-search boxes | Recent searches + **2-column vibrant Moods & Genres grid** with tilted cover art and drill-down pages; artist searches put profile photo above songs |
 | **Home Feed Shelves** | Mood chips, `Quick Picks`, `Keep Listening`, `More to Explore` single-track grid ([home_screen.dart](file:///C:/Users/mkgsa/rivibe/lib/screens/home_screen.dart)) | **Similar to `<Artist>`** mixes with artist headers, **Trending community playlists** (`2x2` art + view counts), **Editorial shelves** (`Romance Right Now`, `90s Throwback Fun`), and **New releases** |
 
 ---
@@ -55,13 +55,13 @@ Upgrade **RiVibe** (Flutter + Android Media3/ExoPlayer + keyless Innertube clien
 ### Checkpoint 2: History & Stats Verification
 - [ ] Ledger persistence, migration, date-bucketing, and Stats aggregation tests pass (`flutter test`), plus live Realme playback verification recording plays into `Today`.
 
-### Phase 3: Search Colorful Moods & Genres Grid & Artist Strip (Velune Photo 3)
+### Phase 3: Artist-first Search & Colorful Moods & Genres Grid (Velune Photo 3)
 - [ ] **Task 8**: Add Innertube Moods & Genres (`FEmusic_moods_and_genres`) and category playlist parsers (`M`)
-- [ ] **Task 9**: Upgrade empty `SearchScreen` with horizontal `Browse Artists` strip & 2-column colorful rotated-art vibe grid (`M`)
+- [ ] **Task 9**: Show artist profile before songs; keep the 2-column colorful vibe grid without a Browse Artists strip (`M`)
 - [ ] **Task 10**: Build interactive Category Browse sheet/view for tapped Mood & Genre cards (`S`)
 
 ### Checkpoint 3: Explore & Search Visual Audit
-- [ ] Visual comparison on Realme phone against Reference Photo 3, zero grid scroll jank or overflow, and clickable `Browse Artists` -> Search Artist Profile flow.
+- [ ] Visual comparison on Realme phone against Reference Photo 3, zero grid overflow, deity artwork on Devotional, and artist profile above search songs.
 
 ### Phase 4: Rich Home Shelves — Similar Artists, Community Playlists & New Releases (Velune Photo 1)
 - [ ] **Task 11**: Add Innertube Home & New Releases shelves parser (`FEmusic_home`, `FEmusic_new_releases`) & playlist resolver (`M`)

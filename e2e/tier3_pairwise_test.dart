@@ -229,7 +229,7 @@ void main() {
       expect(handle.container.read(playerProvider).shuffle, isTrue);
     });
 
-    testWidgets('T3-10 F7<->F9 Top Artist in Stats opens ArtistInfoModal & seeds Browse Artists',
+    testWidgets('T3-10 F7<->F9 Top Artist in Stats opens ArtistInfoModal without artist carousel',
         (tester) async {
       final handle = await pumpRiVibeE2eApp(tester);
       await tester.tap(find.text('Play all').first);
@@ -248,7 +248,8 @@ void main() {
       await triggerHardwareBack(tester);
       await tapBottomTab(tester, 'Search');
       await pumpFrames(tester, count: 6);
-      expect(findTextContaining(track.artist.split(',').first.trim()), findsWidgets);
+      expect(findTextContaining('Browse Artists'), findsNothing);
+      expect(find.text('Hindi'), findsWidgets);
     });
 
     testWidgets('T3-11 F1/F2<->F8 changing contentCountry in Settings refreshes Explore countryCode',
@@ -266,7 +267,7 @@ void main() {
       );
     });
 
-    testWidgets('T3-12 F1<->F8/F9/F10 hideExplicit filters Search, Browse Artists & CategoryBrowseSheet',
+    testWidgets('T3-12 F1<->F8/F9/F10 hideExplicit filters Search & CategoryBrowseSheet',
         (tester) async {
       await pumpRiVibeE2eApp(tester);
       await tapBottomTab(tester, 'Settings');
@@ -291,7 +292,7 @@ void main() {
       await tapBottomTab(tester, 'Search');
       await pumpFrames(tester, count: 6);
 
-      expect(findTextContaining('Browse Artists'), findsOneWidget);
+      expect(findTextContaining('Browse Artists'), findsNothing);
       expect(find.text('Hindi'), findsWidgets);
       expect(find.text('Charts'), findsWidgets);
     });
@@ -308,7 +309,7 @@ void main() {
 
       await triggerHardwareBack(tester);
       expect(find.text('Play All'), findsNothing);
-      expect(findTextContaining('Browse Artists'), findsOneWidget);
+      expect(findTextContaining('Browse Artists'), findsNothing);
       expect(handle.container.read(overlayProvider).activeTab, AppTab.search);
     });
 

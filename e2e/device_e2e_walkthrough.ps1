@@ -3,7 +3,7 @@
     Physical Realme device E2E walkthrough and verification script for RiVibe.
 .DESCRIPTION
     Verifies release arm64-v8a APK size, installs onto connected Realme device (CECYIJFI6HCAEQBE),
-    drives Home shelves, RemotePlaylistSheet, Settings & Audio Engine, Search Browse Artists & Vibe Grid,
+    drives Home shelves, RemotePlaylistSheet, Settings & Audio Engine, Search Vibe & Genre Grid,
     CategoryBrowseSheet, Library History & Stats, captures 10 screenshots via /sdcard/ + adb pull,
     verifies RiVibePlaybackService & media_session activity, and fails on any crash or layout overflow.
 #>
@@ -203,8 +203,8 @@ if (Tap-UiElement -Pattern "Equalizer" -WaitMs 1000) {
 }
 Tap-UiElement -Pattern "Clear.*Cache" -WaitMs 800 | Out-Null
 
-# 5. Search Browse Artists & 2-Col Vibe Grid (F8 + F9 + F10)
-Write-Step "Navigating to Search Browse Artists & 2-Col Vibe Grid (vs Reference Screenshot 3)"
+# 5. Search Vibe & Genre Grid (F8 + F9 + F10)
+Write-Step "Navigating to Search Vibe & Genre Grid (vs Reference Screenshot 3)"
 Tap-UiElement -Pattern "^Search$" -FallbackX 405 -FallbackY 2240 -WaitMs 1100 | Out-Null
 Capture-DeviceScreenshot -FileName "07_search_vibe_grid.png"
 
