@@ -98,7 +98,11 @@ Future<TrackTintPalette> extractTrackTint(Track? track) async {
   if (_tintCache.containsKey(art)) return _tintCache[art]!;
 
   try {
-    final provider = ResizeImage(CachedNetworkImageProvider(art), width: 12, height: 12);
+    final provider = ResizeImage(
+      CachedNetworkImageProvider(art, maxWidth: 48, maxHeight: 48),
+      width: 12,
+      height: 12,
+    );
     final image = await _loadUiImage(provider).timeout(const Duration(seconds: 4));
     final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
     image.dispose();

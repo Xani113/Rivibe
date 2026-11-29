@@ -1,16 +1,19 @@
 import 'dart:async';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:rivibe/app.dart';
 import 'package:rivibe/models/music_models.dart';
+import 'package:rivibe/screens/home_screen.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
 import 'package:rivibe/services/storage_service.dart';
 import 'package:rivibe/state/app_providers.dart';
 import 'package:rivibe/state/overlay_provider.dart';
 import 'package:rivibe/state/player_provider.dart';
+import 'package:rivibe/widgets/artwork_image.dart';
 import 'package:rivibe/widgets/player_bar.dart';
 import 'package:rivibe/widgets/playlist_cover.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -356,5 +359,102 @@ void main() {
 
     container.read(playerProvider.notifier).clearToast();
     await tester.pump(const Duration(milliseconds: 50));
+  });
+
+  testWidgets('350ms playback progress ticks do not mark HomeScreen or PlayerBar shell dirty',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await _pumpRiVibeApp(tester, bridge);
+
+    final homeElement = tester.element(find.byType(HomeScreen));
+    final playerBarTitleElement = tester.element(
+      find.descendant(
+        of: find.byType(PlayerBar),
+        matching: find.text('Rakhlo Tum Chupaake'),
+      ),
+    );
+    expect(homeElement.dirty, isFalse);
+    expect(playerBarTitleElement.dirty, isFalse);
+
+    // Emit multiple 350ms playback state progress ticks while playing stays constant
+    for (final sec in [1.0, 2.5, 4.0, 12.0]) {
+      bridge.controller.add(
+        PlaybackStateEvent(
+          NativePlaybackSnapshot(
+            trackId: 'wt-1',
+            isPlaying: false,
+            currentTime: sec,
+            duration: 205.0,
+            isBuffering: false,
+          ),
+        ),
+      );
+      await Future<void>.microtask(() {});
+      await tester.idle();
+      expect(homeElement.dirty, isFalse);
+      expect(playerBarTitleElement.dirty, isFalse);
+      await tester.pump();
+    }
+
+    final barBox = tester.widget<FractionallySizedBox>(
+      find.descendant(
+        of: find.byType(PlayerBar),
+        matching: find.byType(FractionallySizedBox),
+      ),
+    );
+    expect(barBox.widthFactor, closeTo(12.0 / 205.0, 0.001));
+  });
+
+  testWidgets('Top notch WindowInsets keeps RiVibe header compact and below 52px cutout',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.padding = const FakeViewPadding(top: 52, bottom: 24);
+    tester.view.viewPadding = const FakeViewPadding(top: 52, bottom: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+
+    await _pumpRiVibeApp(tester, bridge);
+
+    final titleRect = tester.getRect(find.text('RiVibe'));
+    // Header brand stays strictly below the 52px status/cutout inset without excessive padding
+    expect(titleRect.top, greaterThanOrEqualTo(52.0));
+    expect(titleRect.bottom, lessThanOrEqualTo(98.0));
+
+    final moodStripRect = tester.getRect(find.text('All').first);
+    expect(moodStripRect.top - titleRect.bottom, lessThanOrEqualTo(36.0));
+  });
+
+  testWidgets('ArtworkImage downsamples thumbnails in memory and disables 160ms fade flash',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: MediaQuery(
+          data: MediaQueryData(devicePixelRatio: 2.0),
+          child: Scaffold(
+            body: ArtworkImage(
+              src: 'https://example.invalid/cover.jpg',
+              width: 44,
+              height: 44,
+              keepPreviousImage: true,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final img = tester.widget<CachedNetworkImage>(find.byType(CachedNetworkImage));
+    expect(img.memCacheWidth, 96); // 44 * 2 = 88 clamped to min 96 instead of 2000px decode
+    expect(img.memCacheHeight, 96);
+    expect(img.fadeInDuration, Duration.zero);
+    expect(img.useOldImageOnUrlChange, isTrue);
   });
 }

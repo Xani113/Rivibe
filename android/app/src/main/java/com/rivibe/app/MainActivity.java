@@ -2,7 +2,9 @@ package com.rivibe.app;
 
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.WindowManager;
 import androidx.annotation.NonNull;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -11,8 +13,8 @@ import io.flutter.embedding.android.FlutterActivity;
 import io.flutter.embedding.engine.FlutterEngine;
 
 /**
- * Main Flutter host Activity wiring edge-to-edge dark obsidian chrome
- * and registering the native Media3 + Innertube audio platform channels.
+ * Main Flutter host Activity wiring edge-to-edge dark obsidian chrome,
+ * consistent display-cutout handling, and the Media3 + Innertube bridge.
  */
 public class MainActivity extends FlutterActivity {
 
@@ -22,6 +24,12 @@ public class MainActivity extends FlutterActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
         getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#090b10")));
         getWindow().getDecorView().setBackgroundColor(Color.parseColor("#090b10"));
 

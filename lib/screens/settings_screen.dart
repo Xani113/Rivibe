@@ -25,14 +25,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final vault = ref.watch(libraryProvider).apiVault;
+    final vault = ref.watch(libraryProvider.select((s) => s.apiVault));
     final libraryNotifier = ref.read(libraryProvider.notifier);
     final playerNotifier = ref.read(playerProvider.notifier);
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
     final releasesUrl = '${vault.githubRepoUrl.replaceAll(RegExp(r'/+$'), '')}/releases';
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 148),
+      padding: EdgeInsets.fromLTRB(16, 6, 16, 140 + keyboardInset),
       children: [
         const Text('Settings', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
         const SizedBox(height: 16),

@@ -89,12 +89,16 @@ class _UnitFakeBridge implements NativeAudioBridge {
 
 class _UnitFakeApi extends MusicApiService {
   _UnitFakeApi(super.bridge);
+  int searchCalls = 0;
 
   @override
   Future<List<Track>> fetchDiscoveryTracks(MoodId mood) async => _sampleCatalog();
 
   @override
-  Future<List<Track>> searchAllMusic(String query) async => _sampleCatalog();
+  Future<List<Track>> searchAllMusic(String query) async {
+    searchCalls++;
+    return _sampleCatalog();
+  }
 
   @override
   Future<List<Track>> fetchPersonalizedRecommendations(Track seedTrack, MoodId mood) async =>
@@ -311,6 +315,39 @@ void main() {
       expect(st.queue.first.id, 't-3');
       expect(st.queueIndex, 0);
       expect(st.queue.length, greaterThanOrEqualTo(4));
+    });
+
+    test('LibraryNotifier memoizes homeTracks and debounces rapid search keystrokes', () async {
+      final api = _UnitFakeApi(fakeBridge);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final debouncedContainer = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(fakeBridge),
+          musicApiServiceProvider.overrideWithValue(api),
+        ],
+      );
+      addTearDown(debouncedContainer.dispose);
+
+      final lib = debouncedContainer.read(libraryProvider.notifier);
+      final catalog = _sampleCatalog();
+      lib.registerTracks(catalog);
+      final homeBefore = debouncedContainer.read(libraryProvider).homeTracks;
+
+      // Re-registering identical tracks must keep homeTracks memoized (no re-sort/reallocation)
+      lib.registerTracks(catalog);
+      final homeAfter = debouncedContainer.read(libraryProvider).homeTracks;
+      expect(identical(homeBefore, homeAfter), isTrue);
+
+      // Typing 3 characters within < 280ms triggers only 1 debounced network search
+      lib.setSearchQuery('s');
+      lib.setSearchQuery('sh');
+      lib.setSearchQuery('sha');
+      expect(api.searchCalls, 0);
+      await Future<void>.delayed(const Duration(milliseconds: 340));
+      expect(api.searchCalls, 1);
+      expect(debouncedContainer.read(libraryProvider).searchQuery, 'sha');
     });
   });
 }

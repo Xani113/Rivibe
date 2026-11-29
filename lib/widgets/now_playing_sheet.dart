@@ -191,65 +191,88 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final overlayState = ref.watch(overlayProvider);
-    final playerState = ref.watch(playerProvider);
-    final libraryState = ref.watch(libraryProvider);
+    final overlaySlice = ref.watch(
+      overlayProvider.select(
+        (s) => (
+          nowPlayingOpen: s.nowPlayingOpen,
+          nowPlayingExpanded: s.nowPlayingExpanded,
+          nowPlayingTab: s.nowPlayingTab,
+        ),
+      ),
+    );
+    final playerSlice = ref.watch(
+      playerProvider.select(
+        (s) => (
+          currentTrack: s.currentTrack,
+          activeTint: s.activeTint,
+          isPlaying: s.isPlaying,
+          shuffle: s.shuffle,
+          repeatMode: s.repeatMode,
+          infiniteRadio: s.infiniteRadio,
+          sleepTimerMode: s.sleepTimerMode,
+          queueLength: s.queue.length,
+        ),
+      ),
+    );
+    final track = playerSlice.currentTrack;
+    if (track == null) return const SizedBox.shrink();
+
+    final liked = ref.watch(
+      libraryProvider.select((s) => s.tasteProfile.likedTrackIds.contains(track.id)),
+    );
+    final playlists = ref.watch(libraryProvider.select((s) => s.playlists));
     final playerNotifier = ref.read(playerProvider.notifier);
     final libraryNotifier = ref.read(libraryProvider.notifier);
     final overlayNotifier = ref.read(overlayProvider.notifier);
 
-    final track = playerState.currentTrack;
-    if (track == null) return const SizedBox.shrink();
-
-    final isOpen = overlayState.nowPlayingOpen;
-    final expanded = overlayState.nowPlayingExpanded;
-    final activeTab = overlayState.nowPlayingTab;
-    final tint = playerState.activeTint;
+    final isOpen = overlaySlice.nowPlayingOpen;
+    final expanded = overlaySlice.nowPlayingExpanded;
+    final activeTab = overlaySlice.nowPlayingTab;
+    final tint = playerSlice.activeTint;
     final screenH = MediaQuery.sizeOf(context).height;
-    final safeTop = MediaQuery.paddingOf(context).top;
-    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final safeTop = MediaQuery.viewPaddingOf(context).top;
+    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
 
-    final liked = libraryState.tasteProfile.likedTrackIds.contains(track.id);
-    final canSeek = playerState.duration.isFinite && playerState.duration > 0;
-    final clampedTime = canSeek ? playerState.currentTime.clamp(0.0, playerState.duration) : 0.0;
-
-    return IgnorePointer(
-      ignoring: !isOpen,
-      child: AnimatedSlide(
-        offset: isOpen ? Offset.zero : const Offset(0, 1),
-        duration: _isDraggingSheet ? Duration.zero : const Duration(milliseconds: 340),
-        curve: Curves.easeOutCubic,
-        child: AnimatedOpacity(
-          opacity: isOpen
-              ? (_isDraggingSheet && _sheetDragY > 0
-                  ? (1.0 - _sheetDragY / 620.0).clamp(0.45, 1.0)
-                  : 1.0)
-              : 0.0,
-          duration: _isDraggingSheet ? Duration.zero : const Duration(milliseconds: 280),
-          child: Transform.translate(
-            offset: Offset(0, _isDraggingSheet ? _sheetDragY : 0),
-            child: Material(
-              color: RiVibeColors.bgCanvas,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  // Mobile Full-Bleed Top Hero Artwork + Seamless Album-Synced Lower Background
-                  Positioned.fill(
-                    child: Column(
-                      children: [
-                        SizedBox(
-                          height: screenH * 0.58,
-                          width: double.infinity,
-                          child: ArtworkImage(
-                            src: track.artworkUrl,
-                            youtubeVideoId: track.youtubeVideoId,
-                            fit: BoxFit.cover,
+    return RepaintBoundary(
+      child: IgnorePointer(
+        ignoring: !isOpen,
+        child: AnimatedSlide(
+          offset: isOpen ? Offset.zero : const Offset(0, 1),
+          duration: _isDraggingSheet ? Duration.zero : const Duration(milliseconds: 340),
+          curve: Curves.easeOutCubic,
+          child: AnimatedOpacity(
+            opacity: isOpen
+                ? (_isDraggingSheet && _sheetDragY > 0
+                    ? (1.0 - _sheetDragY / 620.0).clamp(0.45, 1.0)
+                    : 1.0)
+                : 0.0,
+            duration: _isDraggingSheet ? Duration.zero : const Duration(milliseconds: 280),
+            child: Transform.translate(
+              offset: Offset(0, _isDraggingSheet ? _sheetDragY : 0),
+              child: Material(
+                color: RiVibeColors.bgCanvas,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Mobile Full-Bleed Top Hero Artwork + Seamless Album-Synced Lower Background
+                    Positioned.fill(
+                      child: Column(
+                        children: [
+                          SizedBox(
+                            height: screenH * 0.58,
+                            width: double.infinity,
+                            child: ArtworkImage(
+                              src: track.artworkUrl,
+                              youtubeVideoId: track.youtubeVideoId,
+                              fit: BoxFit.cover,
+                              keepPreviousImage: true,
+                              maxCacheDimension: 720,
+                            ),
                           ),
-                        ),
-                        Expanded(child: ColoredBox(color: tint.deepSurface)),
-                      ],
+                          Expanded(child: ColoredBox(color: tint.deepSurface)),
+                        ],
+                      ),
                     ),
-                  ),
                   Positioned.fill(
                     child: DecoratedBox(
                       decoration: BoxDecoration(
@@ -304,7 +327,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                       children: [
                         // Top Floating Bar
                         Padding(
-                          padding: EdgeInsets.fromLTRB(16, safeTop + 10, 16, 8),
+                          padding: EdgeInsets.fromLTRB(16, safeTop + 4, 16, 6),
                           child: Row(
                             children: [
                               _FrostedIconButton(
@@ -339,13 +362,13 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                               _FrostedIconButton(
                                 tooltip: 'Playlist options',
                                 icon: Icons.more_horiz_rounded,
-                                badgeActive: playerState.sleepTimerMode != SleepTimerMode.off,
+                                badgeActive: playerSlice.sleepTimerMode != SleepTimerMode.off,
                                 onTap: () => _openMenuDialog(
                                   context,
                                   track,
-                                  libraryState.playlists,
-                                  playerState.infiniteRadio,
-                                  playerState.sleepTimerMode,
+                                  playlists,
+                                  playerSlice.infiniteRadio,
+                                  playerSlice.sleepTimerMode,
                                 ),
                               ),
                             ],
@@ -443,46 +466,8 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
 
                               const SizedBox(height: 10),
 
-                              // Album-Synced Seek Slider
-                              SliderTheme(
-                                data: SliderTheme.of(context).copyWith(
-                                  trackHeight: 4.5,
-                                  activeTrackColor: tint.accentColor,
-                                  inactiveTrackColor: Colors.white.withValues(alpha: 0.18),
-                                  thumbColor: tint.accentColor,
-                                  overlayColor: tint.accentColor.withValues(alpha: 0.2),
-                                  thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-                                  overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-                                  trackShape: const RoundedRectSliderTrackShape(),
-                                ),
-                                child: Slider(
-                                  min: 0,
-                                  max: canSeek ? playerState.duration : 1,
-                                  value: canSeek ? clampedTime : 0,
-                                  onChanged: canSeek ? (val) => playerNotifier.seekTo(val) : null,
-                                ),
-                              ),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    formatDuration(clampedTime),
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: RiVibeColors.textSecondary,
-                                      fontFeatures: [FontFeature.tabularFigures()],
-                                    ),
-                                  ),
-                                  Text(
-                                    canSeek ? formatDuration(playerState.duration) : '0:00',
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      color: RiVibeColors.textSecondary,
-                                      fontFeatures: [FontFeature.tabularFigures()],
-                                    ),
-                                  ),
-                                ],
-                              ),
+                              // Album-Synced Seek Slider & Timestamps (isolated from parent ticks)
+                              const _NowPlayingSeekSection(),
 
                               const SizedBox(height: 12),
 
@@ -493,7 +478,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                                   _TransportIconButton(
                                     tooltip: 'Toggle shuffle',
                                     icon: Icons.shuffle_rounded,
-                                    active: playerState.shuffle,
+                                    active: playerSlice.shuffle,
                                     activeBg: tint.cardBg,
                                     activeBorder: tint.cardBorder,
                                     activeColor: tint.subtextColor,
@@ -526,7 +511,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                                       ),
                                       alignment: Alignment.center,
                                       child: Icon(
-                                        playerState.isPlaying
+                                        playerSlice.isPlaying
                                             ? Icons.pause_rounded
                                             : Icons.play_arrow_rounded,
                                         color: RiVibeColors.bgCanvas,
@@ -543,11 +528,11 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                                     onTap: () => playerNotifier.nextTrack(userSkipped: true),
                                   ),
                                   _TransportIconButton(
-                                    tooltip: 'Repeat mode: ${playerState.repeatMode.name}',
-                                    icon: playerState.repeatMode == RepeatMode.one
+                                    tooltip: 'Repeat mode: ${playerSlice.repeatMode.name}',
+                                    icon: playerSlice.repeatMode == RepeatMode.one
                                         ? Icons.repeat_one_rounded
                                         : Icons.repeat_rounded,
-                                    active: playerState.repeatMode != RepeatMode.off,
+                                    active: playerSlice.repeatMode != RepeatMode.off,
                                     activeBg: tint.cardBg,
                                     activeBorder: tint.cardBorder,
                                     activeColor: tint.subtextColor,
@@ -615,18 +600,18 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                                     child: Row(
                                       children: [
                                         Icon(
-                                          playerState.sleepTimerMode != SleepTimerMode.off
+                                          playerSlice.sleepTimerMode != SleepTimerMode.off
                                               ? Icons.nightlight_round
                                               : Icons.dark_mode_outlined,
                                           size: 20,
-                                          color: playerState.sleepTimerMode != SleepTimerMode.off
+                                          color: playerSlice.sleepTimerMode != SleepTimerMode.off
                                               ? tint.subtextColor
                                               : const Color(0xD6F4F5F7),
                                         ),
-                                        if (playerState.sleepTimerMode != SleepTimerMode.off) ...[
+                                        if (playerSlice.sleepTimerMode != SleepTimerMode.off) ...[
                                           const SizedBox(width: 4),
                                           Text(
-                                            playerState.sleepTimerMode.label,
+                                            playerSlice.sleepTimerMode.label,
                                             style: TextStyle(
                                               fontSize: 12,
                                               fontWeight: FontWeight.w600,
@@ -714,7 +699,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                                     const SizedBox(height: 8),
                                     Row(
                                       children: SleepTimerMode.values.map((mode) {
-                                        final selected = playerState.sleepTimerMode == mode;
+                                        final selected = playerSlice.sleepTimerMode == mode;
                                         return Expanded(
                                           child: Padding(
                                             padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -845,7 +830,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                                                     children: [
                                                       _DrawerTabPill(
                                                         icon: Icons.queue_music_rounded,
-                                                        label: 'Up Next (${playerState.queue.length})',
+                                                        label: 'Up Next (${playerSlice.queueLength})',
                                                         selected: activeTab == 'queue',
                                                         onTap: () => overlayNotifier
                                                             .setNowPlayingTab('queue'),
@@ -863,7 +848,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                                                 ),
                                               ),
                                               const SizedBox(width: 6),
-                                              if (activeTab == 'queue' && playerState.queue.length > 1)
+                                              if (activeTab == 'queue' && playerSlice.queueLength > 1)
                                                 TextButton.icon(
                                                   onPressed: playerNotifier.clearUpcomingQueue,
                                                   style: TextButton.styleFrom(
@@ -986,10 +971,6 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                                             : _LyricsBody(
                                                 key: const ValueKey('lyrics-tab'),
                                                 scrollController: _lyricsScrollController,
-                                                lyrics: playerState.lyrics,
-                                                isLoading: playerState.isLoadingLyrics,
-                                                currentTime: playerState.currentTime,
-                                                onSeek: playerNotifier.seekTo,
                                               ),
                                       ),
                                     ),
@@ -1008,29 +989,102 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
           ),
         ),
       ),
+      ),
     );
   }
 }
 
-class _LyricsBody extends StatelessWidget {
+class _NowPlayingSeekSection extends ConsumerWidget {
+  const _NowPlayingSeekSection();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final isOpen = ref.watch(overlayProvider.select((s) => s.nowPlayingOpen));
+    if (!isOpen) {
+      return const SizedBox(height: 66);
+    }
+
+    final bar = ref.watch(
+      playerProvider.select(
+        (s) => (
+          currentTime: s.currentTime,
+          duration: s.duration,
+          accentColor: s.activeTint.accentColor,
+        ),
+      ),
+    );
+    final playerNotifier = ref.read(playerProvider.notifier);
+    final canSeek = bar.duration.isFinite && bar.duration > 0;
+    final clampedTime = canSeek ? bar.currentTime.clamp(0.0, bar.duration) : 0.0;
+
+    return RepaintBoundary(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 4.5,
+              activeTrackColor: bar.accentColor,
+              inactiveTrackColor: Colors.white.withValues(alpha: 0.18),
+              thumbColor: bar.accentColor,
+              overlayColor: bar.accentColor.withValues(alpha: 0.2),
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+              trackShape: const RoundedRectSliderTrackShape(),
+            ),
+            child: Slider(
+              min: 0,
+              max: canSeek ? bar.duration : 1,
+              value: canSeek ? clampedTime : 0,
+              onChanged: canSeek ? (val) => playerNotifier.seekTo(val) : null,
+            ),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                formatDuration(clampedTime),
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: RiVibeColors.textSecondary,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+              Text(
+                canSeek ? formatDuration(bar.duration) : '0:00',
+                style: const TextStyle(
+                  fontSize: 12,
+                  color: RiVibeColors.textSecondary,
+                  fontFeatures: [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LyricsBody extends ConsumerWidget {
   const _LyricsBody({
     super.key,
     required this.scrollController,
-    required this.lyrics,
-    required this.isLoading,
-    required this.currentTime,
-    required this.onSeek,
   });
 
   final ScrollController scrollController;
-  final LyricsResult? lyrics;
-  final bool isLoading;
-  final double currentTime;
-  final void Function(double seconds) onSeek;
 
   @override
-  Widget build(BuildContext context) {
-    if (isLoading) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final slice = ref.watch(
+      playerProvider.select(
+        (s) => (
+          lyrics: s.lyrics,
+          isLoading: s.isLoadingLyrics,
+        ),
+      ),
+    );
+    if (slice.isLoading) {
       return const Center(
         child: Text(
           'Loading lyrics...',
@@ -1038,8 +1092,16 @@ class _LyricsBody extends StatelessWidget {
         ),
       );
     }
+    final lyrics = slice.lyrics;
     final synced = lyrics?.syncedLines;
     if (synced != null && synced.isNotEmpty) {
+      final isOpen = ref.watch(
+        overlayProvider.select((s) => s.nowPlayingOpen && s.nowPlayingExpanded),
+      );
+      final currentTime = isOpen
+          ? ref.watch(playerProvider.select((s) => s.currentTime))
+          : 0.0;
+      final onSeek = ref.read(playerProvider.notifier).seekTo;
       var activeIdx = -1;
       for (var i = 0; i < synced.length; i++) {
         if (currentTime + 0.2 >= synced[i].timeSec) {

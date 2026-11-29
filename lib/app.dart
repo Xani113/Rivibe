@@ -24,19 +24,19 @@ class RiVibeApp extends StatelessWidget {
       title: 'RiVibe',
       debugShowCheckedModeBanner: false,
       theme: buildRiVibeTheme(),
-      home: const _RiVibeShell(),
+      home: const _RiVibeBootstrapShell(),
     );
   }
 }
 
-class _RiVibeShell extends ConsumerStatefulWidget {
-  const _RiVibeShell();
+class _RiVibeBootstrapShell extends ConsumerStatefulWidget {
+  const _RiVibeBootstrapShell();
 
   @override
-  ConsumerState<_RiVibeShell> createState() => _RiVibeShellState();
+  ConsumerState<_RiVibeBootstrapShell> createState() => _RiVibeBootstrapShellState();
 }
 
-class _RiVibeShellState extends ConsumerState<_RiVibeShell> {
+class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
   final FocusNode _searchFocusNode = FocusNode();
   DateTime? _lastBackPressedAt;
 
@@ -111,14 +111,6 @@ class _RiVibeShellState extends ConsumerState<_RiVibeShell> {
 
   @override
   Widget build(BuildContext context) {
-    final overlayState = ref.watch(overlayProvider);
-    final playerState = ref.watch(playerProvider);
-    final playerNotifier = ref.read(playerProvider.notifier);
-
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 80;
-    final safeTop = MediaQuery.paddingOf(context).top;
-    final safeBottom = MediaQuery.paddingOf(context).bottom;
-
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -128,15 +120,16 @@ class _RiVibeShellState extends ConsumerState<_RiVibeShell> {
       },
       child: Scaffold(
         backgroundColor: RiVibeColors.bgCanvas,
+        // Keep root tabs stable during soft-keyboard animations; individual
+        // scrollable views apply bottom viewInsets padding cleanly.
+        resizeToAvoidBottomInset: false,
         body: Stack(
           fit: StackFit.expand,
           children: [
-            // Base App Content Column: Obsidian Top Bar + Active Screen
+            // Base App Content Column: Adaptive Safe Top Bar + Lazy Preserved Tabs
             Column(
               children: [
                 _ObsidianTopBar(
-                  safeTop: safeTop,
-                  activeTab: overlayState.activeTab,
                   onSearchPressed: () {
                     _selectTab(AppTab.search);
                     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -147,14 +140,8 @@ class _RiVibeShellState extends ConsumerState<_RiVibeShell> {
                   },
                 ),
                 Expanded(
-                  child: IndexedStack(
-                    index: overlayState.activeTab.index,
-                    children: [
-                      const HomeScreen(),
-                      SearchScreen(focusNode: _searchFocusNode),
-                      const LibraryScreen(),
-                      const SettingsScreen(),
-                    ],
+                  child: _TabContentStack(
+                    searchFocusNode: _searchFocusNode,
                   ),
                 ),
               ],
@@ -165,29 +152,7 @@ class _RiVibeShellState extends ConsumerState<_RiVibeShell> {
               left: 0,
               right: 0,
               bottom: 0,
-              child: AnimatedSlide(
-                offset: (keyboardOpen || overlayState.nowPlayingOpen)
-                    ? const Offset(0, 1.15)
-                    : Offset.zero,
-                duration: const Duration(milliseconds: 240),
-                curve: Curves.easeOutCubic,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (playerState.playbackNotice != null)
-                      _PlaybackNoticeBanner(
-                        message: playerState.playbackNotice!,
-                        onDismiss: playerNotifier.clearNotice,
-                      ),
-                    const PlayerBar(),
-                    _ObsidianBottomNav(
-                      activeTab: overlayState.activeTab,
-                      safeBottom: safeBottom,
-                      onSelect: _selectTab,
-                    ),
-                  ],
-                ),
-              ),
+              child: _BottomDockLayer(onSelectTab: _selectTab),
             ),
 
             // Full-Screen Now Playing Sheet + Up Next / Lyrics Drawer
@@ -195,41 +160,13 @@ class _RiVibeShellState extends ConsumerState<_RiVibeShell> {
               child: NowPlayingSheet(),
             ),
 
-            // Know About Artist Modal
-            if (overlayState.artistInfo != null)
-              Positioned.fill(
-                child: ArtistInfoModal(target: overlayState.artistInfo!),
-              ),
-
-            // Track Action Menu Sheet
-            if (overlayState.trackMenu != null)
-              Positioned.fill(
-                child: TrackActionSheet(target: overlayState.trackMenu!),
-              ),
+            // Modal Stack (Artist Info & Track Menu)
+            const Positioned.fill(
+              child: _OverlayModalLayer(),
+            ),
 
             // Global Floating Toast Pill
-            Positioned(
-              left: 20,
-              right: 20,
-              bottom: overlayState.nowPlayingOpen
-                  ? safeBottom + 86
-                  : safeBottom + 152,
-              child: IgnorePointer(
-                child: Center(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    switchInCurve: Curves.easeOutCubic,
-                    switchOutCurve: Curves.easeInCubic,
-                    child: playerState.toastMessage == null
-                        ? const SizedBox.shrink()
-                        : _ToastPill(
-                            key: ValueKey(playerState.toastMessage),
-                            message: playerState.toastMessage!,
-                          ),
-                  ),
-                ),
-              ),
-            ),
+            const _ToastOverlayLayer(),
           ],
         ),
       ),
@@ -237,77 +174,208 @@ class _RiVibeShellState extends ConsumerState<_RiVibeShell> {
   }
 }
 
-class _ObsidianTopBar extends StatelessWidget {
-  const _ObsidianTopBar({
-    required this.safeTop,
-    required this.activeTab,
-    required this.onSearchPressed,
-  });
+class _TabContentStack extends ConsumerStatefulWidget {
+  const _TabContentStack({required this.searchFocusNode});
+  final FocusNode searchFocusNode;
 
-  final double safeTop;
-  final AppTab activeTab;
-  final VoidCallback onSearchPressed;
+  @override
+  ConsumerState<_TabContentStack> createState() => _TabContentStackState();
+}
+
+class _TabContentStackState extends ConsumerState<_TabContentStack> {
+  final Set<int> _activatedTabs = {AppTab.home.index};
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.fromLTRB(16, safeTop + 8, 12, 10),
-      decoration: const BoxDecoration(
-        color: Color(0xEB090B10),
-        border: Border(
-          bottom: BorderSide(color: RiVibeColors.borderSubtle),
+    final activeTab = ref.watch(overlayProvider.select((s) => s.activeTab));
+    _activatedTabs.add(activeTab.index);
+
+    return IndexedStack(
+      index: activeTab.index,
+      children: [
+        const HomeScreen(),
+        _activatedTabs.contains(AppTab.search.index)
+            ? SearchScreen(focusNode: widget.searchFocusNode)
+            : const SizedBox.shrink(),
+        _activatedTabs.contains(AppTab.library.index)
+            ? const LibraryScreen()
+            : const SizedBox.shrink(),
+        _activatedTabs.contains(AppTab.settings.index)
+            ? const SettingsScreen()
+            : const SizedBox.shrink(),
+      ],
+    );
+  }
+}
+
+class _ObsidianTopBar extends ConsumerWidget {
+  const _ObsidianTopBar({required this.onSearchPressed});
+  final VoidCallback onSearchPressed;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final activeTab = ref.watch(overlayProvider.select((s) => s.activeTab));
+
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          color: Color(0xEB090B10),
+          border: Border(
+            bottom: BorderSide(color: RiVibeColors.borderSubtle),
+          ),
         ),
-      ),
-      child: Row(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(8),
-            child: Image.asset(
-              'assets/images/rivibe-logo.png',
-              width: 28,
-              height: 28,
-              fit: BoxFit.cover,
-              errorBuilder: (_, _, _) => Container(
-                width: 28,
-                height: 28,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: Colors.white,
+        child: SafeArea(
+          top: true,
+          bottom: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 12, 6),
+            child: Row(
+              children: [
+                ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Text(
-                  'R',
-                  style: TextStyle(
-                    color: Colors.black,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 16,
+                  child: Image.asset(
+                    'assets/images/rivibe-logo.png',
+                    width: 28,
+                    height: 28,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Container(
+                      width: 28,
+                      height: 28,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Text(
+                        'R',
+                        style: TextStyle(
+                          color: Colors.black,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
+                const SizedBox(width: 10),
+                Text(
+                  'RiVibe',
+                  style: brandCursiveStyle(fontSize: 24),
+                ),
+                const Spacer(),
+                if (activeTab != AppTab.search)
+                  IconButton(
+                    tooltip: 'Quick search',
+                    onPressed: onSearchPressed,
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.white.withValues(alpha: 0.06),
+                      minimumSize: const Size(36, 36),
+                      padding: EdgeInsets.zero,
+                    ),
+                    icon: const Icon(
+                      Icons.search_rounded,
+                      size: 20,
+                      color: RiVibeColors.textSecondary,
+                    ),
+                  ),
+              ],
             ),
           ),
-          const SizedBox(width: 10),
-          Text(
-            'RiVibe',
-            style: brandCursiveStyle(fontSize: 25),
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomDockLayer extends ConsumerWidget {
+  const _BottomDockLayer({required this.onSelectTab});
+  final ValueChanged<AppTab> onSelectTab;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final activeTab = ref.watch(overlayProvider.select((s) => s.activeTab));
+    final nowPlayingOpen = ref.watch(overlayProvider.select((s) => s.nowPlayingOpen));
+    final playbackNotice = ref.watch(playerProvider.select((s) => s.playbackNotice));
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 80;
+    final hidden = keyboardOpen || nowPlayingOpen;
+
+    return RepaintBoundary(
+      child: IgnorePointer(
+        ignoring: hidden,
+        child: AnimatedSlide(
+          offset: hidden ? const Offset(0, 1.15) : Offset.zero,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (playbackNotice != null)
+                _PlaybackNoticeBanner(
+                  message: playbackNotice,
+                  onDismiss: ref.read(playerProvider.notifier).clearNotice,
+                ),
+              const PlayerBar(),
+              _ObsidianBottomNav(
+                activeTab: activeTab,
+                onSelect: onSelectTab,
+              ),
+            ],
           ),
-          const Spacer(),
-          if (activeTab != AppTab.search)
-            IconButton(
-              tooltip: 'Quick search',
-              onPressed: onSearchPressed,
-              style: IconButton.styleFrom(
-                backgroundColor: Colors.white.withValues(alpha: 0.06),
-                minimumSize: const Size(36, 36),
-                padding: EdgeInsets.zero,
-              ),
-              icon: const Icon(
-                Icons.search_rounded,
-                size: 20,
-                color: RiVibeColors.textSecondary,
-              ),
-            ),
-        ],
+        ),
+      ),
+    );
+  }
+}
+
+class _OverlayModalLayer extends ConsumerWidget {
+  const _OverlayModalLayer();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final artistInfo = ref.watch(overlayProvider.select((s) => s.artistInfo));
+    final trackMenu = ref.watch(overlayProvider.select((s) => s.trackMenu));
+
+    if (artistInfo == null && trackMenu == null) {
+      return const SizedBox.shrink();
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (artistInfo != null) ArtistInfoModal(target: artistInfo),
+        if (trackMenu != null) TrackActionSheet(target: trackMenu),
+      ],
+    );
+  }
+}
+
+class _ToastOverlayLayer extends ConsumerWidget {
+  const _ToastOverlayLayer();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final toastMessage = ref.watch(playerProvider.select((s) => s.toastMessage));
+    final nowPlayingOpen = ref.watch(overlayProvider.select((s) => s.nowPlayingOpen));
+    final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+
+    return Positioned(
+      left: 20,
+      right: 20,
+      bottom: nowPlayingOpen ? safeBottom + 86 : safeBottom + 152,
+      child: IgnorePointer(
+        child: Center(
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            child: toastMessage == null
+                ? const SizedBox.shrink()
+                : _ToastPill(
+                    key: ValueKey(toastMessage),
+                    message: toastMessage,
+                  ),
+          ),
+        ),
       ),
     );
   }
@@ -316,72 +384,72 @@ class _ObsidianTopBar extends StatelessWidget {
 class _ObsidianBottomNav extends StatelessWidget {
   const _ObsidianBottomNav({
     required this.activeTab,
-    required this.safeBottom,
     required this.onSelect,
   });
 
   final AppTab activeTab;
-  final double safeBottom;
   final ValueChanged<AppTab> onSelect;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.only(bottom: safeBottom),
+    return DecoratedBox(
       decoration: const BoxDecoration(
         color: Color(0xF50B0E14),
         border: Border(
           top: BorderSide(color: RiVibeColors.borderSubtle),
         ),
       ),
-      child: NavigationBarTheme(
-        data: NavigationBarThemeData(
-          backgroundColor: Colors.transparent,
-          elevation: 0,
-          height: 62,
-          indicatorColor: RiVibeColors.accentSoft,
-          labelTextStyle: WidgetStateProperty.resolveWith((states) {
-            final selected = states.contains(WidgetState.selected);
-            return TextStyle(
-              fontSize: 11,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              color: selected ? RiVibeColors.accentBright : RiVibeColors.textMuted,
-            );
-          }),
-          iconTheme: WidgetStateProperty.resolveWith((states) {
-            final selected = states.contains(WidgetState.selected);
-            return IconThemeData(
-              size: 22,
-              color: selected ? RiVibeColors.accentBright : RiVibeColors.textMuted,
-            );
-          }),
-        ),
-        child: NavigationBar(
-          selectedIndex: activeTab.index,
-          onDestinationSelected: (idx) => onSelect(AppTab.values[idx]),
-          labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          destinations: const [
-            NavigationDestination(
-              icon: Icon(Icons.home_outlined),
-              selectedIcon: Icon(Icons.home_rounded),
-              label: 'Home',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.search_rounded),
-              selectedIcon: Icon(Icons.search_rounded),
-              label: 'Search',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.library_music_outlined),
-              selectedIcon: Icon(Icons.library_music_rounded),
-              label: 'Library',
-            ),
-            NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings_rounded),
-              label: 'Settings',
-            ),
-          ],
+      child: SafeArea(
+        top: false,
+        child: NavigationBarTheme(
+          data: NavigationBarThemeData(
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            height: 62,
+            indicatorColor: RiVibeColors.accentSoft,
+            labelTextStyle: WidgetStateProperty.resolveWith((states) {
+              final selected = states.contains(WidgetState.selected);
+              return TextStyle(
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                color: selected ? RiVibeColors.accentBright : RiVibeColors.textMuted,
+              );
+            }),
+            iconTheme: WidgetStateProperty.resolveWith((states) {
+              final selected = states.contains(WidgetState.selected);
+              return IconThemeData(
+                size: 22,
+                color: selected ? RiVibeColors.accentBright : RiVibeColors.textMuted,
+              );
+            }),
+          ),
+          child: NavigationBar(
+            selectedIndex: activeTab.index,
+            onDestinationSelected: (idx) => onSelect(AppTab.values[idx]),
+            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+            destinations: const [
+              NavigationDestination(
+                icon: Icon(Icons.home_outlined),
+                selectedIcon: Icon(Icons.home_rounded),
+                label: 'Home',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.search_rounded),
+                selectedIcon: Icon(Icons.search_rounded),
+                label: 'Search',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.library_music_outlined),
+                selectedIcon: Icon(Icons.library_music_rounded),
+                label: 'Library',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.settings_outlined),
+                selectedIcon: Icon(Icons.settings_rounded),
+                label: 'Settings',
+              ),
+            ],
+          ),
         ),
       ),
     );

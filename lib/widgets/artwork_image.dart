@@ -12,6 +12,8 @@ class ArtworkImage extends StatelessWidget {
     this.height,
     this.borderRadius = BorderRadius.zero,
     this.fit = BoxFit.cover,
+    this.keepPreviousImage = false,
+    this.maxCacheDimension,
   });
 
   final String? src;
@@ -20,12 +22,19 @@ class ArtworkImage extends StatelessWidget {
   final double? height;
   final BorderRadius borderRadius;
   final BoxFit fit;
+  final bool keepPreviousImage;
+  final int? maxCacheDimension;
 
   @override
   Widget build(BuildContext context) {
     final normalized = normalizeArtworkUrl(src, youtubeVideoId);
     final vid = (youtubeVideoId ?? '').replaceFirst(RegExp(r'^yt-'), '').trim();
     final fallbackYt = vid.isNotEmpty ? 'https://i.ytimg.com/vi/$vid/hqdefault.jpg' : '';
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.5);
+    final targetDim = maxCacheDimension ??
+        ((width != null && width!.isFinite)
+            ? (width! * dpr).round().clamp(96, 512)
+            : (borderRadius != BorderRadius.zero ? 360 : 720));
 
     Widget child;
     if (normalized.startsWith('http')) {
@@ -33,8 +42,15 @@ class ArtworkImage extends StatelessWidget {
         imageUrl: normalized,
         width: width,
         height: height,
+        memCacheWidth: targetDim,
+        memCacheHeight: targetDim,
+        maxWidthDiskCache: targetDim,
+        maxHeightDiskCache: targetDim,
         fit: fit,
-        fadeInDuration: const Duration(milliseconds: 160),
+        useOldImageOnUrlChange: keepPreviousImage,
+        fadeInDuration: Duration.zero,
+        fadeOutDuration: Duration.zero,
+        placeholderFadeInDuration: Duration.zero,
         placeholder: (_, _) => _FallbackArtworkBox(width: width, height: height),
         errorWidget: (_, _, _) {
           if (fallbackYt.isNotEmpty && normalized != fallbackYt) {
@@ -42,7 +58,15 @@ class ArtworkImage extends StatelessWidget {
               imageUrl: fallbackYt,
               width: width,
               height: height,
+              memCacheWidth: targetDim,
+              memCacheHeight: targetDim,
+              maxWidthDiskCache: targetDim,
+              maxHeightDiskCache: targetDim,
               fit: fit,
+              useOldImageOnUrlChange: keepPreviousImage,
+              fadeInDuration: Duration.zero,
+              fadeOutDuration: Duration.zero,
+              placeholderFadeInDuration: Duration.zero,
               placeholder: (_, _) => _FallbackArtworkBox(width: width, height: height),
               errorWidget: (_, _, _) => _FallbackArtworkBox(width: width, height: height),
             );

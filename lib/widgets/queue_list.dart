@@ -20,13 +20,23 @@ class QueueList extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final playerState = ref.watch(playerProvider);
+    final slice = ref.watch(
+      playerProvider.select(
+        (s) => (
+          queue: s.queue,
+          queueIndex: s.queueIndex,
+          activeTint: s.activeTint,
+          infiniteRadio: s.infiniteRadio,
+          isPlaying: s.isPlaying,
+        ),
+      ),
+    );
     final playerNotifier = ref.read(playerProvider.notifier);
     final overlayNotifier = ref.read(overlayProvider.notifier);
 
-    final queue = playerState.queue;
-    final queueIndex = playerState.queueIndex;
-    final activeTint = playerState.activeTint;
+    final queue = slice.queue;
+    final queueIndex = slice.queueIndex;
+    final activeTint = slice.activeTint;
 
     if (queue.isEmpty) {
       return Center(
@@ -51,20 +61,6 @@ class QueueList extends ConsumerWidget {
       );
     }
 
-    var remainingDurationSec = 0.0;
-    final startIdx = queueIndex < 0 ? 0 : queueIndex;
-    for (var i = startIdx; i < queue.length; i++) {
-      final item = queue[i];
-      if (i == queueIndex) {
-        final activeDur = playerState.duration > 0
-            ? playerState.duration
-            : item.durationSec.toDouble();
-        remainingDurationSec += (activeDur - playerState.currentTime).clamp(0.0, activeDur);
-      } else {
-        remainingDurationSec += item.durationSec.toDouble();
-      }
-    }
-
     return Column(
       children: [
         if (showSummaryHeader)
@@ -75,7 +71,7 @@ class QueueList extends ConsumerWidget {
               children: [
                 Expanded(
                   child: Text(
-                    playerState.infiniteRadio ? 'Autoplaying similar music' : 'Up next in queue',
+                    slice.infiniteRadio ? 'Autoplaying similar music' : 'Up next in queue',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -86,15 +82,7 @@ class QueueList extends ConsumerWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text(
-                  formatTotalDuration(remainingDurationSec),
-                  style: const TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: RiVibeColors.textPrimary,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
+                const _RemainingQueueDuration(),
               ],
             ),
           ),
@@ -117,8 +105,7 @@ class QueueList extends ConsumerWidget {
               return ReorderableDelayedDragStartListener(
                 key: ValueKey('${item.id}-$idx'),
                 index: idx,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 220),
+                child: Container(
                   margin: const EdgeInsets.only(bottom: 4),
                   decoration: BoxDecoration(
                     color: isCurrent ? activeTint.cardBg : Colors.transparent,
@@ -151,7 +138,7 @@ class QueueList extends ConsumerWidget {
                                       borderRadius: BorderRadius.circular(9),
                                     ),
                                     alignment: Alignment.center,
-                                    child: playerState.isPlaying
+                                    child: slice.isPlaying
                                         ? const EqualizerBars(color: Colors.white, height: 14)
                                         : const Icon(
                                             Icons.play_arrow_rounded,
@@ -216,6 +203,45 @@ class QueueList extends ConsumerWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _RemainingQueueDuration extends ConsumerWidget {
+  const _RemainingQueueDuration();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final slice = ref.watch(
+      playerProvider.select(
+        (s) => (
+          queue: s.queue,
+          queueIndex: s.queueIndex,
+          currentTime: s.currentTime,
+          duration: s.duration,
+        ),
+      ),
+    );
+    var remainingDurationSec = 0.0;
+    final startIdx = slice.queueIndex < 0 ? 0 : slice.queueIndex;
+    for (var i = startIdx; i < slice.queue.length; i++) {
+      final item = slice.queue[i];
+      if (i == slice.queueIndex) {
+        final activeDur = slice.duration > 0 ? slice.duration : item.durationSec.toDouble();
+        remainingDurationSec += (activeDur - slice.currentTime).clamp(0.0, activeDur);
+      } else {
+        remainingDurationSec += item.durationSec.toDouble();
+      }
+    }
+
+    return Text(
+      formatTotalDuration(remainingDurationSec),
+      style: const TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: RiVibeColors.textPrimary,
+        fontFeatures: [FontFeature.tabularFigures()],
+      ),
     );
   }
 }

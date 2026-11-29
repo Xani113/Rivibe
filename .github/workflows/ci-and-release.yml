@@ -40,7 +40,7 @@ jobs:
       - run: npm --prefix backend run build
 
   build-android-apk:
-    name: Build Android APK (Flutter + Media3)
+    name: Build Release APKs, AAB & Measure Sizes
     needs: [verify-flutter]
     runs-on: ubuntu-latest
     steps:
@@ -68,18 +68,42 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x android/gradlew
       - run: flutter pub get
-      - run: flutter build apk --debug
+      - name: Build Split-per-ABI Release APKs
+        run: flutter build apk --release --split-per-abi
+      - name: Build Universal Release APK & App Bundle
+        run: |
+          flutter build apk --release
+          flutter build appbundle --release
       - name: Run Android Native Unit Tests
         working-directory: android
         run: ./gradlew testDebugUnitTest --parallel --build-cache
-      - name: Rename APK Artifact
+      - name: Analyze APK Sizes & Largest Contributors
         run: |
           mkdir -p release-apk
-          cp build/app/outputs/flutter-apk/app-debug.apk release-apk/rivibe-android.apk
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk release-apk/rivibe-android.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk release-apk/rivibe-android-armeabi-v7a.apk
+          cp build/app/outputs/flutter-apk/app-release.apk release-apk/rivibe-android-universal.apk
+          cp build/app/outputs/bundle/release/app-release.aab release-apk/rivibe-android.aab
+
+          ANALYZER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
+          {
+            echo "### Release Artifact Sizes"
+            ls -lh release-apk/
+            stat -c "%n : %s bytes" release-apk/*
+            echo ""
+            echo "### apkanalyzer Summary (arm64-v8a Release APK)"
+            "$ANALYZER" apk summary release-apk/rivibe-android.apk
+            echo ""
+            echo "### Largest Entries in arm64-v8a Release APK"
+            "$ANALYZER" apk files --order-by size release-apk/rivibe-android.apk | head -n 25
+            echo ""
+            echo "### apkanalyzer Summary (Universal Release APK)"
+            "$ANALYZER" apk summary release-apk/rivibe-android-universal.apk
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
           name: rivibe-android-apk
-          path: release-apk/rivibe-android.apk
+          path: release-apk/
 
   publish-release:
     name: Publish GitHub Release APK
@@ -95,7 +119,11 @@ jobs:
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
           name: ${{ github.ref_type == 'tag' && format('RiVibe {0}', github.ref_name) || 'RiVibe Latest Android APK' }}
-          body: ${{ github.ref_type != 'tag' && format('Automated Android APK build from `{0}` (`{1}`). Download `rivibe-android.apk` below to install on Android.', github.ref_name, github.sha) || '' }}
+          body: ${{ github.ref_type != 'tag' && format('Automated R8-optimized Flutter release build from `{0}` (`{1}`). Download `rivibe-android.apk` (arm64-v8a, recommended for modern phones) or `rivibe-android-universal.apk` below.', github.ref_name, github.sha) || '' }}
           generate_release_notes: ${{ github.ref_type == 'tag' }}
           make_latest: 'true'
-          files: release-apk/rivibe-android.apk
+          files: |
+            release-apk/rivibe-android.apk
+            release-apk/rivibe-android-armeabi-v7a.apk
+            release-apk/rivibe-android-universal.apk
+            release-apk/rivibe-android.aab
