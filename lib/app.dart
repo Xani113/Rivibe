@@ -151,8 +151,14 @@ class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
                   },
                 ),
                 Expanded(
-                  child: _TabContentStack(
-                    searchFocusNode: _searchFocusNode,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      _TabContentStack(
+                        searchFocusNode: _searchFocusNode,
+                      ),
+                      const _BrowseOverlayLayer(),
+                    ],
                   ),
                 ),
               ],
@@ -371,21 +377,16 @@ class _BottomDockLayer extends ConsumerWidget {
   }
 }
 
-class _OverlayModalLayer extends ConsumerWidget {
-  const _OverlayModalLayer();
+class _BrowseOverlayLayer extends ConsumerWidget {
+  const _BrowseOverlayLayer();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final artistInfo = ref.watch(overlayProvider.select((s) => s.artistInfo));
-    final trackMenu = ref.watch(overlayProvider.select((s) => s.trackMenu));
     final activeCategory = ref.watch(overlayProvider.select((s) => s.activeCategory));
     final activeRemotePlaylist =
         ref.watch(overlayProvider.select((s) => s.activeRemotePlaylist));
 
-    if (artistInfo == null &&
-        trackMenu == null &&
-        activeCategory == null &&
-        activeRemotePlaylist == null) {
+    if (activeCategory == null && activeRemotePlaylist == null) {
       return const SizedBox.shrink();
     }
 
@@ -394,6 +395,26 @@ class _OverlayModalLayer extends ConsumerWidget {
       children: [
         if (activeCategory != null) CategoryBrowseSheet(category: activeCategory),
         if (activeRemotePlaylist != null) RemotePlaylistSheet(summary: activeRemotePlaylist),
+      ],
+    );
+  }
+}
+
+class _OverlayModalLayer extends ConsumerWidget {
+  const _OverlayModalLayer();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final artistInfo = ref.watch(overlayProvider.select((s) => s.artistInfo));
+    final trackMenu = ref.watch(overlayProvider.select((s) => s.trackMenu));
+
+    if (artistInfo == null && trackMenu == null) {
+      return const SizedBox.shrink();
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
         if (artistInfo != null) ArtistInfoModal(target: artistInfo),
         if (trackMenu != null) TrackActionSheet(target: trackMenu),
       ],

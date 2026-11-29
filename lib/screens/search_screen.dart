@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/format_utils.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart' hide RepeatMode;
 import '../services/music_apis.dart';
@@ -70,7 +71,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final hasQuery = query.trim().isNotEmpty;
     final results = libSlice.searchResults;
     final artistProfile = libSlice.matchedArtistProfile;
-    final displayTracks = _mergeArtistAndSearchTracks(artistProfile, results);
+    final displayTracks = _mergeArtistAndSearchTracks(query, artistProfile, results);
     final likedIds = libSlice.likedIds;
 
     return CustomScrollView(
@@ -342,25 +343,31 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 
   static List<Track> _mergeArtistAndSearchTracks(
+    String query,
     ArtistProfileInfo? artistProfile,
     List<Track> searchResults,
   ) {
-    if (artistProfile == null || artistProfile.topTracks.isEmpty) {
-      return searchResults;
-    }
     final merged = <Track>[];
     final seenIds = <String>{};
-    for (final track in artistProfile.topTracks) {
-      if (seenIds.add(track.id)) {
+    final seenKeys = <String>{};
+
+    void addTrack(Track track) {
+      final normKey = '${normalizeText(track.title)}::${normalizeText(track.artist)}';
+      if (seenIds.add(track.id) && seenKeys.add(normKey)) {
         merged.add(track);
+      }
+    }
+
+    if (artistProfile != null && artistProfile.topTracks.isNotEmpty) {
+      for (final track in artistProfile.topTracks) {
+        addTrack(track);
       }
     }
     for (final track in searchResults) {
-      if (seenIds.add(track.id)) {
-        merged.add(track);
-      }
+      addTrack(track);
     }
-    return merged;
+    if (merged.length <= 1 || query.trim().isEmpty) return merged;
+    return MusicApiService.rankSearchTracks(query, merged);
   }
 }
 
@@ -388,16 +395,9 @@ class _ArtistSearchProfileCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Color(0xFF171A29),
-              Color(0xFF10131C),
-            ],
-          ),
+          color: const Color(0xFF0E1017),
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: RiVibeColors.borderStrong),
+          border: Border.all(color: RiVibeColors.borderSubtle),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -408,9 +408,9 @@ class _ArtistSearchProfileCard extends StatelessWidget {
                   child: ArtworkImage(
                     src: profile.artworkUrl,
                     youtubeVideoId: seedVideoId,
-                    width: 64,
-                    height: 64,
-                    maxCacheDimension: 192,
+                    width: 60,
+                    height: 60,
+                    maxCacheDimension: 180,
                   ),
                 ),
                 const SizedBox(width: 14),
@@ -418,134 +418,101 @@ class _ArtistSearchProfileCard extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        crossAxisAlignment: WrapCrossAlignment.center,
+                      Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0x2B7C5CFF),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: const Text(
-                              'ARTIST',
-                              style: TextStyle(
-                                fontSize: 10,
+                          Flexible(
+                            child: Text(
+                              profile.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 18,
                                 fontWeight: FontWeight.w700,
-                                letterSpacing: 0.7,
-                                color: RiVibeColors.accentBright,
+                                color: RiVibeColors.textPrimary,
                               ),
                             ),
                           ),
-                          for (final genre in visibleGenres)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFF191D2A),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text(
-                                genre,
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  color: RiVibeColors.textSecondary,
-                                ),
-                              ),
-                            ),
+                          const SizedBox(width: 6),
+                          const Icon(
+                            Icons.verified_rounded,
+                            size: 17,
+                            color: Color(0xFF93E8AE),
+                          ),
                         ],
                       ),
-                      const SizedBox(height: 5),
-                      Text(
-                        profile.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: RiVibeColors.textPrimary,
+                      const SizedBox(height: 2),
+                      const Text(
+                        'Artist',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w400,
+                          color: RiVibeColors.textSecondary,
                         ),
                       ),
-                      if (profile.subtitle.trim().isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          profile.subtitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: RiVibeColors.textSecondary,
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),
               ],
             ),
-            if (profile.bio.trim().isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Text(
-                profile.bio.trim(),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  height: 1.35,
-                  color: RiVibeColors.textSecondary,
-                ),
-              ),
-            ],
             const SizedBox(height: 12),
             Wrap(
-              spacing: 10,
-              runSpacing: 8,
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 FilledButton.icon(
                   onPressed: onPlayArtist,
-                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 17),
                   label: const Text('Play'),
                   style: FilledButton.styleFrom(
                     backgroundColor: RiVibeColors.accent,
                     foregroundColor: Colors.white,
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
-                      vertical: 8,
+                      vertical: 7,
                     ),
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(0, 34),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
-                      fontSize: 13,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
                 OutlinedButton.icon(
                   onPressed: onOpenProfile,
-                  icon: const Icon(Icons.person_outline_rounded, size: 17),
+                  icon: const Icon(Icons.person_outline_rounded, size: 16),
                   label: const Text('About Artist'),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: RiVibeColors.textPrimary,
                     side: const BorderSide(color: RiVibeColors.borderStrong),
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
-                      vertical: 8,
+                      vertical: 7,
                     ),
-                    minimumSize: const Size(0, 36),
+                    minimumSize: const Size(0, 34),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     textStyle: const TextStyle(
-                      fontSize: 13,
+                      fontSize: 12.5,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
                 ),
+                for (final genre in visibleGenres)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF171B26),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      genre,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: RiVibeColors.textMuted,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ],

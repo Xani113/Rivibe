@@ -384,20 +384,32 @@ class LibraryNotifier extends Notifier<LibraryState> {
     if (nq.length < 2) return null;
 
     final scores = <String, int>{};
+    final exactHits = <String, int>{};
     final displayNames = <String, String>{};
+    var exactSongScore = 0;
 
     void scan(List<Track> list, int weight) {
-      for (final t in list) {
+      for (var idx = 0; idx < list.length; idx++) {
+        final t = list[idx];
+        final nt = normalizeText(t.title);
+        if (weight > 1 && idx < 6) {
+          if (nt == nq) {
+            exactSongScore += 14;
+          } else if (nt.startsWith('$nq ')) {
+            exactSongScore += 7;
+          }
+        }
         for (final rawArtist in splitArtistNames(t.artist)) {
           final na = normalizeText(rawArtist);
           if (na.isEmpty) continue;
           var pts = 0;
           if (na == nq) {
-            pts = 10 * weight;
-          } else if (na.startsWith(nq) || (nq.length >= 3 && na.contains(nq))) {
+            pts = 12 * weight;
+            exactHits[na] = (exactHits[na] ?? 0) + 1;
+          } else if (na.startsWith('$nq ') || (nq.length >= 3 && na.startsWith(nq))) {
+            pts = 6 * weight;
+          } else if (nq.length >= 4 && na.contains(nq)) {
             pts = 4 * weight;
-          } else if (na.length >= 3 && nq.contains(na)) {
-            pts = 3 * weight;
           }
           if (pts > 0) {
             displayNames.putIfAbsent(na, () => rawArtist);
@@ -412,7 +424,9 @@ class LibraryNotifier extends Notifier<LibraryState> {
     if (scores.isEmpty) return null;
 
     final bestEntry = scores.entries.reduce((a, b) => a.value >= b.value ? a : b);
-    if (bestEntry.value < 6) return null;
+    final bestExact = exactHits[bestEntry.key] ?? 0;
+    if (bestEntry.value < 8) return null;
+    if (exactSongScore >= 14 && bestExact == 0) return null;
     return displayNames[bestEntry.key];
   }
 

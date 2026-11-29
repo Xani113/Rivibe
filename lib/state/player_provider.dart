@@ -142,6 +142,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   // History tracking
   final Stopwatch _listenStopwatch = Stopwatch();
+  double _maxObservedPositionSec = 0.0;
+  bool _disposed = false;
 
   Track? get _effectiveSeedTrack => _sessionSeedTrack ?? state.queue.firstOrNull ?? state.currentTrack;
 
@@ -168,6 +170,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
 
     ref.onDispose(() {
+      _disposed = true;
       _eventSub?.cancel();
       _toastTimer?.cancel();
       _sleepTimer?.cancel();
@@ -312,6 +315,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
         final nextTime = nextDur > 0
             ? snapshot.currentTime.clamp(0.0, nextDur)
             : math.max(0.0, snapshot.currentTime);
+        if (nextTime > _maxObservedPositionSec) {
+          _maxObservedPositionSec = nextTime;
+        }
         state = state.copyWith(
           isPlaying: snapshot.isPlaying,
           currentTime: nextTime,
@@ -371,6 +377,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
   Future<Track> _loadAudioSource(Track track) async {
     _userInitiated = true;
     final reqId = ++_playRequestSeq;
+
+    final prev = state.currentTrack;
+    if (prev != null && prev.id != track.id) {
+      unawaited(_logHistoryIfEligible(prev));
+    }
 
     state = state.copyWith(
       clearPlaybackNotice: true,
@@ -900,6 +911,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
   void _startListenTracking(Track track) {
     _listenStopwatch.reset();
     _listenStopwatch.start();
+    _maxObservedPositionSec = 0.0;
   }
 
   void _stopListenTracking() {
@@ -907,9 +919,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   Future<void> _logHistoryIfEligible(Track track) async {
-    final listenedSec = _listenStopwatch.elapsed.inSeconds;
-    if (listenedSec < 15) return;
+    final listenedSec = math.max(
+      _listenStopwatch.elapsed.inSeconds,
+      _maxObservedPositionSec.round(),
+    );
     _listenStopwatch.reset();
+    _maxObservedPositionSec = 0.0;
+    if (listenedSec < 15) return;
+    if (ref.read(settingsProvider).pauseListenHistory) return;
     final entry = PlayHistoryEntry(
       trackId: track.id,
       title: track.title,
@@ -920,7 +937,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
       listenedSec: listenedSec,
       sourceType: track.audioUrl != null ? 'local' : 'stream',
     );
-    unawaited(_history.insert(entry));
+    await _history.insert(entry);
+    if (_disposed) return;
+    ref.read(historyRevisionProvider.notifier).bump();
   }
 
   Future<void> prevTrack() async {

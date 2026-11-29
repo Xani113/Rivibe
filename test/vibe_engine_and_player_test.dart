@@ -897,4 +897,142 @@ void main() {
       expect(container.read(libraryProvider).tasteProfile.recentTrackIds, ['t-1']);
     });
   });
+
+  group('Search Ranking, Artist Disambiguation & History Seek Tracking', () {
+    test('rankSearchTracks prioritizes famous official hits ahead of unrequested covers', () {
+      const cover = Track(
+        id: 'cover-1',
+        title: 'Kesariya (Fingerstyle Guitar Cover)',
+        artist: 'Acoustic Channel',
+        album: 'Covers',
+        artworkUrl: '',
+        audioUrl: 'https://example.invalid/cover.mp3',
+        streamType: StreamType.full,
+        durationSec: 190,
+        genres: ['Pop'],
+        moods: ['chill'],
+        source: MusicProviderId.audius,
+        popularity: 45,
+      );
+      const slowed = Track(
+        id: 'slowed-1',
+        title: 'Kesariya (Slowed + Reverb)',
+        artist: 'Lofi Flips',
+        album: 'Flips',
+        artworkUrl: '',
+        audioUrl: 'https://example.invalid/slowed.mp3',
+        streamType: StreamType.full,
+        durationSec: 230,
+        genres: ['Pop'],
+        moods: ['chill'],
+        source: MusicProviderId.audius,
+        popularity: 40,
+      );
+      const official = Track(
+        id: 'off-1',
+        title: 'Kesariya',
+        artist: 'Arijit Singh, Pritam',
+        album: 'Brahmastra',
+        artworkUrl: '',
+        youtubeVideoId: 'BddP6PYo2gs',
+        streamType: StreamType.youtube,
+        durationSec: 268,
+        genres: ['Bollywood'],
+        moods: ['for-you'],
+        source: MusicProviderId.youtube,
+        popularity: 95,
+      );
+
+      final rankedDefault = MusicApiService.rankSearchTracks('Kesariya', [cover, slowed, official]);
+      expect(rankedDefault.first.id, 'off-1');
+
+      final rankedSlowed = MusicApiService.rankSearchTracks(
+        'Kesariya slowed reverb',
+        [cover, official, slowed],
+      );
+      expect(rankedSlowed.first.id, 'slowed-1');
+    });
+
+    test('song title query skips false Artist card while artist query selects matched artist',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final bridge = _UnitFakeBridge();
+      final fakeApi = _UnitFakeApi(bridge)
+        ..artistProfileOverride = ArtistProfileInfo(
+          name: 'Seedhe Maut',
+          subtitle: 'Hip-Hop Duo',
+          bio: 'Seedhe Maut bio',
+          artworkUrl: '',
+          genres: const ['Hip-Hop'],
+          topTracks: _sampleCatalog().where((t) => t.artist.contains('Seedhe Maut')).toList(),
+        );
+      final container = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(bridge),
+          musicApiServiceProvider.overrideWithValue(fakeApi),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+        ],
+      );
+      addTearDown(() async {
+        await bridge.controller.close();
+        container.dispose();
+      });
+
+      final lib = container.read(libraryProvider.notifier);
+      // Wait past seed init
+      await Future<void>.delayed(Duration.zero);
+
+      lib.setSearchQuery('Shaayar');
+      await Future<void>.delayed(const Duration(milliseconds: 360));
+      expect(container.read(libraryProvider).matchedArtistProfile, isNull);
+
+      lib.setSearchQuery('Seedhe Maut');
+      await Future<void>.delayed(const Duration(milliseconds: 360));
+      expect(container.read(libraryProvider).matchedArtistProfile?.name, 'Seedhe Maut');
+    });
+
+    test('history records listen progress even when user seeks forward before skipping', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final bridge = _UnitFakeBridge();
+      final history = HistoryStorage.inMemory();
+      final container = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(bridge),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(bridge)),
+          historyStorageProvider.overrideWithValue(history),
+        ],
+      );
+      addTearDown(() async {
+        await bridge.controller.close();
+        container.dispose();
+      });
+
+      final tracks = _sampleCatalog();
+      final player = container.read(playerProvider.notifier);
+      await player.playTrack(tracks[0], contextTracks: tracks);
+
+      bridge.controller.add(
+        const PlaybackStateEvent(
+          NativePlaybackSnapshot(
+            trackId: 't-1',
+            isPlaying: true,
+            currentTime: 26.0,
+            duration: 210.0,
+            isBuffering: false,
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      await player.nextTrack();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final rows = await history.fetchAll();
+      expect(rows.any((r) => r.trackId == 't-1' && r.listenedSec >= 26), isTrue);
+    });
+  });
 }

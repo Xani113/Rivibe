@@ -302,7 +302,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   shelf: shelf,
                   onOpenArtist: (artist) =>
                       overlayNotifier.openArtistInfo(artist),
-                  onOpenPlaylist: overlayNotifier.openRemotePlaylist,
+                  onOpenPlaylist: (item) {
+                    if (item.isPlayableTrack &&
+                        item.playlistId.isEmpty &&
+                        item.browseId.isEmpty) {
+                      final track = Track(
+                        id: 'yt-${item.youtubeVideoId}',
+                        title: item.title,
+                        artist: item.subtitle.isNotEmpty
+                            ? item.subtitle
+                            : shelf.title,
+                        album: shelf.title,
+                        artworkUrl: item.artworkUrl,
+                        youtubeVideoId: item.youtubeVideoId,
+                        streamType: StreamType.youtube,
+                        durationSec: 210,
+                        genres: const ['YouTube Music'],
+                        moods: const ['for-you'],
+                        source: MusicProviderId.youtube,
+                      );
+                      playerNotifier.playTrack(
+                        track,
+                        contextTracks: [track],
+                        appendSimilar: true,
+                      );
+                    } else {
+                      overlayNotifier.openRemotePlaylist(item);
+                    }
+                  },
                 ),
               ),
             ),
@@ -522,7 +549,7 @@ class _HomeShelfCard extends StatelessWidget {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        if (collages.isNotEmpty)
+                        if (collages.length >= 2)
                           GridView.count(
                             physics: const NeverScrollableScrollPhysics(),
                             padding: EdgeInsets.zero,

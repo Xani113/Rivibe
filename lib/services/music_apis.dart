@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:http/http.dart' as http;
 import '../core/format_utils.dart';
 import '../models/music_models.dart';
@@ -104,6 +105,96 @@ class MusicApiService {
         .toList();
   }
 
+  static final RegExp _derivativeTrackRe = RegExp(
+    r'\b(cover|karaoke|made famous|originally performed|in the style of|tribute|fingerstyle|slowed|reverb|8d audio|nightcore|sped up|bass boosted|tutorial|lesson|reaction|chords|instrumental version|acoustic cover|piano version|guitar version|vocal cover|drum cover)\b',
+    caseSensitive: false,
+  );
+
+  /// Ranks tracks for search relevance so official/famous artist & song matches
+  /// appear ahead of amateur covers, karaoke, or unrelated remixes.
+  static List<Track> rankSearchTracks(String query, List<Track> tracks) {
+    if (tracks.length <= 1) return tracks;
+    String cleanWords(String s) => s
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    final nq = cleanWords(query);
+    if (nq.isEmpty) return tracks;
+    final qTokens = nq.split(' ').where((w) => w.length >= 2).toList(growable: false);
+    final requestedDerivatives = _derivativeTrackRe
+        .allMatches(nq)
+        .map((m) => m.group(0)!.toLowerCase())
+        .toSet();
+    final wantsDerivative = requestedDerivatives.isNotEmpty;
+
+    int scoreFor(Track track, int idx) {
+      final nt = cleanWords(track.title);
+      final na = cleanWords(track.artist);
+      final artistParts = splitArtistNames(track.artist)
+          .map(cleanWords)
+          .where((a) => a.isNotEmpty)
+          .toList(growable: false);
+
+      var score = ((track.popularity ?? 50) * 0.65).round();
+      score += math.max(0, 28 - idx * 2);
+
+      if (nt == nq) {
+        score += 150;
+      } else if (nt.startsWith('$nq ')) {
+        score += 100;
+      } else if (nt.contains(nq)) {
+        score += 45;
+      }
+
+      if (artistParts.any((a) => a == nq)) {
+        score += 130;
+      } else if (artistParts.any((a) => a.startsWith(nq))) {
+        score += 75;
+      } else if (na.contains(nq)) {
+        score += 35;
+      }
+
+      for (final token in qTokens) {
+        if (nt.contains(token) || na.contains(token)) {
+          score += 12;
+        }
+      }
+
+      if (track.source == MusicProviderId.youtube) {
+        score += 14;
+      }
+      if (track.streamType == StreamType.none) {
+        score -= 45;
+      } else {
+        score += 10;
+      }
+
+      final combinedRaw = '${track.title} ${track.artist}';
+      if (!wantsDerivative && _derivativeTrackRe.hasMatch(combinedRaw)) {
+        score -= 115;
+      } else if (wantsDerivative) {
+        final combinedClean = '$nt $na';
+        final matchesAllRequested = requestedDerivatives.every(combinedClean.contains);
+        score += matchesAllRequested ? 100 : -50;
+      }
+      if (!wantsDerivative && track.title.contains('|') && !query.contains('|')) {
+        score -= 35;
+      }
+      return score;
+    }
+
+    final indexed = [
+      for (var i = 0; i < tracks.length; i++) (idx: i, track: tracks[i], score: scoreFor(tracks[i], i)),
+    ];
+    indexed.sort((a, b) {
+      final cmp = b.score.compareTo(a.score);
+      return cmp != 0 ? cmp : a.idx.compareTo(b.idx);
+    });
+    return indexed.map((e) => e.track).toList(growable: false);
+  }
+
   List<Track> _mergeDeduplicate(List<List<Track>> lists) {
     int rank(Track t) => switch (t.streamType) {
           StreamType.full => 3,
@@ -132,7 +223,9 @@ class MusicApiService {
 
     if (_bridge.isNativeAvailable) {
       final nativeTracks = await _bridge.searchCatalog(trimmed, limit: 16);
-      if (nativeTracks.isNotEmpty) return _mergeDeduplicate([nativeTracks]);
+      if (nativeTracks.isNotEmpty) {
+        return rankSearchTracks(trimmed, _mergeDeduplicate([nativeTracks]));
+      }
     }
 
     final (audiusTracks, itunesTracks) = await (
@@ -141,15 +234,16 @@ class MusicApiService {
     ).wait;
 
     final merged = _mergeDeduplicate([audiusTracks, itunesTracks]);
-    if (merged.isNotEmpty) return merged;
+    if (merged.isNotEmpty) return rankSearchTracks(trimmed, merged);
 
     final q = normalizeText(trimmed);
-    return seedTracks
+    final seedMatches = seedTracks
         .where((t) =>
             normalizeText(t.title).contains(q) ||
             normalizeText(t.artist).contains(q) ||
             normalizeText(t.album).contains(q))
         .toList();
+    return rankSearchTracks(trimmed, seedMatches);
   }
 
   Future<List<Track>> fetchDiscoveryTracks(MoodId mood) async {
@@ -271,7 +365,10 @@ class MusicApiService {
     final catMatches = catalogFallback.where(matchesArtist).toList();
     final combined = _mergeDeduplicate([searched, catMatches]);
     final artistOnly = combined.where(matchesArtist).toList();
-    final topTracks = (artistOnly.length >= 3 ? artistOnly : combined).take(20).toList();
+    final topTracks = rankSearchTracks(
+      clean,
+      artistOnly.length >= 3 ? artistOnly : combined,
+    ).take(20).toList();
 
     final wiki = [w1, w2, w3].where(_isLikelyMusicianWiki).firstOrNull as Map<String, dynamic>?;
     final genres = topTracks

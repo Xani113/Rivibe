@@ -18,20 +18,30 @@ class NowPlayingSheet extends ConsumerStatefulWidget {
   ConsumerState<NowPlayingSheet> createState() => _NowPlayingSheetState();
 }
 
-class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
+class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
+    with SingleTickerProviderStateMixin {
   double _sheetDragY = 0;
   bool _isDraggingSheet = false;
-  double _drawerDragY = 0;
   bool _isDraggingDrawer = false;
+  double _drawerDragStartVal = 1.0;
+  double _drawerDragStartY = 0;
+  bool _lastExpanded = false;
   bool _showBottomSleepMenu = false;
   bool _pullingFromScrollTop = false;
   double _scrollDragStartY = 0;
+
+  late final AnimationController _drawerController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+    value: ref.read(overlayProvider).nowPlayingExpanded ? 1.0 : 0.0,
+  );
 
   final ScrollController _queueScrollController = ScrollController();
   final ScrollController _lyricsScrollController = ScrollController();
 
   @override
   void dispose() {
+    _drawerController.dispose();
     _queueScrollController.dispose();
     _lyricsScrollController.dispose();
     super.dispose();
@@ -301,6 +311,17 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<bool>(
+      overlayProvider.select((s) => s.nowPlayingExpanded),
+      (previous, next) {
+        if (_isDraggingDrawer || _lastExpanded == next) return;
+        _lastExpanded = next;
+        _drawerController.animateTo(
+          next ? 1.0 : 0.0,
+          curve: Curves.easeOutCubic,
+        );
+      },
+    );
     final overlaySlice = ref.watch(
       overlayProvider.select(
         (s) => (
@@ -865,59 +886,76 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    child: IgnorePointer(
-                      ignoring: !expanded,
-                      child: AnimatedSlide(
-                        offset: expanded ? Offset.zero : const Offset(0, 1),
-                        duration:
-                            _isDraggingDrawer ? Duration.zero : const Duration(milliseconds: 310),
-                        curve: Curves.easeOutCubic,
-                        child: AnimatedOpacity(
-                          opacity: expanded ? 1.0 : 0.0,
-                          duration:
-                              _isDraggingDrawer ? Duration.zero : const Duration(milliseconds: 220),
-                          child: Transform.translate(
-                            offset: Offset(0, _isDraggingDrawer ? _drawerDragY : 0),
-                            child: Container(
-                              decoration: BoxDecoration(
-                                color: tint.drawerSurface,
-                                borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-                                border: Border(top: BorderSide(color: tint.cardBorder)),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(alpha: 0.65),
-                                    blurRadius: 40,
-                                    offset: const Offset(0, -14),
-                                  ),
-                                ],
+                    child: RepaintBoundary(
+                      child: AnimatedBuilder(
+                        animation: _drawerController,
+                        builder: (context, child) {
+                          final val = _drawerController.value;
+                          return Offstage(
+                            offstage: val == 0.0 && !expanded && !_isDraggingDrawer,
+                            child: IgnorePointer(
+                              ignoring: !expanded && val < 0.05,
+                              child: FractionalTranslation(
+                                translation: Offset(0.0, 1.0 - val),
+                                child: child,
                               ),
-                              padding: EdgeInsets.only(bottom: safeBottom),
-                              child: Column(
-                                children: [
-                                  // Entire Header Block Supports Smooth Vertical Drag Down to Dismiss
-                                  GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onVerticalDragStart: (_) => setState(() {
-                                      _isDraggingDrawer = true;
-                                      _drawerDragY = 0;
-                                    }),
-                                    onVerticalDragUpdate: (d) => setState(() {
-                                      _drawerDragY = (_drawerDragY + d.delta.dy).clamp(0.0, screenH);
-                                    }),
-                                    onVerticalDragEnd: (d) {
-                                      final v = d.primaryVelocity ?? 0;
-                                      final close = _drawerDragY >= 72 || (v > 450 && _drawerDragY >= 20);
-                                      setState(() {
-                                        _isDraggingDrawer = false;
-                                        _drawerDragY = 0;
-                                      });
-                                      if (close) overlayNotifier.setNowPlayingExpanded(false);
-                                    },
-                                    onVerticalDragCancel: () => setState(() {
-                                      _isDraggingDrawer = false;
-                                      _drawerDragY = 0;
-                                    }),
-                                    child: Column(
+                            ),
+                          );
+                        },
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: tint.drawerSurface,
+                            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+                            border: Border(top: BorderSide(color: tint.cardBorder)),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.65),
+                                blurRadius: 40,
+                                offset: const Offset(0, -14),
+                              ),
+                            ],
+                          ),
+                          padding: EdgeInsets.only(bottom: safeBottom),
+                          child: Column(
+                            children: [
+                              // Entire Header Block Supports Smooth Vertical Drag Down to Dismiss
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onVerticalDragStart: (d) {
+                                  _drawerController.stop();
+                                  _isDraggingDrawer = true;
+                                  _drawerDragStartVal = _drawerController.value;
+                                  _drawerDragStartY = d.globalPosition.dy;
+                                },
+                                onVerticalDragUpdate: (d) {
+                                  final drawerH = (screenH - (safeTop + 48)).clamp(200.0, screenH);
+                                  final delta = d.globalPosition.dy - _drawerDragStartY;
+                                  _drawerController.value =
+                                      (_drawerDragStartVal - delta / drawerH).clamp(0.0, 1.0);
+                                },
+                                onVerticalDragEnd: (d) {
+                                  final v = d.primaryVelocity ?? 0;
+                                  final drawerH = (screenH - (safeTop + 48)).clamp(200.0, screenH);
+                                  final draggedPx =
+                                      (_drawerDragStartVal - _drawerController.value) * drawerH;
+                                  final close = draggedPx >= 72 || (v > 450 && draggedPx >= 16);
+                                  _isDraggingDrawer = false;
+                                  if (close) {
+                                    _lastExpanded = false;
+                                    overlayNotifier.setNowPlayingExpanded(false);
+                                    _drawerController.animateTo(0.0, curve: Curves.easeOutCubic);
+                                  } else {
+                                    _drawerController.animateTo(1.0, curve: Curves.easeOutCubic);
+                                  }
+                                },
+                                onVerticalDragCancel: () {
+                                  _isDraggingDrawer = false;
+                                  _drawerController.animateTo(
+                                    expanded ? 1.0 : 0.0,
+                                    curve: Curves.easeOutCubic,
+                                  );
+                                },
+                                child: Column(
                                       children: [
                                         Padding(
                                           padding: const EdgeInsets.only(top: 10, bottom: 6),
@@ -1021,6 +1059,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                                         if (!controller.hasClients || controller.offset <= 2) {
                                           _pullingFromScrollTop = true;
                                           _scrollDragStartY = ev.position.dy;
+                                          _drawerDragStartVal = _drawerController.value;
                                         } else {
                                           _pullingFromScrollTop = false;
                                         }
@@ -1028,6 +1067,8 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                                       onPointerMove: (ev) {
                                         if (!_pullingFromScrollTop) return;
                                         final dy = ev.position.dy - _scrollDragStartY;
+                                        final drawerH =
+                                            (screenH - (safeTop + 48)).clamp(200.0, screenH);
                                         if (!_isDraggingDrawer) {
                                           final controller = activeTab == 'queue'
                                               ? _queueScrollController
@@ -1037,39 +1078,53 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                                             return;
                                           }
                                           if (dy > 14) {
-                                            setState(() {
-                                              _isDraggingDrawer = true;
-                                              _drawerDragY = dy;
-                                            });
+                                            _drawerController.stop();
+                                            _isDraggingDrawer = true;
+                                            _drawerController.value =
+                                                (_drawerDragStartVal - (dy - 14) / drawerH)
+                                                    .clamp(0.0, 1.0);
                                           } else if (dy < -6) {
                                             _pullingFromScrollTop = false;
                                           }
                                         } else {
-                                          setState(() {
-                                            _drawerDragY = dy.clamp(0.0, screenH);
-                                          });
+                                          _drawerController.value =
+                                              (_drawerDragStartVal - (dy - 14) / drawerH)
+                                                  .clamp(0.0, 1.0);
                                         }
                                       },
                                       onPointerUp: (_) {
                                         _pullingFromScrollTop = false;
                                         if (_isDraggingDrawer) {
-                                          final shouldClose = _drawerDragY >= 72;
-                                          setState(() {
-                                            _isDraggingDrawer = false;
-                                            _drawerDragY = 0;
-                                          });
+                                          final drawerH =
+                                              (screenH - (safeTop + 48)).clamp(200.0, screenH);
+                                          final draggedPx =
+                                              (_drawerDragStartVal - _drawerController.value) *
+                                              drawerH;
+                                          final shouldClose = draggedPx >= 72;
+                                          _isDraggingDrawer = false;
                                           if (shouldClose) {
+                                            _lastExpanded = false;
                                             overlayNotifier.setNowPlayingExpanded(false);
+                                            _drawerController.animateTo(
+                                              0.0,
+                                              curve: Curves.easeOutCubic,
+                                            );
+                                          } else {
+                                            _drawerController.animateTo(
+                                              1.0,
+                                              curve: Curves.easeOutCubic,
+                                            );
                                           }
                                         }
                                       },
                                       onPointerCancel: (_) {
                                         _pullingFromScrollTop = false;
                                         if (_isDraggingDrawer) {
-                                          setState(() {
-                                            _isDraggingDrawer = false;
-                                            _drawerDragY = 0;
-                                          });
+                                          _isDraggingDrawer = false;
+                                          _drawerController.animateTo(
+                                            expanded ? 1.0 : 0.0,
+                                            curve: Curves.easeOutCubic,
+                                          );
                                         }
                                       },
                                       child: AnimatedSwitcher(
@@ -1092,8 +1147,6 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
                           ),
                         ),
                       ),
-                    ),
-                  ),
                 ],
               ),
             ),

@@ -592,7 +592,11 @@ void main() {
 
     final artistCardFinder = find.byKey(const ValueKey('search-artist-card'));
     expect(artistCardFinder, findsOneWidget);
-    expect(find.text('ARTIST'), findsOneWidget);
+    expect(find.text('Artist'), findsOneWidget);
+    expect(
+      find.descendant(of: artistCardFinder, matching: find.byIcon(Icons.verified_rounded)),
+      findsOneWidget,
+    );
     expect(
       find.descendant(of: artistCardFinder, matching: find.text('Arpit Bala')),
       findsOneWidget,
@@ -871,5 +875,83 @@ void main() {
     await tester.tap(find.text('All Time'));
     await tester.pump();
     expect(find.text('3'), findsWidgets); // 3 plays across All Time
+  });
+
+  testWidgets('Category keeps PlayerBar visible, Verified Artist badge & Home shelves render',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await _pumpRiVibeApp(tester, bridge);
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Home renders Photo-1 discovery shelves (scroll down to inspect Trending community playlists)
+    await tester.drag(find.byType(CustomScrollView).first, const Offset(0, -520));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('Trending community playlists'), findsOneWidget);
+
+    // Search screen shows Vibe & Genre grid; tapping a category preserves PlayerBar
+    await tester.tap(find.text('Search').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('BROWSE BY VIBE & GENRE'), findsOneWidget);
+    final vibeCard = find.byKey(const ValueKey('vibe-cat-hindi'));
+    await tester.ensureVisible(vibeCard);
+    await tester.tap(vibeCard);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // PlayerBar remains visible and interactive inside CategoryBrowseSheet
+    expect(
+      find.descendant(
+        of: find.byType(PlayerBar),
+        matching: find.text('Rakhlo Tum Chupaake'),
+      ),
+      findsOneWidget,
+    );
+
+    // Close category sheet cleanly
+    await tester.tap(find.byTooltip('Close category'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    // Scroll Search back up to Reveal TextField and search an Artist
+    await tester.drag(find.byType(CustomScrollView).last, const Offset(0, 350));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField).first, 'Seedhe Maut');
+    await tester.pump(const Duration(milliseconds: 380));
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final artistCard = find.byKey(const ValueKey('search-artist-card'));
+    expect(artistCard, findsOneWidget);
+    expect(
+      find.descendant(of: artistCard, matching: find.byIcon(Icons.verified_rounded)),
+      findsOneWidget,
+    );
+    expect(find.descendant(of: artistCard, matching: find.text('Artist')), findsOneWidget);
+
+    // Open NowPlaying & Queue drawer, then minimize smoothly (Offstage hides drawer when collapsed)
+    await tester.tap(
+      find.descendant(
+        of: find.byType(PlayerBar),
+        matching: find.text('Rakhlo Tum Chupaake'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 420));
+
+    await tester.tap(find.text('Queue').hitTestable());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.textContaining('Up Next ('), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Minimize panel'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byTooltip('Minimize panel').hitTestable(), findsNothing);
   });
 }

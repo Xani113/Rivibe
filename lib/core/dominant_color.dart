@@ -78,8 +78,8 @@ TrackTintPalette buildPaletteFromRgb(num r, num g, num b) {
     cardBorder: Color.fromRGBO(sr, sg, sb, 0.24),
     subtextColor: Color.fromRGBO(sr, sg, sb, 1),
     accentColor: Color.fromRGBO(sr, sg, sb, 1),
-    deepSurface: Color.fromRGBO(dr, dg, db, 0.96),
-    drawerSurface: Color.fromRGBO(shr, shg, shb, 0.96),
+    deepSurface: Color.fromRGBO(dr, dg, db, 1.0),
+    drawerSurface: Color.fromRGBO(shr, shg, shb, 1.0),
     glowColor: Color.fromRGBO(br, bg, bb, 0.55),
   );
 }

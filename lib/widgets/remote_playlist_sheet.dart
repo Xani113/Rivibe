@@ -92,142 +92,135 @@ class _RemotePlaylistSheetState extends ConsumerState<RemotePlaylistSheet> {
     final tracks = _detail?.tracks ?? const <Track>[];
 
     return Material(
-      color: const Color(0xCC06080E),
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: Container(
-              decoration: BoxDecoration(
-                color: const Color(0xFF0E111A),
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: RiVibeColors.borderSubtle),
-              ),
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(18, 12, 10, 12),
-                    child: Row(
-                      children: [
-                        ArtworkImage(
-                          src: art,
-                          youtubeVideoId: widget.summary.youtubeVideoId.isNotEmpty
-                              ? widget.summary.youtubeVideoId
-                              : null,
-                          width: 58,
-                          height: 58,
-                          borderRadius: BorderRadius.circular(12),
-                          maxCacheDimension: 180,
+      color: RiVibeColors.bgCanvas,
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 12, 12, 12),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: 'Back',
+                  onPressed: overlayNotifier.closeRemotePlaylist,
+                  icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                ),
+                ArtworkImage(
+                  src: art,
+                  youtubeVideoId: widget.summary.youtubeVideoId.isNotEmpty
+                      ? widget.summary.youtubeVideoId
+                      : null,
+                  width: 56,
+                  height: 56,
+                  borderRadius: BorderRadius.circular(12),
+                  maxCacheDimension: 180,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w700,
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              if (subtitle.isNotEmpty)
-                                Text(
-                                  subtitle,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: RiVibeColors.textSecondary,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Close playlist',
-                          onPressed: overlayNotifier.closeRemotePlaylist,
-                          icon: const Icon(Icons.close_rounded, color: RiVibeColors.textSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  if (tracks.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
-                      child: Row(
-                        children: [
-                          FilledButton.icon(
-                            onPressed: () => playerNotifier.playTrack(
-                              tracks.first,
-                              contextTracks: tracks,
-                              appendSimilar: true,
-                            ),
-                            style: FilledButton.styleFrom(backgroundColor: RiVibeColors.accent),
-                            icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                            label: const Text('Play All', style: TextStyle(fontSize: 12.5)),
-                          ),
-                          const SizedBox(width: 10),
-                          OutlinedButton.icon(
-                            onPressed: () {
-                              final shuffled = List<Track>.from(tracks)..shuffle(math.Random());
-                              playerNotifier.playTrack(
-                                shuffled.first,
-                                contextTracks: shuffled,
-                                appendSimilar: true,
-                              );
-                            },
-                            icon: const Icon(Icons.shuffle_rounded, size: 16),
-                            label: const Text('Shuffle', style: TextStyle(fontSize: 12.5)),
-                          ),
-                        ],
                       ),
+                      if (subtitle.isNotEmpty)
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: RiVibeColors.textSecondary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Close playlist',
+                  onPressed: overlayNotifier.closeRemotePlaylist,
+                  icon: const Icon(Icons.close_rounded, color: RiVibeColors.textSecondary),
+                ),
+              ],
+            ),
+          ),
+          if (tracks.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+              child: Row(
+                children: [
+                  FilledButton.icon(
+                    onPressed: () => playerNotifier.playTrack(
+                      tracks.first,
+                      contextTracks: tracks,
+                      appendSimilar: true,
                     ),
-                  const Divider(height: 1, color: RiVibeColors.borderSubtle),
-                  Expanded(
-                    child: _loading && tracks.isEmpty
-                        ? const Center(child: CircularProgressIndicator())
-                        : tracks.isEmpty
-                            ? const Center(
-                                child: Text(
-                                  'No playable tracks found in this playlist.',
-                                  style: TextStyle(color: RiVibeColors.textSecondary),
-                                ),
-                              )
-                            : ListView.builder(
-                                padding: const EdgeInsets.fromLTRB(16, 10, 16, 20),
-                                itemCount: tracks.length,
-                                itemBuilder: (_, idx) {
-                                  final track = tracks[idx];
-                                  return TrackRow(
-                                    key: ValueKey('rpl-tr-${track.id}'),
-                                    track: track,
-                                    index: idx,
-                                    isActive: playerSlice.currentTrackId == track.id,
-                                    isPlaying: playerSlice.isPlaying,
-                                    isLiked: likedIds.contains(track.id),
-                                    onPlay: () => playerNotifier.playTrack(
-                                      track,
-                                      contextTracks: tracks,
-                                      appendSimilar: true,
-                                    ),
-                                    onAddToQueue: () => playerNotifier.addToQueue(track),
-                                    onToggleLike: () => libraryNotifier.toggleLike(track),
-                                    onOpenMenu: () => overlayNotifier.openTrackMenu(
-                                      TrackMenuTarget(track: track),
-                                    ),
-                                  );
-                                },
-                              ),
+                    style: FilledButton.styleFrom(backgroundColor: RiVibeColors.accent),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: const Text('Play All', style: TextStyle(fontSize: 12.5)),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      final shuffled = List<Track>.from(tracks)..shuffle(math.Random());
+                      playerNotifier.playTrack(
+                        shuffled.first,
+                        contextTracks: shuffled,
+                        appendSimilar: true,
+                      );
+                    },
+                    icon: const Icon(Icons.shuffle_rounded, size: 16),
+                    label: const Text('Shuffle', style: TextStyle(fontSize: 12.5)),
                   ),
                 ],
               ),
             ),
+          const Divider(height: 1, color: RiVibeColors.borderSubtle),
+          Expanded(
+            child: _loading && tracks.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : tracks.isEmpty
+                    ? const Center(
+                        child: Padding(
+                          padding: EdgeInsets.only(bottom: 122),
+                          child: Text(
+                            'No playable tracks found in this playlist.',
+                            style: TextStyle(color: RiVibeColors.textSecondary),
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 122),
+                        itemCount: tracks.length,
+                        itemBuilder: (_, idx) {
+                          final track = tracks[idx];
+                          return TrackRow(
+                            key: ValueKey('rpl-tr-${track.id}'),
+                            track: track,
+                            index: idx,
+                            isActive: playerSlice.currentTrackId == track.id,
+                            isPlaying: playerSlice.isPlaying,
+                            isLiked: likedIds.contains(track.id),
+                            onPlay: () => playerNotifier.playTrack(
+                              track,
+                              contextTracks: tracks,
+                              appendSimilar: true,
+                            ),
+                            onAddToQueue: () => playerNotifier.addToQueue(track),
+                            onToggleLike: () => libraryNotifier.toggleLike(track),
+                            onOpenMenu: () => overlayNotifier.openTrackMenu(
+                              TrackMenuTarget(track: track),
+                            ),
+                          );
+                        },
+                      ),
           ),
-        ),
+        ],
       ),
     );
   }

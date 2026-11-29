@@ -83,248 +83,242 @@ class _CategoryBrowseSheetState extends ConsumerState<CategoryBrowseSheet> {
     final playlists = _result.playlists;
 
     return Material(
-      color: const Color(0xCC06080E),
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(24),
-            child: Container(
-              decoration: BoxDecoration(
-                color: const Color(0xFF0E111A),
-                borderRadius: BorderRadius.circular(24),
-                border: Border.all(color: RiVibeColors.borderSubtle),
-              ),
-              child: Column(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.fromLTRB(18, 14, 10, 16),
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [
-                          accentColor.withValues(alpha: 0.72),
-                          const Color(0xFF10131C),
-                        ],
-                      ),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  const Text(
-                                    'VIBE & GENRE',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 1.2,
-                                      color: Colors.white70,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    widget.category.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w800,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            IconButton(
-                              tooltip: 'Close category',
-                              onPressed: overlayNotifier.closeCategory,
-                              icon: const Icon(Icons.close_rounded, color: Colors.white),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 8,
-                          children: [
-                            FilledButton.icon(
-                              onPressed: tracks.isEmpty
-                                  ? null
-                                  : () => playerNotifier.playTrack(
-                                        tracks.first,
-                                        contextTracks: tracks,
-                                        appendSimilar: true,
-                                      ),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: RiVibeColors.accent,
-                                foregroundColor: Colors.white,
-                                minimumSize: const Size(0, 36),
-                              ),
-                              icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                              label: const Text('Play All'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: tracks.isEmpty
-                                  ? null
-                                  : () {
-                                      final shuffled = List<Track>.from(tracks)
-                                        ..shuffle(math.Random());
-                                      playerNotifier.playTrack(
-                                        shuffled.first,
-                                        contextTracks: shuffled,
-                                        appendSimilar: true,
-                                      );
-                                    },
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: Colors.white,
-                                side: const BorderSide(color: Colors.white38),
-                                minimumSize: const Size(0, 36),
-                              ),
-                              icon: const Icon(Icons.shuffle_rounded, size: 16),
-                              label: const Text('Shuffle'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Divider(height: 1, color: RiVibeColors.borderSubtle),
-                  Expanded(
-                    child: _loading && tracks.isEmpty && playlists.isEmpty
-                        ? const Center(child: CircularProgressIndicator())
-                        : CustomScrollView(
-                            slivers: [
-                              if (playlists.isNotEmpty) ...[
-                                const SliverToBoxAdapter(
-                                  child: Padding(
-                                    padding: EdgeInsets.fromLTRB(16, 16, 16, 10),
-                                    child: Text(
-                                      'CURATED MIXES',
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w700,
-                                        letterSpacing: 1.0,
-                                        color: RiVibeColors.textMuted,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                SliverToBoxAdapter(
-                                  child: SizedBox(
-                                    height: 158,
-                                    child: ListView.separated(
-                                      scrollDirection: Axis.horizontal,
-                                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                                      itemCount: playlists.length,
-                                      separatorBuilder: (_, _) => const SizedBox(width: 12),
-                                      itemBuilder: (_, idx) {
-                                        final pl = playlists[idx];
-                                        return InkWell(
-                                          borderRadius: BorderRadius.circular(14),
-                                          onTap: () => overlayNotifier.openRemotePlaylist(pl),
-                                          child: SizedBox(
-                                            width: 118,
-                                            child: Column(
-                                              crossAxisAlignment: CrossAxisAlignment.start,
-                                              children: [
-                                                ArtworkImage(
-                                                  src: pl.artworkUrl,
-                                                  youtubeVideoId: pl.youtubeVideoId.isNotEmpty
-                                                      ? pl.youtubeVideoId
-                                                      : null,
-                                                  width: 118,
-                                                  height: 118,
-                                                  borderRadius: BorderRadius.circular(12),
-                                                  maxCacheDimension: 280,
-                                                ),
-                                                const SizedBox(height: 6),
-                                                Text(
-                                                  pl.title,
-                                                  maxLines: 1,
-                                                  overflow: TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    fontSize: 12,
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        );
-                                      },
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              SliverToBoxAdapter(
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                                  child: Text(
-                                    'TRACKS (${tracks.length})',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 1.0,
-                                      color: RiVibeColors.textMuted,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              if (tracks.isEmpty)
-                                const SliverFillRemaining(
-                                  hasScrollBody: false,
-                                  child: Center(
-                                    child: Padding(
-                                      padding: EdgeInsets.all(24),
-                                      child: Text(
-                                        'No tracks found for this vibe right now.',
-                                        style: TextStyle(color: RiVibeColors.textSecondary),
-                                      ),
-                                    ),
-                                  ),
-                                )
-                              else
-                                SliverPadding(
-                                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-                                  sliver: SliverList.builder(
-                                    itemCount: tracks.length,
-                                    itemBuilder: (_, idx) {
-                                      final track = tracks[idx];
-                                      return TrackRow(
-                                        key: ValueKey('cat-tr-${track.id}'),
-                                        track: track,
-                                        index: idx,
-                                        isActive: playerSlice.currentTrackId == track.id,
-                                        isPlaying: playerSlice.isPlaying,
-                                        isLiked: likedIds.contains(track.id),
-                                        onPlay: () => playerNotifier.playTrack(
-                                          track,
-                                          contextTracks: tracks,
-                                          appendSimilar: true,
-                                        ),
-                                        onAddToQueue: () => playerNotifier.addToQueue(track),
-                                        onToggleLike: () => libraryNotifier.toggleLike(track),
-                                        onOpenMenu: () => overlayNotifier.openTrackMenu(
-                                          TrackMenuTarget(track: track),
-                                        ),
-                                      );
-                                    },
-                                  ),
-                                ),
-                            ],
-                          ),
-                  ),
+      color: RiVibeColors.bgCanvas,
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(8, 10, 14, 16),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  accentColor.withValues(alpha: 0.72),
+                  RiVibeColors.bgCanvas,
                 ],
               ),
             ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Close category',
+                      onPressed: overlayNotifier.closeCategory,
+                      icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'VIBE & GENRE',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.2,
+                              color: Colors.white70,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            widget.category.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Dismiss category',
+                      onPressed: overlayNotifier.closeCategory,
+                      icon: const Icon(Icons.close_rounded, color: Colors.white70),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Padding(
+                  padding: const EdgeInsets.only(left: 8),
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: tracks.isEmpty
+                            ? null
+                            : () => playerNotifier.playTrack(
+                                  tracks.first,
+                                  contextTracks: tracks,
+                                  appendSimilar: true,
+                                ),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: RiVibeColors.accent,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size(0, 36),
+                        ),
+                        icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                        label: const Text('Play All'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: tracks.isEmpty
+                            ? null
+                            : () {
+                                final shuffled = List<Track>.from(tracks)
+                                  ..shuffle(math.Random());
+                                playerNotifier.playTrack(
+                                  shuffled.first,
+                                  contextTracks: shuffled,
+                                  appendSimilar: true,
+                                );
+                              },
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white38),
+                          minimumSize: const Size(0, 36),
+                        ),
+                        icon: const Icon(Icons.shuffle_rounded, size: 16),
+                        label: const Text('Shuffle'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
+          const Divider(height: 1, color: RiVibeColors.borderSubtle),
+          Expanded(
+            child: _loading && tracks.isEmpty && playlists.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : CustomScrollView(
+                    slivers: [
+                      if (playlists.isNotEmpty) ...[
+                        const SliverToBoxAdapter(
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(16, 16, 16, 10),
+                            child: Text(
+                              'CURATED MIXES',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 1.0,
+                                color: RiVibeColors.textMuted,
+                              ),
+                            ),
+                          ),
+                        ),
+                        SliverToBoxAdapter(
+                          child: SizedBox(
+                            height: 158,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              itemCount: playlists.length,
+                              separatorBuilder: (_, _) => const SizedBox(width: 12),
+                              itemBuilder: (_, idx) {
+                                final pl = playlists[idx];
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(14),
+                                  onTap: () => overlayNotifier.openRemotePlaylist(pl),
+                                  child: SizedBox(
+                                    width: 118,
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        ArtworkImage(
+                                          src: pl.artworkUrl,
+                                          youtubeVideoId: pl.youtubeVideoId.isNotEmpty
+                                              ? pl.youtubeVideoId
+                                              : null,
+                                          width: 118,
+                                          height: 118,
+                                          borderRadius: BorderRadius.circular(12),
+                                          maxCacheDimension: 280,
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          pl.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ),
+                      ],
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                          child: Text(
+                            'TRACKS (${tracks.length})',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.0,
+                              color: RiVibeColors.textMuted,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (tracks.isEmpty)
+                        const SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: Center(
+                            child: Padding(
+                              padding: EdgeInsets.fromLTRB(24, 24, 24, 122),
+                              child: Text(
+                                'No tracks found for this vibe right now.',
+                                style: TextStyle(color: RiVibeColors.textSecondary),
+                              ),
+                            ),
+                          ),
+                        )
+                      else
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 122),
+                          sliver: SliverList.builder(
+                            itemCount: tracks.length,
+                            itemBuilder: (_, idx) {
+                              final track = tracks[idx];
+                              return TrackRow(
+                                key: ValueKey('cat-tr-${track.id}'),
+                                track: track,
+                                index: idx,
+                                isActive: playerSlice.currentTrackId == track.id,
+                                isPlaying: playerSlice.isPlaying,
+                                isLiked: likedIds.contains(track.id),
+                                onPlay: () => playerNotifier.playTrack(
+                                  track,
+                                  contextTracks: tracks,
+                                  appendSimilar: true,
+                                ),
+                                onAddToQueue: () => playerNotifier.addToQueue(track),
+                                onToggleLike: () => libraryNotifier.toggleLike(track),
+                                onOpenMenu: () => overlayNotifier.openTrackMenu(
+                                  TrackMenuTarget(track: track),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+        ],
       ),
     );
   }
