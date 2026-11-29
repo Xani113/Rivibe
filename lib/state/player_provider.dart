@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/dominant_color.dart';
+import '../core/format_utils.dart';
 import '../engine/vibe_engine.dart';
 import '../models/music_models.dart';
 import '../services/music_apis.dart';
@@ -127,13 +128,16 @@ class PlayerNotifier extends Notifier<PlayerState> {
   Timer? _sleepTimer;
 
   bool _userInitiated = false;
-  bool _isRadioSession = true;
+  bool _isExtendingTail = false;
   int _playRequestSeq = 0;
   int _lyricsRequestSeq = 0;
   int _tintRequestSeq = 0;
   String? _lastTopUpTrackId;
   DateTime _lastTopUpTs = DateTime.fromMillisecondsSinceEpoch(0);
+  Track? _sessionSeedTrack;
   List<Track>? _unshuffledQueue;
+
+  Track? get _effectiveSeedTrack => _sessionSeedTrack ?? state.queue.firstOrNull ?? state.currentTrack;
 
   @override
   PlayerState build() {
@@ -143,6 +147,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final initialTrack = initialQueue.isNotEmpty
         ? initialQueue[initialIdx.clamp(0, initialQueue.length - 1)]
         : null;
+    _sessionSeedTrack = initialTrack ?? initialQueue.firstOrNull;
 
     _eventSub?.cancel();
     _eventSub = _bridge.events.listen(_handleNativeEvent);
@@ -198,6 +203,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
         livePool.first;
     final capped = livePool.take(42).toList();
     final idx = math.max(0, capped.indexWhere((t) => t.id == firstFull.id));
+    _sessionSeedTrack = firstFull;
     state = state.copyWith(
       currentTrack: firstFull,
       duration: (firstFull.durationSec > 0 ? firstFull.durationSec : 180).toDouble(),
@@ -312,6 +318,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
           _refreshTint(nextTrack);
           _loadLyricsForTrack(nextTrack);
           _persistQueue();
+
+          final remaining = state.queue.length - 1 - matchIdx;
+          if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= 4) {
+            final seed = _effectiveSeedTrack;
+            if (seed != null) {
+              unawaited(_extendQueueNearEnd(seed));
+            }
+          }
         }
       case PlaybackEndedEvent(:final trackId):
         final curr = state.currentTrack;
@@ -377,33 +391,84 @@ class PlayerNotifier extends Notifier<PlayerState> {
     return playable;
   }
 
-  void _appendSimilarRecommendations(Track seedTrack, {bool allowAppendOnTail = false}) {
-    final mood = ref.read(libraryProvider).activeMood;
-    unawaited(
-      _api.fetchPersonalizedRecommendations(seedTrack, mood).then((fresh) {
-        if (fresh.isEmpty) return;
+  Future<List<Track>> _extendQueueNearEnd(
+    Track seedTrack, {
+    bool forceNow = false,
+  }) async {
+    if (_isExtendingTail && !forceNow) return const [];
+    final now = DateTime.now();
+    if (!forceNow &&
+        _lastTopUpTrackId == seedTrack.id &&
+        now.difference(_lastTopUpTs).inSeconds < 6) {
+      return const [];
+    }
+
+    _isExtendingTail = true;
+    _lastTopUpTrackId = seedTrack.id;
+    _lastTopUpTs = now;
+
+    try {
+      final lib = ref.read(libraryProvider);
+      final existingIds = state.queue.map((t) => t.id).toSet();
+
+      var fresh = await _api.fetchPersonalizedRecommendations(seedTrack, lib.activeMood);
+      if (fresh.isNotEmpty) {
         ref.read(libraryProvider.notifier).registerTracks(fresh);
-        if (!allowAppendOnTail && state.currentTrack?.id != seedTrack.id) return;
+      }
 
-        final existingIds = state.queue.map((t) => t.id).toSet();
-        final remaining = math.max(0, state.queue.length - 1 - state.queueIndex);
-        final desired = math.max(15, 45 - remaining);
-        final additions = fresh.where((f) => !existingIds.contains(f.id)).take(desired).toList();
-        if (additions.isEmpty) return;
+      var candidates = fresh.where((f) => !existingIds.contains(f.id)).toList();
+      if (candidates.length < 8) {
+        final updatedLib = ref.read(libraryProvider);
+        final rankedCatalog = rankRecommendations(
+          updatedLib.catalog,
+          updatedLib.tasteProfile,
+          limit: 25,
+          maxPerArtist: 3,
+          excludeIds: existingIds,
+          seedTrack: seedTrack,
+        ).map((s) => s.track).toList();
 
-        if (_unshuffledQueue != null) {
-          final seen = _unshuffledQueue!.map((t) => t.id).toSet();
-          _unshuffledQueue = [
-            ..._unshuffledQueue!,
-            ...additions.where((a) => !seen.contains(a.id)),
-          ];
+        final seen = candidates.map((t) => t.id).toSet();
+        for (final t in rankedCatalog) {
+          if (seen.add(t.id)) {
+            candidates.add(t);
+          }
         }
-        final ordered = state.shuffle ? shuffleUpcomingList(additions) : additions;
-        final updated = [...state.queue, ...ordered];
-        state = state.copyWith(queue: updated);
-        _persistQueue();
-      }),
-    );
+      }
+
+      if (candidates.isEmpty && forceNow) {
+        final primaryArtist = splitArtistNames(seedTrack.artist).firstOrNull ?? seedTrack.artist;
+        final fallbackSearch = await _api.searchAllMusic(primaryArtist);
+        if (fallbackSearch.isNotEmpty) {
+          ref.read(libraryProvider.notifier).registerTracks(fallbackSearch);
+          candidates = fallbackSearch.where((t) => !existingIds.contains(t.id)).toList();
+        }
+      }
+
+      final currentExisting = state.queue.map((t) => t.id).toSet();
+      final remaining = math.max(0, state.queue.length - 1 - state.queueIndex);
+      final desired = math.max(15, 30 - remaining);
+      final additions = candidates
+          .where((t) => !currentExisting.contains(t.id))
+          .take(desired)
+          .toList();
+      if (additions.isEmpty) return const [];
+
+      if (_unshuffledQueue != null) {
+        final seen = _unshuffledQueue!.map((t) => t.id).toSet();
+        _unshuffledQueue = [
+          ..._unshuffledQueue!,
+          ...additions.where((a) => !seen.contains(a.id)),
+        ];
+      }
+      final ordered = state.shuffle ? shuffleUpcomingList(additions) : additions;
+      final updated = [...state.queue, ...ordered];
+      state = state.copyWith(queue: updated);
+      _persistQueue();
+      return ordered;
+    } finally {
+      _isExtendingTail = false;
+    }
   }
 
   Future<void> playTrack(
@@ -412,9 +477,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
     bool appendSimilar = false,
   }) async {
     _userInitiated = true;
+    _sessionSeedTrack = track;
     final lib = ref.read(libraryProvider);
     final shouldAppend = appendSimilar || contextTracks == null || contextTracks.length <= 1;
-    _isRadioSession = shouldAppend;
 
     final baseList = appendSimilar
         ? [track]
@@ -442,8 +507,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
     unawaited(_storage.saveQueueState(nextQueue, nextIdx));
 
     final resolved = await _loadAudioSource(track);
+    _sessionSeedTrack = resolved;
     if (shouldAppend) {
-      _appendSimilarRecommendations(resolved);
+      unawaited(_extendQueueNearEnd(resolved, forceNow: true));
     }
   }
 
@@ -451,16 +517,26 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _userInitiated = true;
     if (index < 0 || index >= state.queue.length) return;
     final target = state.queue[index];
+    _sessionSeedTrack ??= state.queue.firstOrNull ?? target;
     state = state.copyWith(queueIndex: index);
     ref.read(libraryProvider.notifier).recordPlay(target);
     unawaited(_storage.saveQueueState(state.queue, index));
     await _loadAudioSource(target);
+
+    final remaining = state.queue.length - 1 - index;
+    if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= 2) {
+      final seed = _effectiveSeedTrack;
+      if (seed != null) {
+        unawaited(_extendQueueNearEnd(seed));
+      }
+    }
   }
 
   void addToQueue(Track track) {
     _userInitiated = true;
     ref.read(libraryProvider.notifier).registerTracks([track]);
     if (state.queue.isEmpty || state.currentTrack == null) {
+      _sessionSeedTrack = track;
       final nextQ = [track];
       state = state.copyWith(
         queue: nextQ,
@@ -481,6 +557,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _userInitiated = true;
     ref.read(libraryProvider.notifier).registerTracks([track]);
     if (state.queue.isEmpty || state.currentTrack == null) {
+      _sessionSeedTrack = track;
       final nextQ = [track];
       state = state.copyWith(
         queue: nextQ,
@@ -587,11 +664,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   void clearUpcomingQueue() {
-    _isRadioSession = false;
     final active = state.queueIndex >= 0 && state.queueIndex < state.queue.length
         ? state.queue[state.queueIndex]
         : state.currentTrack;
     final nextQ = active != null ? [active] : const <Track>[];
+    _sessionSeedTrack = active;
     state = state.copyWith(queue: nextQ, queueIndex: 0);
     _persistQueue();
     showToast('Cleared upcoming queue');
@@ -599,7 +676,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   Future<void> startTrackRadio(Track seedTrack) async {
     _userInitiated = true;
-    _isRadioSession = true;
+    _sessionSeedTrack = seedTrack;
     final lib = ref.read(libraryProvider);
     final initialQ = buildTrackRadioQueue(seedTrack, lib.catalog, lib.tasteProfile, limit: 40);
     state = state.copyWith(queue: initialQ, queueIndex: 0);
@@ -739,19 +816,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
           state = state.copyWith(queue: workingQueue);
         }
       } else if (state.infiniteRadio) {
-        final lib = ref.read(libraryProvider);
-        final existing = workingQueue.map((t) => t.id).toSet();
-        final extra = rankRecommendations(
-          lib.catalog,
-          lib.tasteProfile,
-          limit: 25,
-          maxPerArtist: 3,
-          excludeIds: existing,
-          seedTrack: active,
-        ).map((s) => s.track).toList();
-        if (extra.isNotEmpty) {
-          workingQueue = [...workingQueue, ...extra];
-          state = state.copyWith(queue: workingQueue);
+        final seed = _effectiveSeedTrack;
+        if (seed != null) {
+          final fetched = await _extendQueueNearEnd(seed, forceNow: true);
+          if (fetched.isNotEmpty && state.queue.length > workingQueue.length) {
+            workingQueue = state.queue;
+          } else {
+            nextIdx = 0;
+          }
         } else {
           nextIdx = 0;
         }
@@ -771,15 +843,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final resolved = await _loadAudioSource(target);
 
     final remaining = workingQueue.length - 1 - finalIdx;
-    final now = DateTime.now();
-    if (state.infiniteRadio &&
-        _isRadioSession &&
-        state.repeatMode == RepeatMode.off &&
-        remaining < 8 &&
-        (_lastTopUpTrackId != resolved.id || now.difference(_lastTopUpTs).inSeconds > 8)) {
-      _lastTopUpTrackId = resolved.id;
-      _lastTopUpTs = now;
-      _appendSimilarRecommendations(resolved, allowAppendOnTail: true);
+    final seed = _effectiveSeedTrack ?? resolved;
+    if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining < 5) {
+      unawaited(_extendQueueNearEnd(seed));
     }
   }
 

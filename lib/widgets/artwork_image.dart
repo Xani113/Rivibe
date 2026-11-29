@@ -133,28 +133,30 @@ class _EqualizerBarsState extends State<EqualizerBars> with SingleTickerProvider
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (_, _) {
-        final t = _controller.value;
-        final h1 = 0.35 + 0.65 * t;
-        final h2 = 0.35 + 0.65 * (1 - (t - 0.5).abs() * 2).clamp(0.0, 1.0);
-        final h3 = 0.35 + 0.65 * (1 - t);
-        return SizedBox(
-          height: widget.height,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              _Bar(height: widget.height * h1, color: widget.color),
-              const SizedBox(width: 2),
-              _Bar(height: widget.height * h2, color: widget.color),
-              const SizedBox(width: 2),
-              _Bar(height: widget.height * h3, color: widget.color),
-            ],
-          ),
-        );
-      },
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (_, _) {
+          final t = _controller.value;
+          final h1 = 0.35 + 0.65 * t;
+          final h2 = 0.35 + 0.65 * (1 - (t - 0.5).abs() * 2).clamp(0.0, 1.0);
+          final h3 = 0.35 + 0.65 * (1 - t);
+          return SizedBox(
+            height: widget.height,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                _Bar(height: widget.height * h1, color: widget.color),
+                const SizedBox(width: 2),
+                _Bar(height: widget.height * h2, color: widget.color),
+                const SizedBox(width: 2),
+                _Bar(height: widget.height * h3, color: widget.color),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }

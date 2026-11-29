@@ -90,6 +90,9 @@ class _UnitFakeBridge implements NativeAudioBridge {
 class _UnitFakeApi extends MusicApiService {
   _UnitFakeApi(super.bridge);
   int searchCalls = 0;
+  final List<String> recommendationSeeds = [];
+  List<Track> recommendationResults = const [];
+  ArtistProfileInfo? artistProfileOverride;
 
   @override
   Future<List<Track>> fetchDiscoveryTracks(MoodId mood) async => _sampleCatalog();
@@ -101,8 +104,20 @@ class _UnitFakeApi extends MusicApiService {
   }
 
   @override
-  Future<List<Track>> fetchPersonalizedRecommendations(Track seedTrack, MoodId mood) async =>
-      const [];
+  Future<List<Track>> fetchPersonalizedRecommendations(Track seedTrack, MoodId mood) async {
+    recommendationSeeds.add(seedTrack.id);
+    return recommendationResults;
+  }
+
+  @override
+  Future<ArtistProfileInfo> fetchArtistProfile(
+    String artistName, {
+    List<Track> catalogFallback = const [],
+  }) async {
+    final override = artistProfileOverride;
+    if (override != null) return override;
+    return super.fetchArtistProfile(artistName, catalogFallback: catalogFallback);
+  }
 
   @override
   Future<Track> resolveFullSongTrack(Track track) async => track;
@@ -348,6 +363,90 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 340));
       expect(api.searchCalls, 1);
       expect(debouncedContainer.read(libraryProvider).searchQuery, 'sha');
+    });
+
+    test('auto-extends queue after ending the last song using the first song played as seed',
+        () async {
+      final api = _UnitFakeApi(fakeBridge);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final tailContainer = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(fakeBridge),
+          musicApiServiceProvider.overrideWithValue(api),
+        ],
+      );
+      addTearDown(tailContainer.dispose);
+
+      final firstSong = _makeTrack('q-1', title: 'First Seed Song', artist: 'Arpit Bala');
+      final middleAndLast = [
+        _makeTrack('q-2', title: 'Queue Song 2', artist: 'Artist B'),
+        _makeTrack('q-3', title: 'Queue Song 3', artist: 'Artist C'),
+        _makeTrack('q-4', title: 'Queue Song 4', artist: 'Artist D'),
+        _makeTrack('q-5', title: 'Queue Song 5', artist: 'Artist E'),
+        _makeTrack('q-6', title: 'Last Queue Song', artist: 'Artist F'),
+      ];
+      final initialQueue = [firstSong, ...middleAndLast];
+      final simTracks = [
+        _makeTrack('sim-1', title: 'Similar 1', artist: 'Arpit Bala'),
+        _makeTrack('sim-2', title: 'Similar 2', artist: 'Arpit Bala'),
+        _makeTrack('sim-3', title: 'Similar 3', artist: 'Seedhe Maut'),
+        _makeTrack('sim-4', title: 'Similar 4', artist: 'Arpit Bala'),
+      ];
+      api.recommendationResults = simTracks;
+
+      final player = tailContainer.read(playerProvider.notifier);
+      // Play the first song inside a multi-song context queue
+      await player.playTrack(firstSong, contextTracks: initialQueue);
+      expect(tailContainer.read(playerProvider).queue.length, 6);
+
+      // Jump to the last song while deferring pre-fetch so ending triggers immediate extension
+      player.setInfiniteRadio(false);
+      await player.playQueueIndex(5);
+      expect(tailContainer.read(playerProvider).currentTrack?.id, 'q-6');
+      player.setInfiniteRadio(true);
+      expect(api.recommendationSeeds, isEmpty);
+
+      // Native playback finishes the last song in the queue
+      fakeBridge.controller.add(const PlaybackEndedEvent('q-6'));
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      final extendedState = tailContainer.read(playerProvider);
+      expect(api.recommendationSeeds, ['q-1']);
+      expect(extendedState.queue.length, greaterThanOrEqualTo(10));
+      expect(extendedState.queueIndex, 6);
+      expect(extendedState.currentTrack?.id, 'sim-1');
+    });
+
+    test('LibraryNotifier loads matchedArtistProfile and prioritizes artist songs on artist query',
+        () async {
+      final api = _UnitFakeApi(fakeBridge);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final artistContainer = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(fakeBridge),
+          musicApiServiceProvider.overrideWithValue(api),
+        ],
+      );
+      addTearDown(artistContainer.dispose);
+
+      final lib = artistContainer.read(libraryProvider.notifier);
+      lib.registerTracks(_sampleCatalog());
+
+      lib.setSearchQuery('Arpit Bala');
+      await Future<void>.delayed(const Duration(milliseconds: 360));
+
+      final st = artistContainer.read(libraryProvider);
+      expect(st.matchedArtistProfile, isNotNull);
+      expect(st.matchedArtistProfile!.name, 'Arpit Bala');
+      expect(
+        st.matchedArtistProfile!.topTracks.map((t) => t.id),
+        containsAll(['t-1', 't-2']),
+      );
+      expect(st.isLoadingArtistProfile, isFalse);
     });
   });
 }

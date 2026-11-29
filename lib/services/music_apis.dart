@@ -263,10 +263,15 @@ class MusicApiService {
     ).wait;
 
     final normArtist = normalizeText(clean);
-    final catMatches = catalogFallback
-        .where((t) => normalizeText(t.artist).contains(normArtist))
-        .toList();
-    final topTracks = _mergeDeduplicate([searched, catMatches]).take(20).toList();
+    bool matchesArtist(Track t) => splitArtistNames(t.artist).any((a) {
+          final na = normalizeText(a);
+          return na == normArtist || na.contains(normArtist) || normArtist.contains(na);
+        });
+
+    final catMatches = catalogFallback.where(matchesArtist).toList();
+    final combined = _mergeDeduplicate([searched, catMatches]);
+    final artistOnly = combined.where(matchesArtist).toList();
+    final topTracks = (artistOnly.length >= 3 ? artistOnly : combined).take(20).toList();
 
     final wiki = [w1, w2, w3].where(_isLikelyMusicianWiki).firstOrNull as Map<String, dynamic>?;
     final genres = topTracks

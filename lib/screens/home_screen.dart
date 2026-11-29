@@ -270,7 +270,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ),
         if (moreTracks.isNotEmpty)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 140),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 122),
             sliver: SliverGrid.builder(
               itemCount: moreTracks.length,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -297,7 +297,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           )
         else
-          const SliverToBoxAdapter(child: SizedBox(height: 140)),
+          const SliverToBoxAdapter(child: SizedBox(height: 122)),
       ],
     );
   }

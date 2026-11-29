@@ -141,6 +141,23 @@ class _WidgetFakeApi extends MusicApiService {
   Future<Track> resolveFullSongTrack(Track track) async => track;
 
   @override
+  Future<ArtistProfileInfo> fetchArtistProfile(
+    String artistName, {
+    List<Track> catalogFallback = const [],
+  }) async {
+    return ArtistProfileInfo(
+      name: artistName,
+      subtitle: '1 top track match in RiVibe',
+      bio: '$artistName — indie & hip-hop artist profile.',
+      artworkUrl: '',
+      genres: const ['Indie', 'Hip-Hop'],
+      topTracks: catalogFallback.isNotEmpty
+          ? catalogFallback
+          : _widgetCatalog().where((t) => t.artist.contains(artistName)).toList(),
+    );
+  }
+
+  @override
   Future<LyricsResult> fetchLyrics(String artist, String title) async => LyricsResult(
         artist: artist,
         title: title,
@@ -456,5 +473,55 @@ void main() {
     expect(img.memCacheHeight, 96);
     expect(img.fadeInDuration, Duration.zero);
     expect(img.useOldImageOnUrlChange, isTrue);
+  });
+
+  testWidgets('Bottom nav bar stays compact and opaque, and Search shows Artist profile + songs',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.padding = const FakeViewPadding(top: 37, bottom: 24);
+    tester.view.viewPadding = const FakeViewPadding(top: 37, bottom: 24);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+
+    // Compact opaque bottom nav bar (no translucent bleed-through, <= 52dp above system inset)
+    final navMaterialFinder = find.byWidgetPredicate(
+      (w) => w is Material && w.color == const Color(0xFF0A0D14),
+    );
+    expect(navMaterialFinder, findsOneWidget);
+    final navRect = tester.getRect(navMaterialFinder);
+    expect(navRect.height - 24.0, lessThanOrEqualTo(52.0));
+
+    // Switch to Search tab
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+
+    // Enter an artist query and pump past the 280ms search debounce
+    await tester.enterText(find.byType(TextField), 'Arpit Bala');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+
+    final artistCardFinder = find.byKey(const ValueKey('search-artist-card'));
+    expect(artistCardFinder, findsOneWidget);
+    expect(find.text('ARTIST'), findsOneWidget);
+    expect(
+      find.descendant(of: artistCardFinder, matching: find.text('Arpit Bala')),
+      findsOneWidget,
+    );
+    expect(find.text('About Artist'), findsOneWidget);
+    expect(find.text('Songs by Arpit Bala'), findsOneWidget);
+    expect(find.text('Rakhlo Tum Chupaake'), findsWidgets);
+
+    // Open full artist profile modal from Search card
+    await tester.tap(find.text('About Artist'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(container.read(overlayProvider).artistInfo?.artistQuery, 'Arpit Bala');
   });
 }

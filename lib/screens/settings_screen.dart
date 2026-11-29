@@ -33,7 +33,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final releasesUrl = '${vault.githubRepoUrl.replaceAll(RegExp(r'/+$'), '')}/releases';
 
     return ListView(
-      padding: EdgeInsets.fromLTRB(16, 6, 16, 140 + keyboardInset),
+      padding: EdgeInsets.fromLTRB(16, 6, 16, 122 + keyboardInset),
       children: [
         const Text('Settings', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
         const SizedBox(height: 16),

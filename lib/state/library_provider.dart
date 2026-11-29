@@ -24,6 +24,8 @@ class LibraryState {
     required this.searchResults,
     required this.isSearching,
     required this.isLoadingCatalog,
+    this.matchedArtistProfile,
+    this.isLoadingArtistProfile = false,
   });
 
   final TasteProfile tasteProfile;
@@ -39,6 +41,8 @@ class LibraryState {
   final List<Track> searchResults;
   final bool isSearching;
   final bool isLoadingCatalog;
+  final ArtistProfileInfo? matchedArtistProfile;
+  final bool isLoadingArtistProfile;
 
   LibraryState copyWith({
     TasteProfile? tasteProfile,
@@ -54,6 +58,9 @@ class LibraryState {
     List<Track>? searchResults,
     bool? isSearching,
     bool? isLoadingCatalog,
+    ArtistProfileInfo? matchedArtistProfile,
+    bool clearMatchedArtistProfile = false,
+    bool? isLoadingArtistProfile,
   }) {
     return LibraryState(
       tasteProfile: tasteProfile ?? this.tasteProfile,
@@ -69,6 +76,10 @@ class LibraryState {
       searchResults: searchResults ?? this.searchResults,
       isSearching: isSearching ?? this.isSearching,
       isLoadingCatalog: isLoadingCatalog ?? this.isLoadingCatalog,
+      matchedArtistProfile: clearMatchedArtistProfile
+          ? null
+          : (matchedArtistProfile ?? this.matchedArtistProfile),
+      isLoadingArtistProfile: isLoadingArtistProfile ?? this.isLoadingArtistProfile,
     );
   }
 }
@@ -227,24 +238,96 @@ class LibraryNotifier extends Notifier<LibraryState> {
     unawaited(loadDiscovery(mood));
   }
 
+  String? _detectMatchedArtist(String query, List<Track> results, List<Track> catalog) {
+    final nq = normalizeText(query);
+    if (nq.length < 2) return null;
+
+    final scores = <String, int>{};
+    final displayNames = <String, String>{};
+
+    void scan(List<Track> list, int weight) {
+      for (final t in list) {
+        for (final rawArtist in splitArtistNames(t.artist)) {
+          final na = normalizeText(rawArtist);
+          if (na.isEmpty) continue;
+          var pts = 0;
+          if (na == nq) {
+            pts = 10 * weight;
+          } else if (na.startsWith(nq) || (nq.length >= 3 && na.contains(nq))) {
+            pts = 4 * weight;
+          } else if (na.length >= 3 && nq.contains(na)) {
+            pts = 3 * weight;
+          }
+          if (pts > 0) {
+            displayNames.putIfAbsent(na, () => rawArtist);
+            scores[na] = (scores[na] ?? 0) + pts;
+          }
+        }
+      }
+    }
+
+    scan(results, 2);
+    scan(catalog, 1);
+    if (scores.isEmpty) return null;
+
+    final bestEntry = scores.entries.reduce((a, b) => a.value >= b.value ? a : b);
+    if (bestEntry.value < 6) return null;
+    return displayNames[bestEntry.key];
+  }
+
   void setSearchQuery(String query) {
     _searchDebounce?.cancel();
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       _searchRequestSeq++;
-      if (state.searchQuery.isNotEmpty || state.searchResults.isNotEmpty || state.isSearching) {
-        state = state.copyWith(searchQuery: '', searchResults: const [], isSearching: false);
+      if (state.searchQuery.isNotEmpty ||
+          state.searchResults.isNotEmpty ||
+          state.isSearching ||
+          state.matchedArtistProfile != null ||
+          state.isLoadingArtistProfile) {
+        state = state.copyWith(
+          searchQuery: '',
+          searchResults: const [],
+          isSearching: false,
+          clearMatchedArtistProfile: true,
+          isLoadingArtistProfile: false,
+        );
       }
       return;
     }
 
     final seq = ++_searchRequestSeq;
     _searchDebounce = Timer(const Duration(milliseconds: 280), () async {
-      state = state.copyWith(searchQuery: query, isSearching: true);
+      state = state.copyWith(
+        searchQuery: query,
+        isSearching: true,
+        clearMatchedArtistProfile: true,
+        isLoadingArtistProfile: false,
+      );
       final results = await _api.searchAllMusic(trimmed);
       if (seq != _searchRequestSeq) return;
       registerTracks(results);
-      state = state.copyWith(searchQuery: query, searchResults: results, isSearching: false);
+
+      final artistCandidate = _detectMatchedArtist(trimmed, results, state.catalog);
+      state = state.copyWith(
+        searchQuery: query,
+        searchResults: results,
+        isSearching: false,
+        isLoadingArtistProfile: artistCandidate != null,
+      );
+
+      if (artistCandidate != null) {
+        final profile = await _api.fetchArtistProfile(
+          artistCandidate,
+          catalogFallback: [...results, ...state.catalog],
+        );
+        if (seq != _searchRequestSeq) return;
+        registerTracks(profile.topTracks);
+        state = state.copyWith(
+          matchedArtistProfile: profile,
+          isLoadingArtistProfile: false,
+        );
+      }
     });
   }
 

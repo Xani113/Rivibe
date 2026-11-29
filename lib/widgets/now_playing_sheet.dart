@@ -54,7 +54,11 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet> {
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
-          final currentPlayer = ref.watch(playerProvider);
+          final currentPlayer = ref.watch(
+            playerProvider.select(
+              (s) => (infiniteRadio: s.infiniteRadio, sleepTimerMode: s.sleepTimerMode),
+            ),
+          );
           return SafeArea(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),

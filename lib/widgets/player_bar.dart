@@ -31,7 +31,7 @@ class PlayerBar extends ConsumerWidget {
 
     return RepaintBoundary(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
         child: GestureDetector(
           onVerticalDragEnd: (details) {
             if ((details.primaryVelocity ?? 0) < -240) {

@@ -53,7 +53,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final overlayNotifier = ref.read(overlayProvider.notifier);
 
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final bottomPad = 140.0 + keyboardInset;
+    final bottomPad = 122.0 + keyboardInset;
     final likedIds = libSlice.likedIds;
 
     final activePlaylist = activePlaylistId == null

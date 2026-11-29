@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/theme.dart';
@@ -390,65 +391,91 @@ class _ObsidianBottomNav extends StatelessWidget {
   final AppTab activeTab;
   final ValueChanged<AppTab> onSelect;
 
+  static const _items = [
+    (
+      tab: AppTab.home,
+      icon: Icons.home_outlined,
+      activeIcon: Icons.home_rounded,
+      label: 'Home',
+    ),
+    (
+      tab: AppTab.search,
+      icon: Icons.search_rounded,
+      activeIcon: Icons.search_rounded,
+      label: 'Search',
+    ),
+    (
+      tab: AppTab.library,
+      icon: Icons.library_music_outlined,
+      activeIcon: Icons.library_music_rounded,
+      label: 'Library',
+    ),
+    (
+      tab: AppTab.settings,
+      icon: Icons.settings_outlined,
+      activeIcon: Icons.settings_rounded,
+      label: 'Settings',
+    ),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    return DecoratedBox(
-      decoration: const BoxDecoration(
-        color: Color(0xF50B0E14),
-        border: Border(
-          top: BorderSide(color: RiVibeColors.borderSubtle),
-        ),
-      ),
-      child: SafeArea(
-        top: false,
-        child: NavigationBarTheme(
-          data: NavigationBarThemeData(
-            backgroundColor: Colors.transparent,
-            elevation: 0,
-            height: 62,
-            indicatorColor: RiVibeColors.accentSoft,
-            labelTextStyle: WidgetStateProperty.resolveWith((states) {
-              final selected = states.contains(WidgetState.selected);
-              return TextStyle(
-                fontSize: 11,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? RiVibeColors.accentBright : RiVibeColors.textMuted,
-              );
-            }),
-            iconTheme: WidgetStateProperty.resolveWith((states) {
-              final selected = states.contains(WidgetState.selected);
-              return IconThemeData(
-                size: 22,
-                color: selected ? RiVibeColors.accentBright : RiVibeColors.textMuted,
-              );
-            }),
+    final safeBottom = MediaQuery.paddingOf(context).bottom;
+    final bottomInset = math.max(2.0, safeBottom - 4.0);
+
+    return Material(
+      color: const Color(0xFF0A0D14),
+      child: Container(
+        decoration: const BoxDecoration(
+          border: Border(
+            top: BorderSide(color: RiVibeColors.borderSubtle),
           ),
-          child: NavigationBar(
-            selectedIndex: activeTab.index,
-            onDestinationSelected: (idx) => onSelect(AppTab.values[idx]),
-            labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-            destinations: const [
-              NavigationDestination(
-                icon: Icon(Icons.home_outlined),
-                selectedIcon: Icon(Icons.home_rounded),
-                label: 'Home',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.search_rounded),
-                selectedIcon: Icon(Icons.search_rounded),
-                label: 'Search',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.library_music_outlined),
-                selectedIcon: Icon(Icons.library_music_rounded),
-                label: 'Library',
-              ),
-              NavigationDestination(
-                icon: Icon(Icons.settings_outlined),
-                selectedIcon: Icon(Icons.settings_rounded),
-                label: 'Settings',
-              ),
-            ],
+        ),
+        padding: EdgeInsets.only(top: 4, bottom: bottomInset),
+        child: SizedBox(
+          height: 46,
+          child: Row(
+            children: _items.map((item) {
+              final selected = activeTab == item.tab;
+              final fg = selected ? RiVibeColors.accentBright : RiVibeColors.textMuted;
+              return Expanded(
+                child: InkWell(
+                  onTap: () => onSelect(item.tab),
+                  borderRadius: BorderRadius.circular(12),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        width: 42,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: selected ? RiVibeColors.accentSoft : Colors.transparent,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(
+                          selected ? item.activeIcon : item.icon,
+                          size: 20,
+                          color: fg,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        item.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                          color: fg,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(growable: false),
           ),
         ),
       ),

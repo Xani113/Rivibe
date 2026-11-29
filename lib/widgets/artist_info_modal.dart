@@ -239,17 +239,23 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              'TOP & RELATED TRACKS (${topTracks.length})',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1.0,
-                                color: RiVibeColors.textMuted,
+                            Expanded(
+                              child: Text(
+                                'TOP & RELATED TRACKS (${topTracks.length})',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 1.0,
+                                  color: RiVibeColors.textMuted,
+                                ),
                               ),
                             ),
-                            if (topTracks.isNotEmpty)
+                            if (topTracks.isNotEmpty) ...[
+                              const SizedBox(width: 8),
                               Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
                                   FilledButton.icon(
                                     onPressed: () => playerNotifier.playTrack(
@@ -261,6 +267,7 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                                       backgroundColor: RiVibeColors.accent,
                                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                       minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                     ),
                                     icon: const Icon(Icons.play_arrow_rounded, size: 15),
                                     label: const Text('Play', style: TextStyle(fontSize: 11.5)),
@@ -271,12 +278,14 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                                     style: OutlinedButton.styleFrom(
                                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                       minimumSize: Size.zero,
+                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                                     ),
                                     icon: const Icon(Icons.radio_rounded, size: 14, color: RiVibeColors.accentBright),
                                     label: const Text('Radio', style: TextStyle(fontSize: 11.5)),
                                   ),
                                 ],
                               ),
+                            ],
                           ],
                         ),
                         const SizedBox(height: 10),
