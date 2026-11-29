@@ -6,11 +6,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:rivibe/core/format_utils.dart';
 import 'package:rivibe/engine/vibe_engine.dart';
 import 'package:rivibe/models/music_models.dart';
+import 'package:rivibe/services/account_db.dart';
 import 'package:rivibe/services/history_storage.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
 import 'package:rivibe/services/storage_service.dart';
 import 'package:rivibe/state/app_providers.dart';
+import 'package:rivibe/state/auth_provider.dart';
 import 'package:rivibe/state/library_provider.dart';
 import 'package:rivibe/state/player_provider.dart';
 import 'package:rivibe/state/settings_provider.dart';
@@ -166,6 +168,95 @@ class _UnitFakeBridge implements NativeAudioBridge {
     int limit = 40,
   }) async =>
       const RemotePlaylistDetail();
+
+  bool localPermission = false;
+  List<Track> scannedLocalTracks = const [];
+  final List<CachedAudioEntry> offlineCachedEntries = [];
+  final List<({String trackId, int playCount, int maxCacheMb, bool pinned})> cacheRequests = [];
+
+  @override
+  Future<bool> hasLocalAudioPermission() async => localPermission;
+
+  @override
+  Future<bool> requestLocalAudioPermission() async {
+    localPermission = true;
+    return true;
+  }
+
+  @override
+  Future<List<Track>> scanLocalAudio({int limit = 500}) async => scannedLocalTracks;
+
+  @override
+  Future<void> cacheTrackForOffline(
+    Track track, {
+    required int playCount,
+    required int maxCacheMb,
+    bool pinned = false,
+  }) async {
+    cacheRequests.add((
+      trackId: track.id,
+      playCount: playCount,
+      maxCacheMb: maxCacheMb,
+      pinned: pinned,
+    ));
+    if (!offlineCachedEntries.any((e) => e.trackId == track.id)) {
+      offlineCachedEntries.add(
+        CachedAudioEntry(
+          trackId: track.id,
+          youtubeVideoId: track.youtubeVideoId ?? '',
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          artworkUrl: track.artworkUrl,
+          durationSec: track.durationSec,
+          playCount: playCount,
+          lastPlayedMs: DateTime.now().millisecondsSinceEpoch,
+          byteSize: 4 * 1024 * 1024,
+          pinned: pinned,
+          localUri: 'file:///cache/${track.id}.m4a',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<({int totalBytes, List<CachedAudioEntry> entries})> getOfflineCacheSummary() async {
+    final total = offlineCachedEntries.fold<int>(0, (s, e) => s + e.byteSize);
+    return (totalBytes: total, entries: List<CachedAudioEntry>.from(offlineCachedEntries));
+  }
+
+  @override
+  Future<bool> removeCachedTrack(String trackId) async {
+    offlineCachedEntries.removeWhere((e) => e.trackId == trackId);
+    return true;
+  }
+
+  @override
+  Future<bool> setCachedTrackPinned(String trackId, bool pinned) async {
+    final idx = offlineCachedEntries.indexWhere((e) => e.trackId == trackId);
+    if (idx < 0) return false;
+    final old = offlineCachedEntries[idx];
+    offlineCachedEntries[idx] = CachedAudioEntry(
+      trackId: old.trackId,
+      youtubeVideoId: old.youtubeVideoId,
+      title: old.title,
+      artist: old.artist,
+      album: old.album,
+      artworkUrl: old.artworkUrl,
+      durationSec: old.durationSec,
+      playCount: old.playCount,
+      lastPlayedMs: old.lastPlayedMs,
+      byteSize: old.byteSize,
+      pinned: pinned,
+      localUri: old.localUri,
+    );
+    return true;
+  }
+
+  @override
+  Future<void> clearOfflineAudioCache() async {
+    offlineCachedEntries.clear();
+  }
 }
 
 class _UnitFakeApi extends MusicApiService {
@@ -1033,6 +1124,151 @@ void main() {
 
       final rows = await history.fetchAll();
       expect(rows.any((r) => r.trackId == 't-1' && r.listenedSec >= 26), isTrue);
+    });
+  });
+
+  group('AccountDb & Auth Sync Persistence', () {
+    test('rejects duplicate email / bad password and restores playlists & likes per user',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final bridge = _UnitFakeBridge();
+      final accountDb = AccountDb.inMemory();
+      final container = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(bridge),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(bridge)),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+          accountDbProvider.overrideWithValue(accountDb),
+        ],
+      );
+      addTearDown(() async {
+        await bridge.controller.close();
+        container.dispose();
+      });
+
+      final auth = container.read(authProvider.notifier);
+      final lib = container.read(libraryProvider.notifier);
+
+      expect(
+        await auth.signUp(
+          displayName: 'Aarav',
+          email: 'aarav@rivibe.app',
+          password: 'password1',
+        ),
+        isTrue,
+      );
+      expect(
+        await auth.signUp(
+          displayName: 'Duplicate',
+          email: 'aarav@rivibe.app',
+          password: 'password2',
+        ),
+        isFalse,
+      );
+
+      final track = _sampleCatalog().first;
+      lib.createPlaylist('Gym Hits', initialTrack: track);
+      lib.toggleLike(track);
+      await auth.syncNow();
+      await auth.signOut();
+
+      expect(container.read(libraryProvider).playlists.any((p) => p.name == 'Gym Hits'), isFalse);
+
+      expect(await auth.login(email: 'aarav@rivibe.app', password: 'wrong'), isFalse);
+      expect(await auth.login(email: 'aarav@rivibe.app', password: 'password1'), isTrue);
+
+      final restoredLib = container.read(libraryProvider);
+      expect(restoredLib.playlists.any((p) => p.name == 'Gym Hits'), isTrue);
+      expect(restoredLib.tasteProfile.likedTrackIds, contains(track.id));
+    });
+  });
+
+  group('Local Phone Music & Smart Most-Listened Offline Cache', () {
+    test('requests permission, scans local tracks, and auto-caches stream after minPlays',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final bridge = _UnitFakeBridge()
+        ..scannedLocalTracks = [
+          const Track(
+            id: 'local-101',
+            title: 'Voice Memo Song',
+            artist: 'Phone Artist',
+            album: 'Device Music',
+            artworkUrl: '',
+            audioUrl: 'content://media/external/audio/media/101',
+            streamType: StreamType.full,
+            durationSec: 195,
+            genres: ['Local'],
+            moods: ['for-you'],
+            source: MusicProviderId.local,
+          ),
+        ];
+
+      final container = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(bridge),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(bridge)),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+          accountDbProvider.overrideWithValue(AccountDb.inMemory()),
+        ],
+      );
+      addTearDown(() async {
+        await bridge.controller.close();
+        container.dispose();
+      });
+
+      final lib = container.read(libraryProvider.notifier);
+      final player = container.read(playerProvider.notifier);
+
+      // Scan device local audio
+      final ok = await lib.requestAndScanLocalMusic();
+      expect(ok, isTrue);
+      expect(container.read(libraryProvider).localTracks.length, 1);
+      expect(container.read(libraryProvider).localTracks.first.id, 'local-101');
+
+      // 1st listen >= 15s -> playCount = 1 (below default threshold 2 -> NOT cached yet)
+      final tracks = _sampleCatalog();
+      await player.playTrack(tracks[0], contextTracks: tracks);
+      bridge.controller.add(
+        const PlaybackStateEvent(
+          NativePlaybackSnapshot(
+            trackId: 't-1',
+            isPlaying: true,
+            currentTime: 20.0,
+            duration: 210.0,
+            isBuffering: false,
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await player.nextTrack();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(bridge.cacheRequests, isEmpty);
+
+      // 2nd listen >= 15s -> playCount = 2 -> triggers automatic offline caching!
+      await player.playTrack(tracks[0], contextTracks: tracks);
+      bridge.controller.add(
+        const PlaybackStateEvent(
+          NativePlaybackSnapshot(
+            trackId: 't-1',
+            isPlaying: true,
+            currentTime: 22.0,
+            duration: 210.0,
+            isBuffering: false,
+          ),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await player.nextTrack();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      expect(bridge.cacheRequests.length, 1);
+      expect(bridge.cacheRequests.first.trackId, 't-1');
+      expect(container.read(libraryProvider).cachedEntries.first.trackId, 't-1');
     });
   });
 }

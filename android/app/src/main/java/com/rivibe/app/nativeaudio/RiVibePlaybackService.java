@@ -19,6 +19,7 @@ import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
@@ -30,6 +31,7 @@ import androidx.media3.session.SessionResult;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 import com.rivibe.app.MainActivity;
+import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -253,15 +255,23 @@ public final class RiVibePlaybackService extends MediaSessionService {
         currentConfig = registry.getAudioConfig();
         OkHttpDataSource.Factory okHttpFactory =
                 new OkHttpDataSource.Factory(registry.getMediaHttpClient());
+        DefaultDataSource.Factory defaultFactory =
+                new DefaultDataSource.Factory(this, okHttpFactory);
 
         resolvingFactory = new ResolvingDataSource.Factory(
-                okHttpFactory,
+                defaultFactory,
                 dataSpec -> {
                     Uri uri = dataSpec.uri;
                     if (uri != null && NATIVE_TRACK_SCHEME.equals(uri.getScheme())) {
                         String videoId = uri.getLastPathSegment();
                         if (videoId == null || videoId.isEmpty()) {
                             throw new IOException("Missing videoId in native stream URI");
+                        }
+                        File cachedFile = registry
+                                .getOfflineCacheManager(getApplicationContext())
+                                .findCachedFileForKey(dataSpec.key, videoId);
+                        if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 0) {
+                            return dataSpec.withUri(Uri.fromFile(cachedFile));
                         }
                         try {
                             String quality = registry.getAudioConfig().audioQuality;

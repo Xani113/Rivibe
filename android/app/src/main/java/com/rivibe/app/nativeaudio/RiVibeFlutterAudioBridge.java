@@ -6,12 +6,14 @@ import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.media.audiofx.AudioEffect;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
@@ -26,6 +28,7 @@ import io.flutter.plugin.common.EventChannel;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -53,6 +56,7 @@ public final class RiVibeFlutterAudioBridge
     private static final int REQ_CODE_EXPORT_BACKUP = 9401;
     private static final int REQ_CODE_IMPORT_BACKUP = 9402;
     private static final int REQ_CODE_EQUALIZER = 9403;
+    private static final int REQ_CODE_AUDIO_PERMISSION = 9404;
     private static final int BACKUP_OP_NONE = 0;
     private static final int BACKUP_OP_EXPORT = 1;
     private static final int BACKUP_OP_IMPORT = 2;
@@ -73,6 +77,8 @@ public final class RiVibeFlutterAudioBridge
 
     @Nullable
     private MethodChannel.Result pendingBackupResult;
+    @Nullable
+    private MethodChannel.Result pendingAudioPermissionResult;
     @Nullable
     private String pendingBackupJson;
     private int pendingBackupOp = BACKUP_OP_NONE;
@@ -247,6 +253,15 @@ public final class RiVibeFlutterAudioBridge
             case "fetchBrowseCategory" -> handleFetchBrowseCategory(call, result);
             case "fetchHomeShelves" -> handleFetchHomeShelves(call, result);
             case "fetchPlaylistTracks" -> handleFetchPlaylistTracks(call, result);
+            case "hasLocalAudioPermission" ->
+                    result.success(LocalAudioScanner.hasPermission(appContext));
+            case "requestLocalAudioPermission" -> handleRequestLocalAudioPermission(result);
+            case "scanLocalAudio" -> handleScanLocalAudio(call, result);
+            case "cacheTrackForOffline" -> handleCacheTrackForOffline(call, result);
+            case "getOfflineCacheSummary" -> handleGetOfflineCacheSummary(result);
+            case "removeCachedTrack" -> handleRemoveCachedTrack(call, result);
+            case "setCachedTrackPinned" -> handleSetCachedTrackPinned(call, result);
+            case "clearOfflineAudioCache" -> handleClearOfflineAudioCache(result);
             default -> result.notImplemented();
         }
     }
@@ -828,6 +843,125 @@ public final class RiVibeFlutterAudioBridge
         return true;
     }
 
+    private void handleRequestLocalAudioPermission(MethodChannel.Result result) {
+        if (LocalAudioScanner.hasPermission(appContext)) {
+            result.success(true);
+            return;
+        }
+        if (pendingAudioPermissionResult != null) {
+            pendingAudioPermissionResult.success(false);
+            pendingAudioPermissionResult = null;
+        }
+        pendingAudioPermissionResult = result;
+        mainHandler.post(() -> ActivityCompat.requestPermissions(
+                activity,
+                new String[]{LocalAudioScanner.requiredPermission()},
+                REQ_CODE_AUDIO_PERMISSION
+        ));
+    }
+
+    public boolean handleRequestPermissionsResult(
+            int requestCode,
+            @NonNull String[] permissions,
+            @NonNull int[] grantResults
+    ) {
+        if (requestCode != REQ_CODE_AUDIO_PERMISSION) {
+            return false;
+        }
+        MethodChannel.Result res = pendingAudioPermissionResult;
+        pendingAudioPermissionResult = null;
+        if (res != null) {
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            res.success(granted || LocalAudioScanner.hasPermission(appContext));
+        }
+        return true;
+    }
+
+    private void handleScanLocalAudio(MethodCall call, MethodChannel.Result result) {
+        Integer limitArg = call.argument("limit");
+        int limit = limitArg != null ? limitArg : 500;
+        networkExecutor.execute(() -> {
+            List<Map<String, Object>> tracks = LocalAudioScanner.scanAudio(appContext, limit);
+            Map<String, Object> res = new HashMap<>();
+            res.put("tracks", tracks);
+            res.put("hasPermission", LocalAudioScanner.hasPermission(appContext));
+            mainHandler.post(() -> result.success(res));
+        });
+    }
+
+    private void handleCacheTrackForOffline(MethodCall call, MethodChannel.Result result) {
+        String trackId = strArg(call, "trackId", "");
+        String youtubeVideoId = strArg(call, "youtubeVideoId", "");
+        String audioUrl = strArg(call, "audioUrl", "");
+        String title = strArg(call, "title", "Track");
+        String artist = strArg(call, "artist", "Unknown Artist");
+        String album = strArg(call, "album", "");
+        String artworkUrl = strArg(call, "artworkUrl", "");
+        Number durArg = call.argument("durationSec");
+        int durationSec = durArg != null ? durArg.intValue() : 180;
+        Number playCountArg = call.argument("playCount");
+        int playCount = playCountArg != null ? playCountArg.intValue() : 2;
+        Number maxMbArg = call.argument("maxCacheMb");
+        long maxCacheBytes = maxMbArg != null
+                ? Math.max(50L, maxMbArg.longValue()) * 1024L * 1024L
+                : OfflineAudioCacheManager.DEFAULT_MAX_CACHE_BYTES;
+        Boolean pinnedArg = call.argument("pinned");
+        boolean pinned = pinnedArg != null && pinnedArg;
+
+        NativeStreamRegistry.getInstance()
+                .getOfflineCacheManager(appContext)
+                .enqueueCacheTrack(
+                        trackId,
+                        youtubeVideoId,
+                        audioUrl,
+                        title,
+                        artist,
+                        album,
+                        artworkUrl,
+                        durationSec,
+                        playCount,
+                        maxCacheBytes,
+                        pinned
+                );
+        result.success(true);
+    }
+
+    private void handleGetOfflineCacheSummary(MethodChannel.Result result) {
+        networkExecutor.execute(() -> {
+            Map<String, Object> summary = NativeStreamRegistry.getInstance()
+                    .getOfflineCacheManager(appContext)
+                    .getSummary();
+            mainHandler.post(() -> result.success(summary));
+        });
+    }
+
+    private void handleRemoveCachedTrack(MethodCall call, MethodChannel.Result result) {
+        String trackId = strArg(call, "trackId", "");
+        boolean removed = NativeStreamRegistry.getInstance()
+                .getOfflineCacheManager(appContext)
+                .removeTrack(trackId);
+        result.success(removed);
+    }
+
+    private void handleSetCachedTrackPinned(MethodCall call, MethodChannel.Result result) {
+        String trackId = strArg(call, "trackId", "");
+        Boolean pinnedArg = call.argument("pinned");
+        boolean ok = NativeStreamRegistry.getInstance()
+                .getOfflineCacheManager(appContext)
+                .setPinned(trackId, pinnedArg != null && pinnedArg);
+        result.success(ok);
+    }
+
+    private void handleClearOfflineAudioCache(MethodChannel.Result result) {
+        networkExecutor.execute(() -> {
+            NativeStreamRegistry.getInstance()
+                    .getOfflineCacheManager(appContext)
+                    .clearAll();
+            mainHandler.post(() -> result.success(true));
+        });
+    }
+
     @Nullable
     private static OutputStream openTruncatedOutputStream(ContentResolver resolver, Uri uri)
             throws IOException {
@@ -883,9 +1017,14 @@ public final class RiVibeFlutterAudioBridge
             return null;
         }
 
-        Uri mediaUri = !cleanVid.isEmpty()
-                ? Uri.parse(RiVibePlaybackService.NATIVE_TRACK_SCHEME + "://yt/" + cleanVid)
-                : Uri.parse(cleanAudioUrl);
+        File cachedFile = NativeStreamRegistry.getInstance()
+                .getOfflineCacheManager(appContext)
+                .findCachedFileForKey(trackId, cleanVid);
+        Uri mediaUri = (cachedFile != null && cachedFile.exists() && cachedFile.length() > 0)
+                ? Uri.fromFile(cachedFile)
+                : (!cleanVid.isEmpty()
+                        ? Uri.parse(RiVibePlaybackService.NATIVE_TRACK_SCHEME + "://yt/" + cleanVid)
+                        : Uri.parse(cleanAudioUrl));
 
         MediaMetadata.Builder metadataBuilder = new MediaMetadata.Builder()
                 .setTitle(title != null && !title.isEmpty() ? title : "RiVibe Track")

@@ -940,6 +940,30 @@ class PlayerNotifier extends Notifier<PlayerState> {
     await _history.insert(entry);
     if (_disposed) return;
     ref.read(historyRevisionProvider.notifier).bump();
+    _maybeAutoCacheMostPlayed(track);
+  }
+
+  void _maybeAutoCacheMostPlayed(Track track) {
+    if (_disposed) return;
+    final settings = ref.read(settingsProvider);
+    if (!settings.autoCacheMostPlayed) return;
+    if (track.source == MusicProviderId.local || track.streamType == StreamType.none) return;
+    final playCount = ref.read(libraryProvider).tasteProfile.playCounts[track.id] ?? 0;
+    if (playCount < settings.autoCacheMinPlays) return;
+
+    unawaited(
+      _bridge
+          .cacheTrackForOffline(
+            track,
+            playCount: playCount,
+            maxCacheMb: settings.maxOfflineCacheMb,
+          )
+          .then((_) {
+        if (!_disposed) {
+          unawaited(ref.read(libraryProvider.notifier).refreshOfflineCache());
+        }
+      }),
+    );
   }
 
   Future<void> prevTrack() async {

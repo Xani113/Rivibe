@@ -19,16 +19,6 @@ class HomeScreen extends ConsumerStatefulWidget {
 }
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
-  static const _moods = [
-    MoodId.all,
-    MoodId.chill,
-    MoodId.focus,
-    MoodId.lateNight,
-    MoodId.workout,
-    MoodId.indie,
-    MoodId.jazz,
-  ];
-
   final PageController _multiPageController = PageController(
     viewportFraction: 0.92,
   );
@@ -78,69 +68,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       scrollCacheExtent: const ScrollCacheExtent.pixels(320),
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
-              // Mood Filter Strip
-              SizedBox(
-                height: 36,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _moods.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (_, idx) {
-                    final mood = _moods[idx];
-                    final active = libSlice.activeMood == mood;
-                    return InkWell(
-                      borderRadius: BorderRadius.circular(999),
-                      onTap: () => libraryNotifier.setActiveMood(mood),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: active
-                              ? RiVibeColors.accent
-                              : const Color(0xFF121620),
-                          borderRadius: BorderRadius.circular(999),
-                          border: Border.all(
-                            color: active
-                                ? const Color(0xFF8D70FF)
-                                : RiVibeColors.borderSubtle,
-                          ),
-                          boxShadow: active
-                              ? [
-                                  BoxShadow(
-                                    color: RiVibeColors.accent.withValues(
-                                      alpha: 0.35,
-                                    ),
-                                    blurRadius: 14,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ]
-                              : null,
-                        ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          mood.label,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: active
-                                ? Colors.white
-                                : RiVibeColors.textSecondary,
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-
-              const SizedBox(height: 18),
-
               // Quick Picks Header
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,

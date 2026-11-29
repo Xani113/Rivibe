@@ -10,11 +10,13 @@ import 'package:rivibe/core/theme.dart';
 import 'package:rivibe/models/music_models.dart';
 import 'package:rivibe/screens/home_screen.dart';
 import 'package:rivibe/screens/settings_screen.dart';
+import 'package:rivibe/services/account_db.dart';
 import 'package:rivibe/services/history_storage.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
 import 'package:rivibe/services/storage_service.dart';
 import 'package:rivibe/state/app_providers.dart';
+import 'package:rivibe/state/library_provider.dart';
 import 'package:rivibe/state/overlay_provider.dart';
 import 'package:rivibe/state/player_provider.dart';
 import 'package:rivibe/state/settings_provider.dart';
@@ -161,6 +163,88 @@ class _WidgetFakeBridge implements NativeAudioBridge {
     int limit = 40,
   }) async =>
       const RemotePlaylistDetail();
+
+  bool localPermission = false;
+  List<Track> scannedLocalTracks = const [];
+  final List<CachedAudioEntry> offlineCachedEntries = [];
+
+  @override
+  Future<bool> hasLocalAudioPermission() async => localPermission;
+
+  @override
+  Future<bool> requestLocalAudioPermission() async {
+    localPermission = true;
+    return true;
+  }
+
+  @override
+  Future<List<Track>> scanLocalAudio({int limit = 500}) async => scannedLocalTracks;
+
+  @override
+  Future<void> cacheTrackForOffline(
+    Track track, {
+    required int playCount,
+    required int maxCacheMb,
+    bool pinned = false,
+  }) async {
+    if (!offlineCachedEntries.any((e) => e.trackId == track.id)) {
+      offlineCachedEntries.add(
+        CachedAudioEntry(
+          trackId: track.id,
+          youtubeVideoId: track.youtubeVideoId ?? '',
+          title: track.title,
+          artist: track.artist,
+          album: track.album,
+          artworkUrl: track.artworkUrl,
+          durationSec: track.durationSec,
+          playCount: playCount,
+          lastPlayedMs: DateTime.now().millisecondsSinceEpoch,
+          byteSize: 4 * 1024 * 1024,
+          pinned: pinned,
+          localUri: 'file:///cache/${track.id}.m4a',
+        ),
+      );
+    }
+  }
+
+  @override
+  Future<({int totalBytes, List<CachedAudioEntry> entries})> getOfflineCacheSummary() async {
+    final total = offlineCachedEntries.fold<int>(0, (s, e) => s + e.byteSize);
+    return (totalBytes: total, entries: List<CachedAudioEntry>.from(offlineCachedEntries));
+  }
+
+  @override
+  Future<bool> removeCachedTrack(String trackId) async {
+    offlineCachedEntries.removeWhere((e) => e.trackId == trackId);
+    return true;
+  }
+
+  @override
+  Future<bool> setCachedTrackPinned(String trackId, bool pinned) async {
+    final idx = offlineCachedEntries.indexWhere((e) => e.trackId == trackId);
+    if (idx < 0) return false;
+    final old = offlineCachedEntries[idx];
+    offlineCachedEntries[idx] = CachedAudioEntry(
+      trackId: old.trackId,
+      youtubeVideoId: old.youtubeVideoId,
+      title: old.title,
+      artist: old.artist,
+      album: old.album,
+      artworkUrl: old.artworkUrl,
+      durationSec: old.durationSec,
+      playCount: old.playCount,
+      lastPlayedMs: old.lastPlayedMs,
+      byteSize: old.byteSize,
+      pinned: pinned,
+      localUri: old.localUri,
+    );
+    return true;
+  }
+
+  @override
+  Future<void> clearOfflineAudioCache() async {
+    offlineCachedEntries.clear();
+  }
 }
 
 List<Track> _widgetCatalog() => const [
@@ -268,6 +352,7 @@ Future<ProviderContainer> _pumpRiVibeApp(
         nativeAudioBridgeProvider.overrideWithValue(fakeBridge),
         musicApiServiceProvider.overrideWithValue(_WidgetFakeApi(fakeBridge)),
         historyStorageProvider.overrideWithValue(historyStorage ?? HistoryStorage.inMemory()),
+        accountDbProvider.overrideWithValue(AccountDb.inMemory()),
       ],
       child: const RiVibeApp(),
     ),
@@ -319,11 +404,13 @@ void main() {
 
     final container = await _pumpRiVibeApp(tester, bridge);
 
-    expect(find.text('RiVibe'), findsOneWidget);
+    expect(find.byKey(const ValueKey('profile-avatar-btn')), findsOneWidget);
     expect(find.text('Home'), findsOneWidget);
     expect(find.text('Search'), findsOneWidget);
     expect(find.text('Library'), findsOneWidget);
-    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('History'), findsOneWidget);
+    expect(find.text('Stats'), findsOneWidget);
+    expect(find.text('Settings'), findsNothing);
 
     // Open full-screen Now Playing from the floating mini-player title
     await tester.tap(
@@ -524,13 +611,14 @@ void main() {
 
     await _pumpRiVibeApp(tester, bridge);
 
-    final titleRect = tester.getRect(find.text('RiVibe'));
-    // Header brand stays strictly below the 52px status/cutout inset without excessive padding
-    expect(titleRect.top, greaterThanOrEqualTo(52.0));
-    expect(titleRect.bottom, lessThanOrEqualTo(98.0));
+    final avatarRect = tester.getRect(find.byKey(const ValueKey('profile-avatar-btn')));
+    // Header avatar and inline mood pills stay strictly below the 52px status/cutout inset
+    expect(avatarRect.top, greaterThanOrEqualTo(52.0));
+    expect(avatarRect.bottom, lessThanOrEqualTo(98.0));
 
     final moodStripRect = tester.getRect(find.text('All').first);
-    expect(moodStripRect.top - titleRect.bottom, lessThanOrEqualTo(36.0));
+    expect(moodStripRect.top, greaterThanOrEqualTo(52.0));
+    expect((moodStripRect.center.dy - avatarRect.center.dy).abs(), lessThanOrEqualTo(6.0));
   });
 
   testWidgets('ArtworkImage downsamples thumbnails in memory and disables 160ms fade flash',
@@ -572,13 +660,16 @@ void main() {
 
     final container = await _pumpRiVibeApp(tester, bridge);
 
-    // Compact opaque bottom nav bar (no translucent bleed-through, <= 52dp above system inset)
-    final navMaterialFinder = find.byWidgetPredicate(
-      (w) => w is Material && w.color == const Color(0xFF0A0D14),
-    );
-    expect(navMaterialFinder, findsOneWidget);
-    final navRect = tester.getRect(navMaterialFinder);
+    // Compact transparent gradient 5-tab bottom nav bar (no top-right history/stats/gear icons, <= 52dp above system inset)
+    final navFinder = find.byKey(const ValueKey('bottom-nav-bar'));
+    expect(navFinder, findsOneWidget);
+    final navRect = tester.getRect(navFinder);
     expect(navRect.height - 24.0, lessThanOrEqualTo(52.0));
+    expect(find.byTooltip('Listening history'), findsNothing);
+    expect(find.byTooltip('Listening stats'), findsNothing);
+    expect(find.byIcon(Icons.settings_outlined), findsNothing);
+    expect(find.text('History'), findsOneWidget);
+    expect(find.text('Stats'), findsOneWidget);
 
     // Switch to Search tab
     await tester.tap(find.text('Search'));
@@ -624,6 +715,9 @@ void main() {
 
     final container = await _pumpRiVibeApp(tester, bridge);
 
+    await tester.tap(find.byKey(const ValueKey('profile-avatar-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
     await tester.tap(find.text('Settings'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 220));
@@ -841,8 +935,8 @@ void main() {
 
     final container = await _pumpRiVibeApp(tester, bridge, historyStorage: history);
 
-    // Top-bar shortcut navigates straight to Library -> History
-    await tester.tap(find.byTooltip('Listening history'));
+    // Bottom nav tab #4 navigates straight to History
+    await tester.tap(find.text('History'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
@@ -862,8 +956,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(container.read(playerProvider).currentTrack?.id, 'wt-1');
 
-    // Open Stats via top-bar shortcut & verify 1W vs All Time range toggle
-    await tester.tap(find.byTooltip('Listening stats'));
+    // Bottom nav tab #5 opens Stats & verifies 1W vs All Time range toggle
+    await tester.tap(find.text('Stats'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
 
@@ -953,5 +1047,159 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     expect(find.byTooltip('Minimize panel').hitTestable(), findsNothing);
+  });
+
+  testWidgets(
+      'Account avatar Sign Up -> save playlist/liked songs -> Sign Out -> Sign In auto-restores',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+
+    // Open Account & Settings sheet from top-left Avatar
+    await tester.tap(find.byKey(const ValueKey('profile-avatar-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    await tester.tap(find.text('Create Account'));
+    await tester.pump();
+
+    await tester.enterText(find.byKey(const ValueKey('auth-name-field')), 'Sameer');
+    await tester.enterText(find.byKey(const ValueKey('auth-email-field')), 'sameer@rivibe.app');
+    await tester.enterText(find.byKey(const ValueKey('auth-password-field')), 'secret123');
+    await tester.tap(find.byKey(const ValueKey('auth-submit-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('Sameer'), findsWidgets);
+    expect(find.text('Synced'), findsOneWidget);
+
+    // Close modal sheet
+    await tester.tapAt(const Offset(200, 40));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    // Avatar now reflects logged-in user initial 'S'
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('profile-avatar-btn')),
+        matching: find.text('S'),
+      ),
+      findsOneWidget,
+    );
+
+    // Create playlist & like track while signed in
+    final lib = container.read(libraryProvider.notifier);
+    final created = lib.createPlaylist('Late Night Road', initialTrack: _widgetCatalog().first);
+    lib.toggleLike(_widgetCatalog()[1]);
+    await tester.pump(const Duration(milliseconds: 650));
+
+    // Sign out -> verify clean guest library
+    await tester.tap(find.byKey(const ValueKey('profile-avatar-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.tap(find.text('Sign Out'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(
+      container.read(libraryProvider).playlists.any((p) => p.id == created.id),
+      isFalse,
+    );
+    expect(container.read(libraryProvider).tasteProfile.likedTrackIds, isEmpty);
+
+    // Log back in -> saved playlist & liked song automatically restore
+    await tester.enterText(find.byKey(const ValueKey('auth-email-field')), 'sameer@rivibe.app');
+    await tester.enterText(find.byKey(const ValueKey('auth-password-field')), 'secret123');
+    await tester.tap(find.byKey(const ValueKey('auth-submit-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(
+      container.read(libraryProvider).playlists.any((p) => p.name == 'Late Night Road'),
+      isTrue,
+    );
+    expect(
+      container.read(libraryProvider).tasteProfile.likedTrackIds,
+      contains(_widgetCatalog()[1].id),
+    );
+  });
+
+  testWidgets('Library renders Local Music scanner & Smart Offline Cached section with pin/remove',
+      (tester) async {
+    final bridge = _WidgetFakeBridge()
+      ..scannedLocalTracks = [
+        const Track(
+          id: 'local-77',
+          title: 'Local Acoustic Demo',
+          artist: 'Device Artist',
+          album: 'My Phone',
+          artworkUrl: '',
+          audioUrl: 'content://media/external/audio/media/77',
+          streamType: StreamType.full,
+          durationSec: 185,
+          genres: ['Local'],
+          moods: ['for-you'],
+          source: MusicProviderId.local,
+        ),
+      ]
+      ..offlineCachedEntries.add(
+        const CachedAudioEntry(
+          trackId: 'wt-1',
+          youtubeVideoId: '',
+          title: 'Rakhlo Tum Chupaake',
+          artist: 'Arpit Bala, Adil',
+          album: 'Keychain Laalu',
+          artworkUrl: '',
+          durationSec: 205,
+          playCount: 4,
+          lastPlayedMs: 1700000000000,
+          byteSize: 4 * 1024 * 1024,
+          pinned: false,
+          localUri: 'file:///cache/wt-1.m4a',
+        ),
+      );
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await _pumpRiVibeApp(tester, bridge);
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+
+    // Local tab: scan & show device song
+    await tester.ensureVisible(find.text('Local (0)'));
+    await tester.tap(find.text('Local (0)'));
+    await tester.pump();
+    expect(find.text('Scan Local Music'), findsOneWidget);
+
+    await tester.tap(find.text('Scan Local Music'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Local Acoustic Demo'), findsOneWidget);
+
+    // Cached tab: show smart cached song with play count & pin/remove
+    await tester.ensureVisible(find.text('Cached (1)'));
+    await tester.tap(find.text('Cached (1)'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+
+    expect(find.text('Smart Offline Cache'), findsOneWidget);
+    expect(find.textContaining('4 plays • 4.0 MB'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Pin offline'));
+    await tester.pump();
+    expect(bridge.offlineCachedEntries.first.pinned, isTrue);
+
+    await tester.tap(find.byTooltip('Remove from cache'));
+    await tester.pump();
+    expect(bridge.offlineCachedEntries, isEmpty);
   });
 }

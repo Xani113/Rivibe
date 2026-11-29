@@ -57,6 +57,19 @@ public class MainActivity extends FlutterActivity {
     }
 
     @Override
+    public void onRequestPermissionsResult(
+            int requestCode,
+            @NonNull String[] permissions,
+            @NonNull int[] grantResults
+    ) {
+        if (audioBridge != null
+                && audioBridge.handleRequestPermissionsResult(requestCode, permissions, grantResults)) {
+            return;
+        }
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    }
+
+    @Override
     protected void onDestroy() {
         if (audioBridge != null) {
             audioBridge.dispose();

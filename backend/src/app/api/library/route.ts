@@ -5,6 +5,7 @@ import {
   getAppDb,
   listUserPlaylists,
   loadUserLibrarySnapshot,
+  replaceUserCustomPlaylists,
   saveUserLibrarySnapshot,
 } from '@/lib/db';
 import { SyncLibrarySchema } from '@/lib/validation';
@@ -57,5 +58,15 @@ export async function PUT(req: NextRequest) {
 
   const db = getAppDb();
   saveUserLibrarySnapshot(db, claims.userId, parsed.data);
+  if (parsed.data.playlists) {
+    replaceUserCustomPlaylists(
+      db,
+      claims.userId,
+      parsed.data.playlists.map((pl) => ({
+        ...pl,
+        createdAt: pl.createdAt ?? Date.now(),
+      })),
+    );
+  }
   return applyCorsHeaders(req, NextResponse.json({ ok: true }));
 }

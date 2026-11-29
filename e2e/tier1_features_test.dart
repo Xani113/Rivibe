@@ -145,7 +145,7 @@ void main() {
       final toggled = await toggleSettingControl(tester, 'Skip Silence');
       expect(toggled, isTrue);
       expect(tester.takeException(), isNull);
-      expect(handle.container.read(overlayProvider).activeTab, AppTab.settings);
+      expect(handle.container.read(overlayProvider).settingsOpen, isTrue);
     });
   });
 

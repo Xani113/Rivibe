@@ -1,8 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../services/account_db.dart';
+import '../services/auth_sync_service.dart';
 import '../services/history_storage.dart';
 import '../services/music_apis.dart';
 import '../services/native_audio_bridge.dart';
 import '../services/storage_service.dart';
+import 'library_provider.dart';
 
 final storageServiceProvider = Provider<StorageService>((ref) {
   throw UnimplementedError('storageServiceProvider must be overridden in ProviderScope');
@@ -19,6 +22,12 @@ final musicApiServiceProvider = Provider<MusicApiService>((ref) {
 
 final historyStorageProvider = Provider<HistoryStorage>((ref) => HistoryStorage());
 
+final accountDbProvider = Provider<AccountDb>((ref) => AccountDb());
+
+final authSyncServiceProvider = Provider<AuthSyncService>((ref) {
+  return AuthSyncService(ref.read(accountDbProvider));
+});
+
 class HistoryRevisionNotifier extends Notifier<int> {
   @override
   int build() => 0;
@@ -28,3 +37,13 @@ class HistoryRevisionNotifier extends Notifier<int> {
 
 final historyRevisionProvider =
     NotifierProvider<HistoryRevisionNotifier, int>(HistoryRevisionNotifier.new);
+
+final historyEntriesProvider = FutureProvider<List<PlayHistoryEntry>>((ref) async {
+  ref.watch(historyRevisionProvider);
+  final storage = ref.read(historyStorageProvider);
+  final recentTracks = ref.read(libraryProvider).recentTracks;
+  if (recentTracks.isNotEmpty) {
+    await storage.migrateFromRecentTracks(recentTracks);
+  }
+  return storage.fetchAll(limit: 500);
+});

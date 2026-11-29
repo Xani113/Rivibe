@@ -30,6 +30,7 @@ class OverlayState {
     this.activeTab = AppTab.home,
     this.activePlaylistId,
     this.librarySubTab = 'playlists',
+    this.settingsOpen = false,
     this.nowPlayingOpen = false,
     this.nowPlayingTab = 'queue',
     this.nowPlayingExpanded = false,
@@ -41,7 +42,8 @@ class OverlayState {
 
   final AppTab activeTab;
   final String? activePlaylistId;
-  final String librarySubTab; // 'playlists' | 'liked' | 'history' | 'stats'
+  final String librarySubTab; // 'playlists' | 'liked' | 'local' | 'cached'
+  final bool settingsOpen;
   final bool nowPlayingOpen;
   final String nowPlayingTab; // 'queue' | 'lyrics'
   final bool nowPlayingExpanded;
@@ -55,6 +57,7 @@ class OverlayState {
     String? activePlaylistId,
     bool clearActivePlaylistId = false,
     String? librarySubTab,
+    bool? settingsOpen,
     bool? nowPlayingOpen,
     String? nowPlayingTab,
     bool? nowPlayingExpanded,
@@ -72,6 +75,7 @@ class OverlayState {
       activePlaylistId:
           clearActivePlaylistId ? null : (activePlaylistId ?? this.activePlaylistId),
       librarySubTab: librarySubTab ?? this.librarySubTab,
+      settingsOpen: settingsOpen ?? this.settingsOpen,
       nowPlayingOpen: nowPlayingOpen ?? this.nowPlayingOpen,
       nowPlayingTab: nowPlayingTab ?? this.nowPlayingTab,
       nowPlayingExpanded: nowPlayingExpanded ?? this.nowPlayingExpanded,
@@ -91,15 +95,40 @@ class OverlayNotifier extends Notifier<OverlayState> {
   OverlayState build() => const OverlayState();
 
   void selectTab(AppTab tab) {
-    state = state.copyWith(activeTab: tab, clearActivePlaylistId: true);
+    state = state.copyWith(
+      activeTab: tab,
+      clearActivePlaylistId: true,
+      settingsOpen: false,
+    );
   }
 
   void selectLibrarySubTab(String subTab) {
+    if (subTab == 'history') {
+      selectTab(AppTab.history);
+      return;
+    }
+    if (subTab == 'stats') {
+      selectTab(AppTab.stats);
+      return;
+    }
     state = state.copyWith(
       activeTab: AppTab.library,
       librarySubTab: subTab,
       clearActivePlaylistId: true,
+      settingsOpen: false,
     );
+  }
+
+  void openSettings() {
+    state = state.copyWith(
+      settingsOpen: true,
+      clearActiveCategory: true,
+      clearActiveRemotePlaylist: true,
+    );
+  }
+
+  void closeSettings() {
+    state = state.copyWith(settingsOpen: false);
   }
 
   void selectPlaylist(String? playlistId) {

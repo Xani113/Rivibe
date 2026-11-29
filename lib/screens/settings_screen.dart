@@ -8,6 +8,7 @@ import '../core/theme.dart';
 import '../models/music_models.dart';
 import '../state/app_providers.dart';
 import '../state/library_provider.dart';
+import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../state/settings_provider.dart';
 
@@ -252,6 +253,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final settings = ref.watch(settingsProvider);
     final vault = ref.watch(libraryProvider.select((s) => s.apiVault));
+    final cachedTotalBytes = ref.watch(libraryProvider.select((s) => s.cachedTotalBytes));
+    final cachedCount = ref.watch(libraryProvider.select((s) => s.cachedEntries.length));
     final settingsNotifier = ref.read(settingsProvider.notifier);
     final libraryNotifier = ref.read(libraryProvider.notifier);
     final playerNotifier = ref.read(playerProvider.notifier);
@@ -261,11 +264,25 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final imgCache = PaintingBinding.instance.imageCache;
     final totalCacheBytes = imgCache.currentSizeBytes + _diskCacheBytes;
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(16, 6, 16, 122 + keyboardInset),
-      children: [
-        const Text('Settings', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
-        const SizedBox(height: 14),
+    return Material(
+      color: RiVibeColors.bgCanvas,
+      child: ListView(
+        padding: EdgeInsets.fromLTRB(16, 6, 16, 122 + keyboardInset),
+        children: [
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Close settings',
+                onPressed: ref.read(overlayProvider.notifier).closeSettings,
+                icon: const Icon(Icons.arrow_back_rounded, size: 22),
+                visualDensity: VisualDensity.compact,
+                padding: EdgeInsets.zero,
+              ),
+              const SizedBox(width: 6),
+              const Text('Settings', style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700)),
+            ],
+          ),
+          const SizedBox(height: 14),
 
         // 1. Audio & Playback
         const _SectionHeader(title: 'AUDIO & PLAYBACK', icon: Icons.graphic_eq_rounded),
@@ -501,6 +518,65 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onChanged: settingsNotifier.setPauseListenHistory,
             ),
             const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SwitchSettingRow(
+              title: 'Auto-Cache Most Played Songs',
+              subtitle: 'Store your most listened songs on device for offline playback',
+              value: settings.autoCacheMostPlayed,
+              onChanged: settingsNotifier.setAutoCacheMostPlayed,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Offline Cache Rules',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '$cachedCount songs • ${_formatBytes(cachedTotalBytes)} / ${settings.maxOfflineCacheMb} MB',
+                        style: const TextStyle(fontSize: 11.5, color: RiVibeColors.accentBright),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      const Text('After plays:', style: TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary)),
+                      for (final plays in [2, 3, 5])
+                        ChoiceChip(
+                          label: Text('$plays+', style: const TextStyle(fontSize: 11.5)),
+                          selected: settings.autoCacheMinPlays == plays,
+                          selectedColor: RiVibeColors.accent,
+                          onSelected: (_) => settingsNotifier.setAutoCacheMinPlays(plays),
+                        ),
+                      const SizedBox(width: 6),
+                      const Text('Cap:', style: TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary)),
+                      for (final cap in [250, 500, 1024])
+                        ChoiceChip(
+                          label: Text(cap >= 1024 ? '1 GB' : '$cap MB', style: const TextStyle(fontSize: 11.5)),
+                          selected: settings.maxOfflineCacheMb == cap,
+                          selectedColor: RiVibeColors.accent,
+                          onSelected: (_) => settingsNotifier.setMaxOfflineCacheMb(cap),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
               child: Row(
@@ -684,6 +760,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           style: TextStyle(fontSize: 11.5, color: RiVibeColors.textMuted),
         ),
       ],
+      ),
     );
   }
 }

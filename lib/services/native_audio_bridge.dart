@@ -86,6 +86,19 @@ abstract class NativeAudioBridge {
     String browseId = '',
     int limit = 40,
   });
+  Future<bool> hasLocalAudioPermission();
+  Future<bool> requestLocalAudioPermission();
+  Future<List<Track>> scanLocalAudio({int limit = 500});
+  Future<void> cacheTrackForOffline(
+    Track track, {
+    required int playCount,
+    required int maxCacheMb,
+    bool pinned = false,
+  });
+  Future<({int totalBytes, List<CachedAudioEntry> entries})> getOfflineCacheSummary();
+  Future<bool> removeCachedTrack(String trackId);
+  Future<bool> setCachedTrackPinned(String trackId, bool pinned);
+  Future<void> clearOfflineAudioCache();
 }
 
 Set<String> _inferMoods(String seed) {
@@ -486,5 +499,127 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
     } catch (_) {
       return const RemotePlaylistDetail();
     }
+  }
+
+  @override
+  Future<bool> hasLocalAudioPermission() async {
+    try {
+      return await _channel.invokeMethod<bool>('hasLocalAudioPermission') == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> requestLocalAudioPermission() async {
+    try {
+      return await _channel.invokeMethod<bool>('requestLocalAudioPermission') == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<List<Track>> scanLocalAudio({int limit = 500}) async {
+    try {
+      final res = await _channel.invokeMapMethod<dynamic, dynamic>('scanLocalAudio', {
+        'limit': limit,
+      });
+      final raw = res?['tracks'] as List<dynamic>? ?? const [];
+      return raw
+          .whereType<Map<dynamic, dynamic>>()
+          .map((dto) {
+            final title = (dto['title'] ?? 'Unknown Track').toString().trim();
+            final artist = (dto['artist'] ?? 'Local Audio').toString().trim();
+            final album = (dto['album'] ?? 'On This Device').toString().trim();
+            final dur = (dto['durationSec'] as num?)?.round() ?? 180;
+            return Track(
+              id: (dto['id'] ?? '').toString(),
+              title: title.isEmpty ? 'Unknown Track' : title,
+              artist: artist.isEmpty ? 'Local Audio' : artist,
+              album: album.isEmpty ? 'On This Device' : album,
+              artworkUrl: (dto['artworkUrl'] ?? '').toString(),
+              audioUrl: (dto['audioUrl'] ?? '').toString(),
+              streamType: StreamType.full,
+              durationSec: dur > 0 ? dur : 180,
+              genres: const ['Local'],
+              moods: const ['for-you'],
+              source: MusicProviderId.local,
+            );
+          })
+          .where((t) => t.id.isNotEmpty && (t.audioUrl?.isNotEmpty ?? false))
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<void> cacheTrackForOffline(
+    Track track, {
+    required int playCount,
+    required int maxCacheMb,
+    bool pinned = false,
+  }) async {
+    try {
+      await _channel.invokeMethod<void>('cacheTrackForOffline', {
+        'trackId': track.id,
+        'youtubeVideoId': track.youtubeVideoId ?? '',
+        'audioUrl': track.audioUrl ?? '',
+        'title': track.title,
+        'artist': track.artist,
+        'album': track.album,
+        'artworkUrl': track.artworkUrl,
+        'durationSec': track.durationSec,
+        'playCount': playCount,
+        'maxCacheMb': maxCacheMb,
+        'pinned': pinned,
+      });
+    } catch (_) {}
+  }
+
+  @override
+  Future<({int totalBytes, List<CachedAudioEntry> entries})> getOfflineCacheSummary() async {
+    try {
+      final res = await _channel.invokeMapMethod<dynamic, dynamic>('getOfflineCacheSummary');
+      final totalBytes = (res?['totalBytes'] as num?)?.toInt() ?? 0;
+      final rawTracks = res?['tracks'] as List<dynamic>? ?? const [];
+      final entries = rawTracks
+          .whereType<Map<dynamic, dynamic>>()
+          .map(CachedAudioEntry.fromMap)
+          .where((e) => e.trackId.isNotEmpty)
+          .toList(growable: false);
+      return (totalBytes: totalBytes, entries: entries);
+    } catch (_) {
+      return (totalBytes: 0, entries: const <CachedAudioEntry>[]);
+    }
+  }
+
+  @override
+  Future<bool> removeCachedTrack(String trackId) async {
+    try {
+      return await _channel.invokeMethod<bool>('removeCachedTrack', {'trackId': trackId}) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> setCachedTrackPinned(String trackId, bool pinned) async {
+    try {
+      return await _channel.invokeMethod<bool>('setCachedTrackPinned', {
+        'trackId': trackId,
+        'pinned': pinned,
+      }) == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> clearOfflineAudioCache() async {
+    try {
+      await _channel.invokeMethod<void>('clearOfflineAudioCache');
+    } catch (_) {}
   }
 }

@@ -261,3 +261,40 @@ export function deleteCloudPlaylist(db: DatabaseSync, userId: string, playlistId
   const res = db.prepare('DELETE FROM playlists WHERE id = ? AND user_id = ?').run(playlistId, userId);
   return Number(res.changes) > 0;
 }
+
+export function replaceUserCustomPlaylists(
+  db: DatabaseSync,
+  userId: string,
+  playlists: CloudPlaylist[],
+): void {
+  const insertPlaylist = db.prepare(
+    'INSERT INTO playlists (id, user_id, name, description, cover_url, is_system, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+  );
+  const insertTrack = db.prepare(
+    'INSERT OR IGNORE INTO playlist_tracks (playlist_id, position, track_id, track_json) VALUES (?, ?, ?, ?)',
+  );
+
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM playlists WHERE user_id = ? AND is_system = 0').run(userId);
+    for (const pl of playlists) {
+      if (pl.isSystem || pl.id === 'pl-liked') continue;
+      const coverUrl = pl.coverUrl || pl.tracks[0]?.artworkUrl || '';
+      insertPlaylist.run(
+        pl.id,
+        userId,
+        pl.name.trim(),
+        (pl.description ?? '').trim(),
+        coverUrl,
+        pl.createdAt || Date.now(),
+      );
+      pl.tracks.forEach((track, idx) => {
+        insertTrack.run(pl.id, idx, track.id, JSON.stringify(track));
+      });
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}

@@ -105,6 +105,15 @@ class SettingsNotifier extends Notifier<PlayerSettings> {
   void setPauseListenHistory(bool enabled) =>
       _applyUpdate(state.copyWith(pauseListenHistory: enabled));
 
+  void setAutoCacheMostPlayed(bool enabled) =>
+      _applyUpdate(state.copyWith(autoCacheMostPlayed: enabled));
+
+  void setAutoCacheMinPlays(int minPlays) =>
+      _applyUpdate(state.copyWith(autoCacheMinPlays: minPlays));
+
+  void setMaxOfflineCacheMb(int maxMb) =>
+      _applyUpdate(state.copyWith(maxOfflineCacheMb: maxMb));
+
   void reloadFromStorage() {
     final reloaded = _storage.loadPlayerSettings();
     final changed = reloaded != state;

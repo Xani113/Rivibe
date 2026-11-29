@@ -2,11 +2,11 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 
-enum MusicProviderId { itunes, audius, youtube, lyricsovh, seed }
+enum MusicProviderId { itunes, audius, youtube, lyricsovh, seed, local }
 
 enum StreamType { full, preview, youtube, none }
 
-enum AppTab { home, search, library, settings }
+enum AppTab { home, search, library, history, stats }
 
 enum RepeatMode { off, all, one }
 
@@ -523,6 +523,9 @@ class PlayerSettings {
     this.contentCountry = 'AUTO',
     this.hideExplicit = false,
     this.pauseListenHistory = false,
+    this.autoCacheMostPlayed = true,
+    this.autoCacheMinPlays = 2,
+    this.maxOfflineCacheMb = 500,
   });
 
   final int version;
@@ -539,6 +542,13 @@ class PlayerSettings {
   final String contentCountry;
   final bool hideExplicit;
   final bool pauseListenHistory;
+  final bool autoCacheMostPlayed;
+  final int autoCacheMinPlays;
+  final int maxOfflineCacheMb;
+
+  static int clampAutoCacheMinPlays(int value) => value.clamp(1, 10);
+
+  static int clampMaxOfflineCacheMb(int value) => value.clamp(100, 4096);
 
   double get pitchRatio => math.pow(2.0, pitchSemitones / 12.0).toDouble();
 
@@ -577,6 +587,9 @@ class PlayerSettings {
     String? contentCountry,
     bool? hideExplicit,
     bool? pauseListenHistory,
+    bool? autoCacheMostPlayed,
+    int? autoCacheMinPlays,
+    int? maxOfflineCacheMb,
   }) {
     return PlayerSettings(
       version: version,
@@ -604,6 +617,13 @@ class PlayerSettings {
           : this.contentCountry,
       hideExplicit: hideExplicit ?? this.hideExplicit,
       pauseListenHistory: pauseListenHistory ?? this.pauseListenHistory,
+      autoCacheMostPlayed: autoCacheMostPlayed ?? this.autoCacheMostPlayed,
+      autoCacheMinPlays: autoCacheMinPlays != null
+          ? clampAutoCacheMinPlays(autoCacheMinPlays)
+          : this.autoCacheMinPlays,
+      maxOfflineCacheMb: maxOfflineCacheMb != null
+          ? clampMaxOfflineCacheMb(maxOfflineCacheMb)
+          : this.maxOfflineCacheMb,
     );
   }
 
@@ -622,6 +642,9 @@ class PlayerSettings {
     'contentCountry': contentCountry,
     'hideExplicit': hideExplicit,
     'pauseListenHistory': pauseListenHistory,
+    'autoCacheMostPlayed': autoCacheMostPlayed,
+    'autoCacheMinPlays': autoCacheMinPlays,
+    'maxOfflineCacheMb': maxOfflineCacheMb,
   };
 
   static int _safeIntRound(dynamic raw, int fallback) {
@@ -680,6 +703,15 @@ class PlayerSettings {
       pauseListenHistory: json['pauseListenHistory'] is bool
           ? json['pauseListenHistory'] as bool
           : false,
+      autoCacheMostPlayed: json['autoCacheMostPlayed'] is bool
+          ? json['autoCacheMostPlayed'] as bool
+          : true,
+      autoCacheMinPlays: clampAutoCacheMinPlays(
+        _safeIntRound(json['autoCacheMinPlays'], 2),
+      ),
+      maxOfflineCacheMb: clampMaxOfflineCacheMb(
+        _safeIntRound(json['maxOfflineCacheMb'], 500),
+      ),
     );
   }
 
@@ -700,7 +732,10 @@ class PlayerSettings {
         other.lyricsFontScale == lyricsFontScale &&
         other.contentCountry == contentCountry &&
         other.hideExplicit == hideExplicit &&
-        other.pauseListenHistory == pauseListenHistory;
+        other.pauseListenHistory == pauseListenHistory &&
+        other.autoCacheMostPlayed == autoCacheMostPlayed &&
+        other.autoCacheMinPlays == autoCacheMinPlays &&
+        other.maxOfflineCacheMb == maxOfflineCacheMb;
   }
 
   @override
@@ -719,7 +754,71 @@ class PlayerSettings {
     contentCountry,
     hideExplicit,
     pauseListenHistory,
+    autoCacheMostPlayed,
+    autoCacheMinPlays,
+    maxOfflineCacheMb,
   );
+}
+
+@immutable
+class CachedAudioEntry {
+  const CachedAudioEntry({
+    required this.trackId,
+    required this.youtubeVideoId,
+    required this.title,
+    required this.artist,
+    required this.album,
+    required this.artworkUrl,
+    required this.durationSec,
+    required this.playCount,
+    required this.lastPlayedMs,
+    required this.byteSize,
+    required this.pinned,
+    required this.localUri,
+  });
+
+  final String trackId;
+  final String youtubeVideoId;
+  final String title;
+  final String artist;
+  final String album;
+  final String artworkUrl;
+  final int durationSec;
+  final int playCount;
+  final int lastPlayedMs;
+  final int byteSize;
+  final bool pinned;
+  final String localUri;
+
+  Track toTrack() => Track(
+        id: trackId,
+        title: title,
+        artist: artist,
+        album: album,
+        artworkUrl: artworkUrl,
+        audioUrl: localUri.isNotEmpty ? localUri : null,
+        youtubeVideoId: youtubeVideoId.isNotEmpty ? youtubeVideoId : null,
+        streamType: StreamType.full,
+        durationSec: durationSec > 0 ? durationSec : 180,
+        genres: const ['Cached'],
+        moods: const ['for-you'],
+        source: youtubeVideoId.isNotEmpty ? MusicProviderId.youtube : MusicProviderId.audius,
+      );
+
+  factory CachedAudioEntry.fromMap(Map<dynamic, dynamic> map) => CachedAudioEntry(
+        trackId: (map['trackId'] ?? '').toString(),
+        youtubeVideoId: (map['youtubeVideoId'] ?? '').toString(),
+        title: (map['title'] ?? 'Track').toString(),
+        artist: (map['artist'] ?? 'Unknown Artist').toString(),
+        album: (map['album'] ?? '').toString(),
+        artworkUrl: (map['artworkUrl'] ?? '').toString(),
+        durationSec: (map['durationSec'] as num?)?.toInt() ?? 180,
+        playCount: (map['playCount'] as num?)?.toInt() ?? 1,
+        lastPlayedMs: (map['lastPlayedMs'] as num?)?.toInt() ?? 0,
+        byteSize: (map['byteSize'] as num?)?.toInt() ?? 0,
+        pinned: map['pinned'] == true,
+        localUri: (map['localUri'] ?? '').toString(),
+      );
 }
 
 @immutable
@@ -912,4 +1011,66 @@ class RemotePlaylistDetail {
   final String subtitle;
   final String artworkUrl;
   final List<Track> tracks;
+}
+
+@immutable
+class UserAccount {
+  const UserAccount({
+    required this.id,
+    required this.email,
+    required this.displayName,
+    required this.createdAtMs,
+    this.lastSyncedAtMs,
+    this.remoteToken,
+  });
+
+  final String id;
+  final String email;
+  final String displayName;
+  final int createdAtMs;
+  final int? lastSyncedAtMs;
+  final String? remoteToken;
+
+  String get initial {
+    final trimmed = displayName.trim();
+    if (trimmed.isNotEmpty) return trimmed.substring(0, 1).toUpperCase();
+    final e = email.trim();
+    return e.isNotEmpty ? e.substring(0, 1).toUpperCase() : 'R';
+  }
+
+  UserAccount copyWith({
+    String? id,
+    String? email,
+    String? displayName,
+    int? createdAtMs,
+    int? lastSyncedAtMs,
+    String? remoteToken,
+  }) {
+    return UserAccount(
+      id: id ?? this.id,
+      email: email ?? this.email,
+      displayName: displayName ?? this.displayName,
+      createdAtMs: createdAtMs ?? this.createdAtMs,
+      lastSyncedAtMs: lastSyncedAtMs ?? this.lastSyncedAtMs,
+      remoteToken: remoteToken ?? this.remoteToken,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'email': email,
+        'displayName': displayName,
+        'createdAtMs': createdAtMs,
+        if (lastSyncedAtMs != null) 'lastSyncedAtMs': lastSyncedAtMs,
+        if (remoteToken != null) 'remoteToken': remoteToken,
+      };
+
+  factory UserAccount.fromJson(Map<String, dynamic> json) => UserAccount(
+        id: json['id']?.toString() ?? '',
+        email: json['email']?.toString() ?? '',
+        displayName: json['displayName']?.toString() ?? 'Listener',
+        createdAtMs: (json['createdAtMs'] as num?)?.toInt() ?? 0,
+        lastSyncedAtMs: (json['lastSyncedAtMs'] as num?)?.toInt(),
+        remoteToken: json['remoteToken']?.toString(),
+      );
 }

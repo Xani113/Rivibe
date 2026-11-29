@@ -4,13 +4,18 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/theme.dart';
 import 'models/music_models.dart';
+import 'screens/history_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/library_screen.dart';
 import 'screens/search_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/stats_screen.dart';
 import 'state/app_providers.dart';
+import 'state/auth_provider.dart';
+import 'state/library_provider.dart';
 import 'state/overlay_provider.dart';
 import 'state/player_provider.dart';
+import 'widgets/account_auth_sheet.dart';
 import 'widgets/artist_info_modal.dart';
 import 'widgets/category_browse_sheet.dart';
 import 'widgets/now_playing_sheet.dart';
@@ -90,9 +95,13 @@ class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
       return;
     }
 
-    // Layer 4: Focused search keyboard/input
+    // Layer 4: Focused search keyboard/input or open Settings
     if (_searchFocusNode.hasFocus) {
       _searchFocusNode.unfocus();
+      return;
+    }
+    if (overlay.settingsOpen) {
+      overlayNotifier.closeSettings();
       return;
     }
 
@@ -140,16 +149,7 @@ class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
             // Base App Content Column: Adaptive Safe Top Bar + Lazy Preserved Tabs
             Column(
               children: [
-                _ObsidianTopBar(
-                  onSearchPressed: () {
-                    _selectTab(AppTab.search);
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      if (mounted) {
-                        _searchFocusNode.requestFocus();
-                      }
-                    });
-                  },
-                ),
+                const _ObsidianTopBar(),
                 Expanded(
                   child: Stack(
                     fit: StackFit.expand,
@@ -158,6 +158,7 @@ class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
                         searchFocusNode: _searchFocusNode,
                       ),
                       const _BrowseOverlayLayer(),
+                      const _SettingsOverlayLayer(),
                     ],
                   ),
                 ),
@@ -217,8 +218,11 @@ class _TabContentStackState extends ConsumerState<_TabContentStack> {
         _activatedTabs.contains(AppTab.library.index)
             ? const LibraryScreen()
             : const SizedBox.shrink(),
-        _activatedTabs.contains(AppTab.settings.index)
-            ? const SettingsScreen()
+        _activatedTabs.contains(AppTab.history.index)
+            ? const HistoryScreen()
+            : const SizedBox.shrink(),
+        _activatedTabs.contains(AppTab.stats.index)
+            ? const StatsScreen()
             : const SizedBox.shrink(),
       ],
     );
@@ -226,12 +230,30 @@ class _TabContentStackState extends ConsumerState<_TabContentStack> {
 }
 
 class _ObsidianTopBar extends ConsumerWidget {
-  const _ObsidianTopBar({required this.onSearchPressed});
-  final VoidCallback onSearchPressed;
+  const _ObsidianTopBar();
+
+  static const _homeMoods = [
+    MoodId.all,
+    MoodId.chill,
+    MoodId.focus,
+    MoodId.lateNight,
+    MoodId.workout,
+    MoodId.indie,
+    MoodId.jazz,
+  ];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final activeTab = ref.watch(overlayProvider.select((s) => s.activeTab));
+    final settingsOpen = ref.watch(overlayProvider.select((s) => s.settingsOpen));
+    final browseOpen = ref.watch(
+      overlayProvider.select(
+        (s) => s.activeCategory != null || s.activeRemotePlaylist != null,
+      ),
+    );
+    final activeMood = ref.watch(libraryProvider.select((s) => s.activeMood));
+    final authUser = ref.watch(authProvider.select((s) => s.user));
+    final showHomePills = activeTab == AppTab.home && !settingsOpen && !browseOpen;
 
     return RepaintBoundary(
       child: DecoratedBox(
@@ -245,88 +267,133 @@ class _ObsidianTopBar extends ConsumerWidget {
           top: true,
           bottom: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 2, 12, 6),
+            padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
             child: Row(
               children: [
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.asset(
-                    'assets/images/rivibe-logo.png',
-                    width: 28,
-                    height: 28,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, _, _) => Container(
-                      width: 28,
-                      height: 28,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: const Text(
-                        'R',
-                        style: TextStyle(
-                          color: Colors.black,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 16,
+                Semantics(
+                  button: true,
+                  label: 'Open profile and settings',
+                  child: InkWell(
+                    key: const ValueKey('profile-avatar-btn'),
+                    onTap: () => showAccountAuthSheet(context),
+                    borderRadius: BorderRadius.circular(999),
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        Container(
+                          width: 34,
+                          height: 34,
+                          alignment: Alignment.center,
+                          decoration: const BoxDecoration(
+                            color: Color(0xFFC5A3E0),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Text(
+                            authUser?.initial ?? 'R',
+                            style: const TextStyle(
+                              color: Color(0xFF0A0D14),
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                            ),
+                          ),
                         ),
-                      ),
+                        if (authUser != null)
+                          Positioned(
+                            right: -1,
+                            bottom: -1,
+                            child: Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF93E8AE),
+                                shape: BoxShape.circle,
+                                border: Border.all(color: const Color(0xFF090B10), width: 1.5),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
                 const SizedBox(width: 10),
-                Text(
-                  'RiVibe',
-                  style: brandCursiveStyle(fontSize: 24),
-                ),
-                const Spacer(),
-                IconButton(
-                  tooltip: 'Listening history',
-                  onPressed: () =>
-                      ref.read(overlayProvider.notifier).selectLibrarySubTab('history'),
-                  style: IconButton.styleFrom(
-                    backgroundColor: Colors.white.withValues(alpha: 0.06),
-                    minimumSize: const Size(36, 36),
-                    padding: EdgeInsets.zero,
-                  ),
-                  icon: const Icon(
-                    Icons.history_rounded,
-                    size: 19,
-                    color: RiVibeColors.textSecondary,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                IconButton(
-                  tooltip: 'Listening stats',
-                  onPressed: () =>
-                      ref.read(overlayProvider.notifier).selectLibrarySubTab('stats'),
-                  style: IconButton.styleFrom(
-                    backgroundColor: Colors.white.withValues(alpha: 0.06),
-                    minimumSize: const Size(36, 36),
-                    padding: EdgeInsets.zero,
-                  ),
-                  icon: const Icon(
-                    Icons.insights_rounded,
-                    size: 19,
-                    color: RiVibeColors.textSecondary,
-                  ),
-                ),
-                if (activeTab != AppTab.search) ...[
-                  const SizedBox(width: 6),
-                  IconButton(
-                    tooltip: 'Quick search',
-                    onPressed: onSearchPressed,
-                    style: IconButton.styleFrom(
-                      backgroundColor: Colors.white.withValues(alpha: 0.06),
-                      minimumSize: const Size(36, 36),
-                      padding: EdgeInsets.zero,
+                if (showHomePills)
+                  Expanded(
+                    child: SizedBox(
+                      height: 34,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: _homeMoods.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (_, idx) {
+                          final mood = _homeMoods[idx];
+                          final active = activeMood == mood;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () =>
+                                ref.read(libraryProvider.notifier).setActiveMood(mood),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 15,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: active
+                                    ? RiVibeColors.accent
+                                    : const Color(0xFF121620),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: active
+                                      ? const Color(0xFF8D70FF)
+                                      : RiVibeColors.borderSubtle,
+                                ),
+                              ),
+                              alignment: Alignment.center,
+                              child: Text(
+                                mood.label,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: active
+                                      ? Colors.white
+                                      : RiVibeColors.textSecondary,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     ),
-                    icon: const Icon(
-                      Icons.search_rounded,
-                      size: 20,
-                      color: RiVibeColors.textSecondary,
+                  )
+                else ...[
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image.asset(
+                      'assets/images/rivibe-logo.png',
+                      width: 26,
+                      height: 26,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Container(
+                        width: 26,
+                        height: 26,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'R',
+                          style: TextStyle(
+                            color: Colors.black,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
+                  Text('RiVibe', style: brandCursiveStyle(fontSize: 22)),
                 ],
               ],
             ),
@@ -397,6 +464,17 @@ class _BrowseOverlayLayer extends ConsumerWidget {
         if (activeRemotePlaylist != null) RemotePlaylistSheet(summary: activeRemotePlaylist),
       ],
     );
+  }
+}
+
+class _SettingsOverlayLayer extends ConsumerWidget {
+  const _SettingsOverlayLayer();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settingsOpen = ref.watch(overlayProvider.select((s) => s.settingsOpen));
+    if (!settingsOpen) return const SizedBox.shrink();
+    return const SettingsScreen();
   }
 }
 
@@ -483,10 +561,16 @@ class _ObsidianBottomNav extends StatelessWidget {
       label: 'Library',
     ),
     (
-      tab: AppTab.settings,
-      icon: Icons.settings_outlined,
-      activeIcon: Icons.settings_rounded,
-      label: 'Settings',
+      tab: AppTab.history,
+      icon: Icons.history_rounded,
+      activeIcon: Icons.history_rounded,
+      label: 'History',
+    ),
+    (
+      tab: AppTab.stats,
+      icon: Icons.bar_chart_outlined,
+      activeIcon: Icons.bar_chart_rounded,
+      label: 'Stats',
     ),
   ];
 
@@ -496,20 +580,30 @@ class _ObsidianBottomNav extends StatelessWidget {
     final bottomInset = math.max(2.0, safeBottom - 4.0);
 
     return Material(
-      color: const Color(0xFF0A0D14),
+      type: MaterialType.transparency,
       child: Container(
+        key: const ValueKey('bottom-nav-bar'),
         decoration: const BoxDecoration(
-          border: Border(
-            top: BorderSide(color: RiVibeColors.borderSubtle),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: [0.0, 0.35, 1.0],
+            colors: [
+              Color(0x00090B10),
+              Color(0xB8090B10),
+              Color(0xEB090B10),
+            ],
           ),
         ),
-        padding: EdgeInsets.only(top: 4, bottom: bottomInset),
+        padding: EdgeInsets.only(top: 6, bottom: bottomInset),
         child: SizedBox(
           height: 46,
           child: Row(
             children: _items.map((item) {
               final selected = activeTab == item.tab;
-              final fg = selected ? RiVibeColors.accentBright : RiVibeColors.textMuted;
+              final fg = selected
+                  ? Colors.white
+                  : Colors.white.withValues(alpha: 0.65);
               return Expanded(
                 child: InkWell(
                   onTap: () => onSelect(item.tab),
@@ -517,20 +611,10 @@ class _ObsidianBottomNav extends StatelessWidget {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
-                        width: 42,
-                        height: 24,
-                        decoration: BoxDecoration(
-                          color: selected ? RiVibeColors.accentSoft : Colors.transparent,
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        alignment: Alignment.center,
-                        child: Icon(
-                          selected ? item.activeIcon : item.icon,
-                          size: 20,
-                          color: fg,
-                        ),
+                      Icon(
+                        selected ? item.activeIcon : item.icon,
+                        size: 22,
+                        color: fg,
                       ),
                       const SizedBox(height: 2),
                       Text(
@@ -539,7 +623,7 @@ class _ObsidianBottomNav extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 10.5,
-                          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                           color: fg,
                         ),
                       ),

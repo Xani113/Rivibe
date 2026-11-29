@@ -4,9 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/format_utils.dart';
 import '../engine/vibe_engine.dart';
 import '../models/music_models.dart';
+import '../services/account_db.dart';
 import '../services/music_apis.dart';
+import '../services/seed_catalog.dart';
 import '../services/storage_service.dart';
 import 'app_providers.dart';
+import 'auth_provider.dart';
 import 'settings_provider.dart';
 
 @immutable
@@ -30,6 +33,11 @@ class LibraryState {
     this.exploreCategories = const [],
     this.homeShelves = const [],
     this.isLoadingHomeShelves = false,
+    this.localTracks = const [],
+    this.hasLocalAudioPermission = false,
+    this.isScanningLocalAudio = false,
+    this.cachedEntries = const [],
+    this.cachedTotalBytes = 0,
   });
 
   final TasteProfile tasteProfile;
@@ -50,6 +58,11 @@ class LibraryState {
   final List<ExploreCategory> exploreCategories;
   final List<HomeShelf> homeShelves;
   final bool isLoadingHomeShelves;
+  final List<Track> localTracks;
+  final bool hasLocalAudioPermission;
+  final bool isScanningLocalAudio;
+  final List<CachedAudioEntry> cachedEntries;
+  final int cachedTotalBytes;
 
   LibraryState copyWith({
     TasteProfile? tasteProfile,
@@ -71,6 +84,11 @@ class LibraryState {
     List<ExploreCategory>? exploreCategories,
     List<HomeShelf>? homeShelves,
     bool? isLoadingHomeShelves,
+    List<Track>? localTracks,
+    bool? hasLocalAudioPermission,
+    bool? isScanningLocalAudio,
+    List<CachedAudioEntry>? cachedEntries,
+    int? cachedTotalBytes,
   }) {
     return LibraryState(
       tasteProfile: tasteProfile ?? this.tasteProfile,
@@ -93,6 +111,11 @@ class LibraryState {
       exploreCategories: exploreCategories ?? this.exploreCategories,
       homeShelves: homeShelves ?? this.homeShelves,
       isLoadingHomeShelves: isLoadingHomeShelves ?? this.isLoadingHomeShelves,
+      localTracks: localTracks ?? this.localTracks,
+      hasLocalAudioPermission: hasLocalAudioPermission ?? this.hasLocalAudioPermission,
+      isScanningLocalAudio: isScanningLocalAudio ?? this.isScanningLocalAudio,
+      cachedEntries: cachedEntries ?? this.cachedEntries,
+      cachedTotalBytes: cachedTotalBytes ?? this.cachedTotalBytes,
     );
   }
 }
@@ -186,6 +209,8 @@ class LibraryNotifier extends Notifier<LibraryState> {
       if (initialRecent.isNotEmpty) {
         unawaited(ref.read(historyStorageProvider).migrateFromRecentTracks(initialRecent));
       }
+      unawaited(refreshOfflineCache());
+      unawaited(initLocalMusicIfPermitted());
     });
 
     return LibraryState(
@@ -542,6 +567,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
     );
     unawaited(_storage.saveTasteProfile(nextTaste));
     unawaited(_storage.savePlaylists(nextPlaylists));
+    ref.read(authProvider.notifier).scheduleSyncFromLibrary();
   }
 
   void recordPlay(Track track) {
@@ -584,6 +610,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
     final next = [...state.playlists, created];
     state = state.copyWith(playlists: next);
     unawaited(_storage.savePlaylists(next));
+    ref.read(authProvider.notifier).scheduleSyncFromLibrary();
     return created;
   }
 
@@ -593,6 +620,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
     final next = state.playlists.where((p) => p.id != playlistId).toList();
     state = state.copyWith(playlists: next);
     unawaited(_storage.savePlaylists(next));
+    ref.read(authProvider.notifier).scheduleSyncFromLibrary();
   }
 
   void addTrackToPlaylist(String playlistId, Track track) {
@@ -606,6 +634,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
     }).toList();
     state = state.copyWith(playlists: next);
     unawaited(_storage.savePlaylists(next));
+    ref.read(authProvider.notifier).scheduleSyncFromLibrary();
   }
 
   void removeTrackFromPlaylist(String playlistId, String trackId) {
@@ -615,6 +644,188 @@ class LibraryNotifier extends Notifier<LibraryState> {
     }).toList();
     state = state.copyWith(playlists: next);
     unawaited(_storage.savePlaylists(next));
+    ref.read(authProvider.notifier).scheduleSyncFromLibrary();
+  }
+
+  void applyAccountSnapshot(AccountSnapshot snapshot) {
+    if (snapshot.tracks.isNotEmpty) {
+      registerTracks(snapshot.tracks);
+    }
+
+    final mergedLikedIds = <String>[
+      ...snapshot.tasteProfile.likedTrackIds,
+      ...state.tasteProfile.likedTrackIds.where(
+        (id) => !snapshot.tasteProfile.likedTrackIds.contains(id),
+      ),
+    ];
+
+    final byId = <String, Playlist>{};
+    for (final pl in snapshot.playlists) {
+      if (pl.id != 'pl-liked') {
+        byId[pl.id] = pl;
+      }
+    }
+    for (final pl in state.playlists) {
+      if (pl.id == 'pl-liked') continue;
+      final existing = byId[pl.id];
+      if (existing == null) {
+        byId[pl.id] = pl;
+      } else {
+        final mergedTrackIds = <String>[
+          ...existing.trackIds,
+          ...pl.trackIds.where((id) => !existing.trackIds.contains(id)),
+        ];
+        byId[pl.id] = existing.copyWith(trackIds: mergedTrackIds);
+      }
+    }
+
+    final mergedTaste = TasteProfile(
+      genreWeights: {...snapshot.tasteProfile.genreWeights, ...state.tasteProfile.genreWeights},
+      artistWeights: {...snapshot.tasteProfile.artistWeights, ...state.tasteProfile.artistWeights},
+      moodWeights: {...snapshot.tasteProfile.moodWeights, ...state.tasteProfile.moodWeights},
+      likedTrackIds: mergedLikedIds,
+      dislikedTrackIds: {
+        ...snapshot.tasteProfile.dislikedTrackIds,
+        ...state.tasteProfile.dislikedTrackIds,
+      }.toList(growable: false),
+      recentTrackIds: [
+        ...state.tasteProfile.recentTrackIds,
+        ...snapshot.tasteProfile.recentTrackIds.where(
+          (id) => !state.tasteProfile.recentTrackIds.contains(id),
+        ),
+      ].take(60).toList(growable: false),
+      playCounts: {...snapshot.tasteProfile.playCounts, ...state.tasteProfile.playCounts},
+      seedArtists: {
+        ...snapshot.tasteProfile.seedArtists,
+        ...state.tasteProfile.seedArtists,
+      }.take(30).toList(growable: false),
+      preferredMood: snapshot.tasteProfile.preferredMood,
+    );
+
+    final trackById = {for (final t in state.catalog) t.id: t};
+    final likedPlaylist = Playlist(
+      id: 'pl-liked',
+      name: 'Liked Songs',
+      description: 'Tracks you hearted',
+      coverUrl: mergedLikedIds.isNotEmpty ? (trackById[mergedLikedIds.first]?.artworkUrl ?? '') : '',
+      trackIds: mergedLikedIds,
+      createdAt: 0,
+      isSystem: true,
+    );
+
+    final mergedPlaylists = [likedPlaylist, ...byId.values];
+    state = state.copyWith(
+      tasteProfile: mergedTaste,
+      playlists: mergedPlaylists,
+      homeTracks: _computeHomeTracks(
+        state.catalog,
+        mergedTaste,
+        state.activeMood,
+        hideExplicit: _hideExplicit,
+      ),
+      likedTracks: _computeIdsToTracks(mergedLikedIds, trackById),
+      recentTracks: _computeIdsToTracks(mergedTaste.recentTrackIds, trackById),
+    );
+    unawaited(_storage.saveTasteProfile(mergedTaste));
+    unawaited(_storage.savePlaylists(mergedPlaylists));
+  }
+
+  void resetForSignedOutSession() {
+    const cleanTaste = TasteProfile();
+    final cleanPlaylists = List<Playlist>.from(defaultPlaylists);
+    state = state.copyWith(
+      tasteProfile: cleanTaste,
+      playlists: cleanPlaylists,
+      homeTracks: _computeHomeTracks(
+        state.catalog,
+        cleanTaste,
+        state.activeMood,
+        hideExplicit: _hideExplicit,
+      ),
+      likedTracks: const [],
+      recentTracks: const [],
+    );
+    unawaited(_storage.saveTasteProfile(cleanTaste));
+    unawaited(_storage.savePlaylists(cleanPlaylists));
+  }
+
+  Future<void> initLocalMusicIfPermitted() async {
+    final bridge = ref.read(nativeAudioBridgeProvider);
+    final granted = await bridge.hasLocalAudioPermission();
+    state = state.copyWith(hasLocalAudioPermission: granted);
+    if (granted) {
+      await refreshLocalMusic();
+    }
+  }
+
+  Future<bool> requestAndScanLocalMusic() async {
+    final bridge = ref.read(nativeAudioBridgeProvider);
+    var granted = await bridge.hasLocalAudioPermission();
+    if (!granted) {
+      granted = await bridge.requestLocalAudioPermission();
+    }
+    state = state.copyWith(hasLocalAudioPermission: granted);
+    if (!granted) return false;
+    await refreshLocalMusic();
+    return true;
+  }
+
+  Future<void> refreshLocalMusic() async {
+    if (state.isScanningLocalAudio) return;
+    state = state.copyWith(isScanningLocalAudio: true);
+    try {
+      final scanned = await ref.read(nativeAudioBridgeProvider).scanLocalAudio(limit: 500);
+      if (scanned.isNotEmpty) {
+        registerTracks(scanned);
+      }
+      state = state.copyWith(
+        localTracks: scanned,
+        isScanningLocalAudio: false,
+      );
+    } catch (_) {
+      state = state.copyWith(isScanningLocalAudio: false);
+    }
+  }
+
+  Future<void> refreshOfflineCache() async {
+    try {
+      final summary = await ref.read(nativeAudioBridgeProvider).getOfflineCacheSummary();
+      final cachedTracks = summary.entries.map((e) => e.toTrack()).toList(growable: false);
+      if (cachedTracks.isNotEmpty) {
+        registerTracks(cachedTracks);
+      }
+      state = state.copyWith(
+        cachedEntries: summary.entries,
+        cachedTotalBytes: summary.totalBytes,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> pinTrackForOffline(Track track) async {
+    final playCount = state.tasteProfile.playCounts[track.id] ?? 1;
+    final maxMb = ref.read(settingsProvider).maxOfflineCacheMb;
+    await ref.read(nativeAudioBridgeProvider).cacheTrackForOffline(
+          track,
+          playCount: playCount,
+          maxCacheMb: maxMb,
+          pinned: true,
+        );
+    await refreshOfflineCache();
+  }
+
+  Future<void> toggleCachedPin(String trackId, bool pinned) async {
+    await ref.read(nativeAudioBridgeProvider).setCachedTrackPinned(trackId, pinned);
+    await refreshOfflineCache();
+  }
+
+  Future<void> removeCachedTrack(String trackId) async {
+    await ref.read(nativeAudioBridgeProvider).removeCachedTrack(trackId);
+    await refreshOfflineCache();
+  }
+
+  Future<void> clearOfflineCache() async {
+    await ref.read(nativeAudioBridgeProvider).clearOfflineAudioCache();
+    state = state.copyWith(cachedEntries: const [], cachedTotalBytes: 0);
   }
 
   void updateApiVault(ApiVault nextVault) {

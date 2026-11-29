@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import '../core/format_utils.dart';
 import '../core/theme.dart';
@@ -73,6 +75,16 @@ class ArtworkImage extends StatelessWidget {
           }
           return _FallbackArtworkBox(width: width, height: height);
         },
+      );
+    } else if (!kIsWeb && normalized.startsWith('file://')) {
+      child = Image.file(
+        File(Uri.parse(normalized).toFilePath()),
+        width: width,
+        height: height,
+        cacheWidth: targetDim,
+        cacheHeight: targetDim,
+        fit: fit,
+        errorBuilder: (_, _, _) => _FallbackArtworkBox(width: width, height: height),
       );
     } else {
       child = _FallbackArtworkBox(width: width, height: height);

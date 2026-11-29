@@ -1,0 +1,369 @@
+import 'dart:math' as math;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+import '../core/theme.dart';
+import '../services/history_storage.dart';
+import '../state/app_providers.dart';
+import '../state/library_provider.dart';
+import '../state/overlay_provider.dart';
+import '../state/player_provider.dart';
+import '../widgets/artwork_image.dart';
+import 'history_screen.dart';
+
+enum _StatRange { w1, m1, y1, all }
+
+String _statRangeLabel(_StatRange r) => switch (r) {
+      _StatRange.w1 => '1W',
+      _StatRange.m1 => '1M',
+      _StatRange.y1 => '1Y',
+      _StatRange.all => 'All Time',
+    };
+
+int _statRangeMs(_StatRange r) {
+  final now = DateTime.now().millisecondsSinceEpoch;
+  return switch (r) {
+    _StatRange.w1 => now - const Duration(days: 7).inMilliseconds,
+    _StatRange.m1 => now - const Duration(days: 30).inMilliseconds,
+    _StatRange.y1 => now - const Duration(days: 365).inMilliseconds,
+    _StatRange.all => 0,
+  };
+}
+
+class StatsScreen extends ConsumerStatefulWidget {
+  const StatsScreen({super.key});
+
+  @override
+  ConsumerState<StatsScreen> createState() => _StatsScreenState();
+}
+
+class _StatsScreenState extends ConsumerState<StatsScreen> {
+  _StatRange _statRange = _StatRange.w1;
+
+  @override
+  Widget build(BuildContext context) {
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final bottomPad = 126.0 + keyboardInset;
+
+    return CustomScrollView(
+      scrollCacheExtent: const ScrollCacheExtent.pixels(300),
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              const Text(
+                'Stats',
+                style: TextStyle(fontSize: 21, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 10),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: _StatRange.values
+                      .map(
+                        (r) => Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: ChoiceChip(
+                            label: Text(_statRangeLabel(r), style: const TextStyle(fontSize: 12)),
+                            selected: _statRange == r,
+                            onSelected: (_) => setState(() => _statRange = r),
+                            selectedColor: RiVibeColors.accent,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                ),
+              ),
+              const SizedBox(height: 10),
+            ]),
+          ),
+        ),
+        _StatsSliver(range: _statRange, bottomPad: bottomPad),
+      ],
+    );
+  }
+}
+
+class _StatsSliver extends ConsumerWidget {
+  const _StatsSliver({required this.range, required this.bottomPad});
+
+  final _StatRange range;
+  final double bottomPad;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final async = ref.watch(historyEntriesProvider);
+    final catalog = ref.watch(libraryProvider.select((s) => s.catalog));
+    final catalogById = {for (final t in catalog) t.id: t};
+    final overlayNotifier = ref.read(overlayProvider.notifier);
+    final playerNotifier = ref.read(playerProvider.notifier);
+
+    return async.when(
+      loading: () => const SliverFillRemaining(
+        child: Center(child: CircularProgressIndicator()),
+      ),
+      error: (_, _) => const SliverFillRemaining(
+        child: Center(child: Text('Error loading stats')),
+      ),
+      data: (all) {
+        final sinceMs = _statRangeMs(range);
+        final entries = all.where((e) => e.playedAtMs >= sinceMs).toList();
+
+        final artistCount = <String, int>{};
+        for (final e in entries) {
+          artistCount[e.artist] = (artistCount[e.artist] ?? 0) + 1;
+        }
+        final topArtists = artistCount.entries.toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
+
+        final songCount = <String, (int count, PlayHistoryEntry entry)>{};
+        for (final e in entries) {
+          songCount[e.trackId] = (
+            (songCount[e.trackId]?.$1 ?? 0) + 1,
+            e,
+          );
+        }
+        final topSongs = songCount.values.toList()..sort((a, b) => b.$1.compareTo(a.$1));
+
+        final totalPlays = entries.length;
+        final totalMins = entries.fold(0, (s, e) => s + e.listenedSec) ~/ 60;
+
+        return SliverPadding(
+          padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
+          sliver: SliverList(
+            delegate: SliverChildListDelegate([
+              Row(
+                children: [
+                  _StatCard(label: 'Plays', value: '$totalPlays'),
+                  const SizedBox(width: 10),
+                  _StatCard(label: 'Minutes', value: '$totalMins'),
+                ],
+              ),
+              const SizedBox(height: 22),
+              const Text(
+                'Top Artists',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 12),
+              if (topArtists.isEmpty)
+                const Text(
+                  'No data yet',
+                  style: TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
+                )
+              else
+                SizedBox(
+                  height: 90,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: math.min(8, topArtists.length),
+                    separatorBuilder: (_, _) => const SizedBox(width: 14),
+                    itemBuilder: (_, i) {
+                      final artist = topArtists[i];
+                      return GestureDetector(
+                        onTap: () => overlayNotifier.openArtistInfo(artist.key),
+                        child: Column(
+                          children: [
+                            CircleAvatar(
+                              radius: 30,
+                              backgroundColor: const Color(0xFF7C3AED),
+                              child: Text(
+                                artist.key.isNotEmpty ? artist.key[0].toUpperCase() : '?',
+                                style: const TextStyle(
+                                  fontSize: 20,
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            SizedBox(
+                              width: 60,
+                              child: Text(
+                                artist.key,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(fontSize: 10),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              const SizedBox(height: 22),
+              const Text(
+                'Top Songs',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 12),
+              if (topSongs.isEmpty)
+                const Text(
+                  'No data yet',
+                  style: TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
+                )
+              else
+                ...topSongs.take(5).map((s) {
+                  final e = s.$2;
+                  final track = trackFromHistoryEntry(e, catalogById);
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => playerNotifier.playTrack(track),
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: ArtworkImage(
+                              src: e.artworkUrl,
+                              youtubeVideoId: e.trackId.startsWith('yt-')
+                                  ? e.trackId.substring(3)
+                                  : null,
+                              width: 44,
+                              height: 44,
+                              maxCacheDimension: 144,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  e.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                Text(
+                                  e.artist,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: RiVibeColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: RiVibeColors.accent.withValues(alpha: 0.18),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Text(
+                              '${s.$1}×',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: RiVibeColors.accentBright,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }),
+              const SizedBox(height: 22),
+              const Text(
+                'Top Moods & Genres',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 10),
+              Builder(
+                builder: (_) {
+                  final moodCounts = <String, int>{};
+                  for (final e in entries) {
+                    final track = catalogById[e.trackId];
+                    if (track == null) continue;
+                    for (final m in track.moods) {
+                      if (m == 'all' || m == 'for-you') continue;
+                      moodCounts[m] = (moodCounts[m] ?? 0) + 1;
+                    }
+                    for (final g in track.genres) {
+                      if (g == 'YouTube Music' || g == 'Music') continue;
+                      moodCounts[g] = (moodCounts[g] ?? 0) + 1;
+                    }
+                  }
+                  if (moodCounts.isEmpty) {
+                    final weights = ref.read(libraryProvider).tasteProfile.moodWeights;
+                    weights.forEach((k, v) {
+                      if (k != 'all' && k != 'for-you' && v > 0) {
+                        moodCounts[k] = v.round();
+                      }
+                    });
+                  }
+                  if (moodCounts.isEmpty) {
+                    return const Text(
+                      'No mood telemetry yet',
+                      style: TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
+                    );
+                  }
+                  final sortedMoods = moodCounts.entries.toList()
+                    ..sort((a, b) => b.value.compareTo(a.value));
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: sortedMoods.take(6).map((m) {
+                      return Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF141824),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: RiVibeColors.borderSubtle),
+                        ),
+                        child: Text(
+                          '${m.key} (${m.value})',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: RiVibeColors.textPrimary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      );
+                    }).toList(growable: false),
+                  );
+                },
+              ),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _StatCard extends StatelessWidget {
+  const _StatCard({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFF10131B),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: RiVibeColors.borderSubtle),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(value, style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800)),
+            Text(label, style: const TextStyle(fontSize: 11, color: RiVibeColors.textSecondary)),
+          ],
+        ),
+      ),
+    );
+  }
+}

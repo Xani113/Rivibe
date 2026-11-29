@@ -6,6 +6,7 @@ import {
   createUser,
   findUserByEmail,
   listUserPlaylists,
+  replaceUserCustomPlaylists,
   saveUserLibrarySnapshot,
   loadUserLibrarySnapshot,
 } from './db';
@@ -103,5 +104,29 @@ describe('SQLite database repository', () => {
     expect(loaded?.genreWeights['synth-pop']).toBe(4.2);
     expect(loaded?.likedTracks[0]?.youtubeVideoId).toBe('abc123');
     expect(loaded?.dislikedTrackIds).toContain('bad-1');
+  });
+
+  it('atomically replaces user custom playlists while restoring synced tracks', () => {
+    const user = createUser(db, {
+      email: 'sync@rivibe.app',
+      passwordHash: 'hashed',
+      displayName: 'SyncUser',
+    });
+
+    replaceUserCustomPlaylists(db, user.id, [
+      {
+        id: 'pl-drive',
+        name: 'Night Drive',
+        description: 'Synced mobile list',
+        coverUrl: sampleTrack.artworkUrl,
+        tracks: [sampleTrack],
+        createdAt: 1700000000000,
+      },
+    ]);
+
+    const restored = listUserPlaylists(db, user.id);
+    expect(restored).toHaveLength(1);
+    expect(restored[0]?.name).toBe('Night Drive');
+    expect(restored[0]?.tracks[0]?.id).toBe('yt-abc123');
   });
 });

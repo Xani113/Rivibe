@@ -29,6 +29,16 @@ export const TrackSchema = z.object({
   popularity: z.number().min(0).max(100).optional(),
 });
 
+export const CloudPlaylistSyncSchema = z.object({
+  id: z.string().min(1).max(160),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(400).default(''),
+  coverUrl: z.string().max(1000).default(''),
+  tracks: z.array(TrackSchema).max(500).default([]),
+  createdAt: z.number().int().optional(),
+  isSystem: z.boolean().optional(),
+});
+
 export const SyncLibrarySchema = z.object({
   displayName: z.string().trim().min(1).max(60),
   genreWeights: z.record(z.string(), z.number()),
@@ -39,6 +49,7 @@ export const SyncLibrarySchema = z.object({
   recentTrackIds: z.array(z.string().max(200)).max(60),
   seedArtists: z.array(z.string().max(120)).max(30),
   preferredMood: z.string().max(40).default('all'),
+  playlists: z.array(CloudPlaylistSyncSchema).max(100).optional(),
 });
 
 export const CreatePlaylistSchema = z.object({

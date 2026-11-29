@@ -39,6 +39,30 @@ class StorageService {
   static const _keyQueue = 'rivibe_queue_v1';
   static const _keyRecentSearches = 'rivibe_recent_searches_v1';
   static const _keySettings = 'rivibe_player_settings_v1';
+  static const _keyActiveAccount = 'rivibe_active_account_v1';
+
+  UserAccount? loadActiveAccount() {
+    try {
+      final raw = _prefs.getString(_keyActiveAccount);
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, dynamic>) {
+        final acc = UserAccount.fromJson(decoded);
+        return acc.id.isNotEmpty ? acc : null;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveActiveAccount(UserAccount? account) async {
+    try {
+      if (account == null) {
+        await _prefs.remove(_keyActiveAccount);
+      } else {
+        await _prefs.setString(_keyActiveAccount, jsonEncode(account.toJson()));
+      }
+    } catch (_) {}
+  }
 
   PlayerSettings loadPlayerSettings() {
     try {

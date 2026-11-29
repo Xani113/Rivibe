@@ -1,5 +1,6 @@
 package com.rivibe.app.nativeaudio;
 
+import android.content.Context;
 import java.util.concurrent.TimeUnit;
 import okhttp3.Interceptor;
 import okhttp3.OkHttpClient;
@@ -31,6 +32,7 @@ public final class NativeStreamRegistry {
     private volatile AudioQualityConfig.AudioEngineConfig audioConfig =
             AudioQualityConfig.AudioEngineConfig.defaults();
     private volatile int activeAudioSessionId = 0;
+    private volatile OfflineAudioCacheManager offlineCacheManager;
 
     private NativeStreamRegistry() {
         this.apiHttpClient = new OkHttpClient.Builder()
@@ -93,6 +95,17 @@ public final class NativeStreamRegistry {
 
     public InnertubeMusicClient getInnertubeClient() {
         return innertubeClient;
+    }
+
+    public OfflineAudioCacheManager getOfflineCacheManager(Context context) {
+        if (offlineCacheManager == null) {
+            synchronized (this) {
+                if (offlineCacheManager == null) {
+                    offlineCacheManager = new OfflineAudioCacheManager(context.getApplicationContext());
+                }
+            }
+        }
+        return offlineCacheManager;
     }
 
     public void setMediaTransportListener(MediaTransportActionListener listener) {
