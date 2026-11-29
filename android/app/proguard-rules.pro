@@ -5,6 +5,7 @@
 -keep class io.flutter.view.** { *; }
 -keep class io.flutter.** { *; }
 -keep class io.flutter.plugins.** { *; }
+-dontwarn com.google.android.play.core.**
 -keep class com.rivibe.app.** { *; }
 
 # Media3 ExoPlayer & MediaSession reflection/service lookups

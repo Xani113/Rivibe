@@ -93,12 +93,16 @@ jobs:
             echo ""
             echo "### apkanalyzer Summary (arm64-v8a Release APK)"
             "$ANALYZER" apk summary release-apk/rivibe-android.apk
+            echo -n "Estimated download size (bytes): "
+            "$ANALYZER" apk download-size release-apk/rivibe-android.apk
             echo ""
             echo "### Largest Entries in arm64-v8a Release APK"
-            "$ANALYZER" apk files --order-by size release-apk/rivibe-android.apk | head -n 25
+            "$ANALYZER" files list --files-only --raw-size release-apk/rivibe-android.apk | sort -nr | head -n 25
             echo ""
             echo "### apkanalyzer Summary (Universal Release APK)"
             "$ANALYZER" apk summary release-apk/rivibe-android-universal.apk
+            echo -n "Estimated universal download size (bytes): "
+            "$ANALYZER" apk download-size release-apk/rivibe-android-universal.apk
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         with:
