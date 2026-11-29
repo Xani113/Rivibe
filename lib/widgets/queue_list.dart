@@ -8,6 +8,8 @@ import '../state/player_provider.dart';
 import '../state/settings_provider.dart';
 import 'artwork_image.dart';
 
+const double _queueItemExtent = 68;
+
 class QueueList extends ConsumerWidget {
   const QueueList({
     super.key,
@@ -42,6 +44,10 @@ class QueueList extends ConsumerWidget {
     final queue = slice.queue;
     final queueIndex = slice.queueIndex;
     final activeTint = dynamicTint ? slice.activeTint : obsidianDefaultTint;
+    final queueIdCounts = <String, int>{};
+    for (final item in queue) {
+      queueIdCounts.update(item.id, (count) => count + 1, ifAbsent: () => 1);
+    }
 
     if (queue.isEmpty) {
       return Center(
@@ -95,6 +101,7 @@ class QueueList extends ConsumerWidget {
           child: ReorderableListView.builder(
             scrollController: scrollController,
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            itemExtent: _queueItemExtent,
             buildDefaultDragHandles: false,
             itemCount: queue.length,
             onReorderItem: (oldIndex, newIndex) =>
@@ -108,7 +115,7 @@ class QueueList extends ConsumerWidget {
               final item = queue[idx];
               final isCurrent = idx == queueIndex;
               return ReorderableDelayedDragStartListener(
-                key: ValueKey('${item.id}-$idx'),
+                key: ValueKey((item.id, queueIdCounts[item.id] == 1 ? null : idx)),
                 index: idx,
                 child: Container(
                   margin: const EdgeInsets.only(bottom: 4),
