@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/account_db.dart';
+import '../services/app_update_service.dart';
 import '../services/auth_sync_service.dart';
 import '../services/history_storage.dart';
 import '../services/music_apis.dart';
@@ -18,6 +19,10 @@ final nativeAudioBridgeProvider = Provider<NativeAudioBridge>((ref) {
 final musicApiServiceProvider = Provider<MusicApiService>((ref) {
   final bridge = ref.watch(nativeAudioBridgeProvider);
   return MusicApiService(bridge);
+});
+
+final appUpdateServiceProvider = Provider<AppUpdateService>((ref) {
+  return AppUpdateService(ref.read(nativeAudioBridgeProvider));
 });
 
 final historyStorageProvider = Provider<HistoryStorage>((ref) => HistoryStorage());

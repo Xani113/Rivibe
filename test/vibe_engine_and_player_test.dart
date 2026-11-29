@@ -3,10 +3,13 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:rivibe/core/format_utils.dart';
 import 'package:rivibe/engine/vibe_engine.dart';
 import 'package:rivibe/models/music_models.dart';
 import 'package:rivibe/services/account_db.dart';
+import 'package:rivibe/services/app_update_service.dart';
 import 'package:rivibe/services/history_storage.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
@@ -257,6 +260,16 @@ class _UnitFakeBridge implements NativeAudioBridge {
   Future<void> clearOfflineAudioCache() async {
     offlineCachedEntries.clear();
   }
+
+  @override
+  Future<Map<String, dynamic>> getAppBuildInfo() async => const {
+        'versionName': '1.0.0',
+        'versionCode': 3,
+        'supportedAbis': ['arm64-v8a'],
+      };
+
+  @override
+  Future<String> downloadAndInstallApk(String downloadUrl) async => 'installer_launched';
 }
 
 class _UnitFakeApi extends MusicApiService {
@@ -1269,6 +1282,42 @@ void main() {
       expect(bridge.cacheRequests.length, 1);
       expect(bridge.cacheRequests.first.trackId, 't-1');
       expect(container.read(libraryProvider).cachedEntries.first.trackId, 't-1');
+    });
+
+    test('AppUpdateService selects device ABI APK and compares releases cleanly', () async {
+      expect(AppUpdateService.compareSemver('v1.0.2', '1.0.1'), greaterThan(0));
+      expect(AppUpdateService.compareSemver('1.0.0', '1.0.0'), 0);
+
+      final bridge = _UnitFakeBridge();
+      addTearDown(bridge.controller.close);
+      final client = MockClient((_) async {
+        return http.Response(
+          jsonEncode({
+            'tag_name': 'v1.1.0',
+            'name': 'RiVibe v1.1.0',
+            'published_at': '2026-12-01T00:00:00Z',
+            'assets': [
+              {
+                'name': 'rivibe-android-universal.apk',
+                'browser_download_url': 'https://github.com/Xani113/Rivibe/releases/latest/download/rivibe-android-universal.apk',
+                'size': 40000000,
+              },
+              {
+                'name': 'rivibe-android.apk',
+                'browser_download_url': 'https://github.com/Xani113/Rivibe/releases/latest/download/rivibe-android.apk',
+                'size': 21000000,
+              },
+            ],
+          }),
+          200,
+        );
+      });
+
+      final service = AppUpdateService(bridge, httpClient: client);
+      final update = await service.checkForUpdate();
+      expect(update.hasUpdate, isTrue);
+      expect(update.assetName, 'rivibe-android.apk');
+      expect(await service.downloadAndInstall(update), 'installer_launched');
     });
   });
 }

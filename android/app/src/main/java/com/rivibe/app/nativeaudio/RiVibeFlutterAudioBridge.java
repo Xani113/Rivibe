@@ -23,6 +23,7 @@ import androidx.media3.common.Player;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
 import com.google.common.util.concurrent.ListenableFuture;
+import com.rivibe.app.AppUpdateHelper;
 import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.EventChannel;
 import io.flutter.plugin.common.MethodCall;
@@ -262,6 +263,8 @@ public final class RiVibeFlutterAudioBridge
             case "removeCachedTrack" -> handleRemoveCachedTrack(call, result);
             case "setCachedTrackPinned" -> handleSetCachedTrackPinned(call, result);
             case "clearOfflineAudioCache" -> handleClearOfflineAudioCache(result);
+            case "getAppBuildInfo" -> result.success(AppUpdateHelper.getAppBuildInfo(appContext));
+            case "downloadAndInstallApk" -> handleDownloadAndInstallApk(call, result);
             default -> result.notImplemented();
         }
     }
@@ -1177,6 +1180,30 @@ public final class RiVibeFlutterAudioBridge
         snapshot.put("duration", durSec);
         snapshot.put("isBuffering", controller.getPlaybackState() == Player.STATE_BUFFERING);
         return snapshot;
+    }
+
+    private void handleDownloadAndInstallApk(MethodCall call, MethodChannel.Result result) {
+        String downloadUrl = strArg(call, "downloadUrl", "").trim();
+        if (downloadUrl.isEmpty()) {
+            result.error("INVALID_URL", "Missing APK download URL", null);
+            return;
+        }
+        networkExecutor.execute(() -> {
+            try {
+                String status = AppUpdateHelper.downloadAndInstallApk(
+                        appContext,
+                        activity,
+                        downloadUrl
+                );
+                mainHandler.post(() -> result.success(status));
+            } catch (Exception ex) {
+                mainHandler.post(() -> result.error(
+                        "UPDATE_ERROR",
+                        ex.getMessage() != null ? ex.getMessage() : "APK update failed",
+                        null
+                ));
+            }
+        });
     }
 
     private static List<Map<String, Object>> jsonArrayToList(JSONArray array) {

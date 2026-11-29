@@ -67,13 +67,30 @@ jobs:
           gradle-home-cache-cleanup: true
       - name: Make gradlew executable
         run: chmod +x android/gradlew
+      - name: Configure persistent release keystore when secret is present
+        id: signing
+        env:
+          KEYSTORE_B64: ${{ secrets.RIVIBE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 --decode > android/app/rivibe-release.jks
+            echo "RIVIBE_KEYSTORE_PATH=$GITHUB_WORKSPACE/android/app/rivibe-release.jks" >> "$GITHUB_ENV"
+          fi
       - run: flutter pub get
       - name: Build Split-per-ABI Release APKs
-        run: flutter build apk --release --split-per-abi
+        env:
+          RIVIBE_KEYSTORE_PASSWORD: ${{ secrets.RIVIBE_KEYSTORE_PASSWORD }}
+          RIVIBE_KEY_ALIAS: ${{ secrets.RIVIBE_KEY_ALIAS }}
+          RIVIBE_KEY_PASSWORD: ${{ secrets.RIVIBE_KEY_PASSWORD }}
+        run: flutter build apk --release --split-per-abi --build-number=$((10 + GITHUB_RUN_NUMBER))
       - name: Build Universal Release APK & App Bundle
+        env:
+          RIVIBE_KEYSTORE_PASSWORD: ${{ secrets.RIVIBE_KEYSTORE_PASSWORD }}
+          RIVIBE_KEY_ALIAS: ${{ secrets.RIVIBE_KEY_ALIAS }}
+          RIVIBE_KEY_PASSWORD: ${{ secrets.RIVIBE_KEY_PASSWORD }}
         run: |
-          flutter build apk --release
-          flutter build appbundle --release
+          flutter build apk --release --build-number=$((10 + GITHUB_RUN_NUMBER))
+          flutter build appbundle --release --build-number=$((10 + GITHUB_RUN_NUMBER))
       - name: Run Android Native Unit Tests
         working-directory: android
         run: ./gradlew testDebugUnitTest --parallel --build-cache

@@ -99,6 +99,8 @@ abstract class NativeAudioBridge {
   Future<bool> removeCachedTrack(String trackId);
   Future<bool> setCachedTrackPinned(String trackId, bool pinned);
   Future<void> clearOfflineAudioCache();
+  Future<Map<String, dynamic>> getAppBuildInfo();
+  Future<String> downloadAndInstallApk(String downloadUrl);
 }
 
 Set<String> _inferMoods(String seed) {
@@ -621,5 +623,25 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
     try {
       await _channel.invokeMethod<void>('clearOfflineAudioCache');
     } catch (_) {}
+  }
+
+  @override
+  Future<Map<String, dynamic>> getAppBuildInfo() async {
+    try {
+      final res = await _channel.invokeMapMethod<dynamic, dynamic>('getAppBuildInfo');
+      if (res == null) return const {};
+      return res.map((k, v) => MapEntry(k.toString(), v));
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  @override
+  Future<String> downloadAndInstallApk(String downloadUrl) async {
+    final status = await _channel.invokeMethod<String>(
+      'downloadAndInstallApk',
+      {'downloadUrl': downloadUrl},
+    );
+    return status ?? 'unknown';
   }
 }

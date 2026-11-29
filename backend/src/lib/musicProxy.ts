@@ -7,7 +7,27 @@ export interface ServerMusicKeys {
   jamendoClientId?: string;
 }
 
+const MAX_SERVER_CACHE_ENTRIES = 1000;
 const serverCache = new Map<string, { expiresAt: number; data: unknown }>();
+const inFlightRequests = new Map<string, Promise<unknown>>();
+
+function storeCacheEntry(cacheKey: string, data: unknown, ttlMs: number): void {
+  const now = Date.now();
+  if (serverCache.size >= MAX_SERVER_CACHE_ENTRIES) {
+    for (const [key, entry] of serverCache) {
+      if (entry.expiresAt <= now) {
+        serverCache.delete(key);
+      }
+    }
+    while (serverCache.size >= MAX_SERVER_CACHE_ENTRIES) {
+      const oldestKey = serverCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      serverCache.delete(oldestKey);
+    }
+  }
+  serverCache.delete(cacheKey);
+  serverCache.set(cacheKey, { expiresAt: now + ttlMs, data });
+}
 
 async function cachedFetchJson<T>(url: string, init?: RequestInit, ttlMs = 1000 * 60 * 10): Promise<T | null> {
   const cacheKey = url;
@@ -15,19 +35,30 @@ async function cachedFetchJson<T>(url: string, init?: RequestInit, ttlMs = 1000 
   if (hit && hit.expiresAt > Date.now()) {
     return hit.data as T;
   }
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 7000);
-  try {
-    const res = await fetch(url, { ...init, signal: controller.signal });
-    if (!res.ok) return null;
-    const json = (await res.json()) as T;
-    serverCache.set(cacheKey, { expiresAt: Date.now() + ttlMs, data: json });
-    return json;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+  const existingFlight = inFlightRequests.get(cacheKey);
+  if (existingFlight) {
+    return (await existingFlight) as T | null;
   }
+
+  const reqPromise = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 7000);
+    try {
+      const res = await fetch(url, { ...init, signal: controller.signal });
+      if (!res.ok) return null;
+      const json = (await res.json()) as T;
+      storeCacheEntry(cacheKey, json, ttlMs);
+      return json;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+      inFlightRequests.delete(cacheKey);
+    }
+  })();
+
+  inFlightRequests.set(cacheKey, reqPromise);
+  return reqPromise;
 }
 
 export function parseIsoDurationToSec(iso?: string): number {

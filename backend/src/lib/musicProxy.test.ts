@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { parseIsoDurationToSec, resolveFullSongViaYouTube, searchServerCatalog } from './musicProxy';
+import { checkRateLimit } from './rateLimit';
 
 describe('musicProxy (YouTube Data API v3 + public-apis#music)', () => {
   afterEach(() => {
@@ -132,5 +133,46 @@ describe('musicProxy (YouTube Data API v3 + public-apis#music)', () => {
     const resolved = await resolveFullSongViaYouTube('Miles Davis', 'Bitches Brew', 'test-yt-key');
     expect(resolved?.youtubeVideoId).toBe('yt-res-99');
     expect(resolved?.durationSec).toBe(290);
+  });
+
+  it('coalesces concurrent identical search queries into a single upstream burst and bounds rate limits', async () => {
+    let deezerCalls = 0;
+    const fetchMock = vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      if (url.includes('api.deezer.com')) {
+        deezerCalls += 1;
+        await new Promise((r) => setTimeout(r, 15));
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 77,
+                title: 'Coalesced Track',
+                duration: 180,
+                artist: { name: 'Concurrent Artist' },
+                album: { title: 'Album', cover_medium: '' },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ data: [], results: [] }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const [a, b, c] = await Promise.all([
+      searchServerCatalog('Concurrent Unique Burst', {}),
+      searchServerCatalog('Concurrent Unique Burst', {}),
+      searchServerCatalog('Concurrent Unique Burst', {}),
+    ]);
+    expect(deezerCalls).toBe(1);
+    expect(a.length).toBeGreaterThan(0);
+    expect(b.length).toBe(a.length);
+    expect(c.length).toBe(a.length);
+
+    expect(checkRateLimit('burst-ip-test', 2, 1000)).toBe(true);
+    expect(checkRateLimit('burst-ip-test', 2, 1000)).toBe(true);
+    expect(checkRateLimit('burst-ip-test', 2, 1000)).toBe(false);
   });
 });

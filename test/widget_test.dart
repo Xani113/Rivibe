@@ -245,6 +245,16 @@ class _WidgetFakeBridge implements NativeAudioBridge {
   Future<void> clearOfflineAudioCache() async {
     offlineCachedEntries.clear();
   }
+
+  @override
+  Future<Map<String, dynamic>> getAppBuildInfo() async => const {
+        'versionName': '1.0.0',
+        'versionCode': 3,
+        'supportedAbis': ['arm64-v8a'],
+      };
+
+  @override
+  Future<String> downloadAndInstallApk(String downloadUrl) async => 'installer_launched';
 }
 
 List<Track> _widgetCatalog() => const [

@@ -42,11 +42,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   bool _loadingCacheStats = false;
   bool _clearingCache = false;
   bool _busyBackup = false;
+  bool _checkingUpdate = false;
+  bool _installingUpdate = false;
+  String _buildLabel = 'v1.0.0';
 
   @override
   void initState() {
     super.initState();
     _refreshCacheStats();
+    _loadBuildInfo();
+  }
+
+  Future<void> _loadBuildInfo() async {
+    final info = await ref.read(nativeAudioBridgeProvider).getAppBuildInfo();
+    final ver = (info['versionName'] ?? '1.0.0').toString();
+    final code = (info['versionCode'] as num?)?.toInt();
+    if (mounted) {
+      setState(() {
+        _buildLabel = code != null ? 'v$ver (build $code)' : 'v$ver';
+      });
+    }
   }
 
   @override
@@ -97,6 +112,45 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     } finally {
       if (mounted) {
         setState(() => _clearingCache = false);
+      }
+    }
+  }
+
+  Future<void> _checkForUpdates() async {
+    if (_checkingUpdate || _installingUpdate) return;
+    setState(() => _checkingUpdate = true);
+    final playerNotifier = ref.read(playerProvider.notifier);
+    try {
+      final updater = ref.read(appUpdateServiceProvider);
+      final update = await updater.checkForUpdate();
+      if (!mounted) return;
+      if (!update.hasUpdate || update.downloadUrl.isEmpty) {
+        playerNotifier.showToast('RiVibe is up to date (${update.currentVersion})');
+        return;
+      }
+
+      setState(() {
+        _checkingUpdate = false;
+        _installingUpdate = true;
+      });
+      playerNotifier.showToast('Downloading ${update.assetName}...');
+      final status = await updater.downloadAndInstall(update);
+      if (!mounted) return;
+      if (status == 'permission_required') {
+        playerNotifier.showToast('Allow "Install unknown apps", then tap Update again');
+      } else {
+        playerNotifier.showToast('Installer opened for ${update.releaseName}');
+      }
+    } catch (e) {
+      if (mounted) {
+        playerNotifier.showToast('Update check failed: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _checkingUpdate = false;
+          _installingUpdate = false;
+        });
       }
     }
   }
@@ -618,6 +672,45 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         const SizedBox(height: 8),
         _SettingsCard(
           children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'App Updates',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Installed: $_buildLabel • In-place APK updates',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: RiVibeColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: RiVibeColors.accent),
+                    onPressed: (_checkingUpdate || _installingUpdate) ? null : _checkForUpdates,
+                    icon: const Icon(Icons.system_update_rounded, size: 16),
+                    label: Text(
+                      _installingUpdate
+                          ? 'Downloading...'
+                          : (_checkingUpdate ? 'Checking...' : 'Check Updates'),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
               child: Column(

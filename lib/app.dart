@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/theme.dart';
 import 'models/music_models.dart';
+import 'services/app_update_service.dart';
 import 'screens/history_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/library_screen.dart';
@@ -47,11 +48,74 @@ class _RiVibeBootstrapShell extends ConsumerStatefulWidget {
 class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
   final FocusNode _searchFocusNode = FocusNode();
   DateTime? _lastBackPressedAt;
+  Timer? _updateCheckTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _updateCheckTimer = Timer(const Duration(seconds: 3), _checkForUpdateOnLaunch);
+  }
 
   @override
   void dispose() {
+    _updateCheckTimer?.cancel();
     _searchFocusNode.dispose();
     super.dispose();
+  }
+
+  Future<void> _checkForUpdateOnLaunch() async {
+    try {
+      final bridge = ref.read(nativeAudioBridgeProvider);
+      if (!bridge.isNativeAvailable) return;
+      final buildInfo = await bridge.getAppBuildInfo();
+      if (((buildInfo['lastUpdateTimeMs'] as num?)?.toInt() ?? 0) <= 0) return;
+
+      final updater = ref.read(appUpdateServiceProvider);
+      final update = await updater.checkForUpdate();
+      if (!mounted || !update.hasUpdate || update.downloadUrl.isEmpty) return;
+
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF10131C),
+          title: const Text('Update Available'),
+          content: Text(
+            'A newer RiVibe build (${update.releaseName}) is ready. Install it now without losing your playlists or cache?',
+            style: const TextStyle(fontSize: 13.5, color: RiVibeColors.textSecondary),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('Later'),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(backgroundColor: RiVibeColors.accent),
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _installLaunchUpdate(updater, update);
+              },
+              child: const Text('Update Now'),
+            ),
+          ],
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _installLaunchUpdate(AppUpdateService updater, AppReleaseUpdate update) async {
+    final playerNotifier = ref.read(playerProvider.notifier);
+    try {
+      playerNotifier.showToast('Downloading ${update.assetName}...');
+      final status = await updater.downloadAndInstall(update);
+      if (!mounted) return;
+      if (status == 'permission_required') {
+        playerNotifier.showToast('Allow "Install unknown apps", then open Settings -> Check Updates');
+      }
+    } catch (e) {
+      if (mounted) {
+        playerNotifier.showToast('Update failed: $e');
+      }
+    }
   }
 
   void _selectTab(AppTab tab) {

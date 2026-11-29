@@ -18,9 +18,13 @@ export function createDb(dbPath?: string): DatabaseSync {
     fs.mkdirSync(path.dirname(target), { recursive: true });
   }
   const db = new DatabaseSync(target);
+  db.exec('PRAGMA busy_timeout = 5000;');
   if (target !== ':memory:') {
     db.exec('PRAGMA journal_mode = WAL;');
+    db.exec('PRAGMA synchronous = NORMAL;');
   }
+  db.exec('PRAGMA cache_size = -16000;');
+  db.exec('PRAGMA temp_store = MEMORY;');
   db.exec('PRAGMA foreign_keys = ON;');
 
   db.exec(`
