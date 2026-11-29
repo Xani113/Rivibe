@@ -1,11 +1,11 @@
-name: RiVibe Flutter CI & Android APK Build
+name: RiVibe Flutter CI & Android APK Release
 
 on:
   push:
-    branches: [flutter-app]
-    tags: ['flutter-v*']
+    branches: [main]
+    tags: ['v*']
   pull_request:
-    branches: [flutter-app]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -75,26 +75,27 @@ jobs:
       - name: Rename APK Artifact
         run: |
           mkdir -p release-apk
-          cp build/app/outputs/flutter-apk/app-debug.apk release-apk/rivibe-android-flutter.apk
+          cp build/app/outputs/flutter-apk/app-debug.apk release-apk/rivibe-android.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: rivibe-android-flutter-apk
-          path: release-apk/rivibe-android-flutter.apk
+          name: rivibe-android-apk
+          path: release-apk/rivibe-android.apk
 
-  publish-preview-release:
-    name: Publish Flutter Preview APK
-    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch'
-    needs: [build-android-apk]
+  publish-release:
+    name: Publish GitHub Release APK
+    if: github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' || (github.ref == 'refs/heads/main' && github.event_name == 'push')
+    needs: [verify-flutter, build-android-apk]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: rivibe-android-flutter-apk
+          name: rivibe-android-apk
           path: release-apk/
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'flutter-preview' }}
-          name: ${{ github.ref_type == 'tag' && format('RiVibe {0}', github.ref_name) || 'RiVibe Flutter Preview APK' }}
-          prerelease: ${{ github.ref_type != 'tag' }}
-          make_latest: 'false'
-          files: release-apk/rivibe-android-flutter.apk
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'latest' }}
+          name: ${{ github.ref_type == 'tag' && format('RiVibe {0}', github.ref_name) || 'RiVibe Latest Android APK' }}
+          body: ${{ github.ref_type != 'tag' && format('Automated Android APK build from `{0}` (`{1}`). Download `rivibe-android.apk` below to install on Android.', github.ref_name, github.sha) || '' }}
+          generate_release_notes: ${{ github.ref_type == 'tag' }}
+          make_latest: 'true'
+          files: release-apk/rivibe-android.apk

@@ -1,8 +1,6 @@
-# RiVibe (Flutter Edition)
+# RiVibe
 
 **RiVibe** is an Obsidian-dark music discovery, streaming, queue-radio, and synced-lyrics player built with **Flutter + Riverpod** and powered on Android by a native **Media3 + Innertube + NewPipeExtractor** playback engine.
-
-> **Branch note:** This `flutter-app` branch contains the native Flutter (Dart) rewrite of RiVibe while keeping the original React + Capacitor app preserved on [`main`](../../tree/main).
 
 ## Features
 
