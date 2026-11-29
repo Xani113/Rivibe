@@ -517,25 +517,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                         itemCount: libSlice.playlists.length,
                         gridDelegate:
                             const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 2,
-                          mainAxisSpacing: 12,
-                          crossAxisSpacing: 12,
-                          childAspectRatio: 0.78,
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 10,
+                          crossAxisSpacing: 10,
+                          childAspectRatio: 0.70,
                         ),
                         itemBuilder: (_, idx) {
                           final pl = libSlice.playlists[idx];
                           return InkWell(
                             key: ValueKey('pl-card-${pl.id}'),
                             borderRadius:
-                                BorderRadius.circular(14),
+                                BorderRadius.circular(12),
                             onTap: () =>
                                 overlayNotifier.selectPlaylist(pl.id),
                             child: Container(
-                              padding: const EdgeInsets.all(10),
+                              padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
                                 color: const Color(0xFF10131B),
                                 borderRadius:
-                                    BorderRadius.circular(14),
+                                    BorderRadius.circular(12),
                                 border: Border.all(
                                     color:
                                         RiVibeColors.borderSubtle),
@@ -549,24 +549,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                       width: double.infinity,
                                       child: PlaylistCover(
                                         playlist: pl,
+                                        iconScale: 0.48,
                                         borderRadius:
                                             BorderRadius.circular(10),
                                       ),
                                     ),
                                   ),
-                                  const SizedBox(height: 8),
+                                  const SizedBox(height: 6),
                                   Text(
                                     pl.name,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
-                                        fontSize: 13.5,
+                                        fontSize: 12.5,
                                         fontWeight: FontWeight.w600),
                                   ),
                                   Text(
                                     '${pl.trackIds.length} track${pl.trackIds.length == 1 ? '' : 's'}',
                                     style: const TextStyle(
-                                        fontSize: 11,
+                                        fontSize: 10.5,
                                         color: RiVibeColors.textMuted),
                                   ),
                                 ],
@@ -843,8 +844,8 @@ class _PlaylistHeader extends StatelessWidget {
             children: [
               PlaylistCover(
                 playlist: playlist,
-                size: 76,
-                borderRadius: BorderRadius.circular(14),
+                size: 64,
+                borderRadius: BorderRadius.circular(12),
               ),
               const SizedBox(width: 14),
               Expanded(

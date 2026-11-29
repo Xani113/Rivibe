@@ -24,15 +24,6 @@ class RiVibeColors {
 
 ThemeData buildRiVibeTheme() {
   final baseText = ThemeData.dark(useMaterial3: true).textTheme;
-  String? jakartaFamily;
-  try {
-    jakartaFamily = GoogleFonts.plusJakartaSans().fontFamily;
-  } catch (_) {
-    jakartaFamily = null;
-  }
-  final jakartaText = jakartaFamily != null
-      ? baseText.apply(fontFamily: jakartaFamily)
-      : baseText;
 
   return ThemeData(
     useMaterial3: true,
@@ -47,7 +38,7 @@ ThemeData buildRiVibeTheme() {
       onSurface: RiVibeColors.textPrimary,
       onPrimary: Colors.white,
     ),
-    textTheme: jakartaText.apply(
+    textTheme: baseText.apply(
       bodyColor: RiVibeColors.textPrimary,
       displayColor: RiVibeColors.textPrimary,
     ),

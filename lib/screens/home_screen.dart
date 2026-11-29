@@ -196,17 +196,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
                 const SizedBox(height: 10),
                 SizedBox(
-                  height: 202,
+                  height: 174,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: recentStrip.length,
-                    separatorBuilder: (_, _) => const SizedBox(width: 12),
+                    separatorBuilder: (_, _) => const SizedBox(width: 10),
                     itemBuilder: (_, idx) {
                       final track = recentStrip[idx];
                       return _SquareTrackCard(
                         key: ValueKey('recent-${track.id}'),
                         track: track,
-                        width: 144,
+                        width: 118,
                         isActive: playerSlice.currentTrackId == track.id,
                         isPlaying: playerSlice.isPlaying,
                         onPlay: () => playerNotifier.playTrack(
@@ -291,10 +291,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             sliver: SliverGrid.builder(
               itemCount: moreTracks.length,
               gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                mainAxisSpacing: 12,
-                crossAxisSpacing: 12,
-                childAspectRatio: 0.77,
+                crossAxisCount: 3,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 0.68,
               ),
               itemBuilder: (_, idx) {
                 final track = moreTracks[idx];
@@ -426,11 +426,11 @@ class _HomeShelfSection extends StatelessWidget {
           ],
           const SizedBox(height: 10),
           SizedBox(
-            height: 218,
+            height: 174,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: shelf.items.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
               itemBuilder: (context, index) => _HomeShelfCard(
                 summary: shelf.items[index],
                 showPlayBadge: shelf.kind == HomeShelfKind.newReleases,
@@ -460,13 +460,13 @@ class _HomeShelfCard extends StatelessWidget {
     final collages = summary.collageArtworks;
 
     return SizedBox(
-      width: 148,
+      width: 116,
       child: Semantics(
         button: true,
         label:
             '${summary.title}${summary.subtitle.isEmpty ? '' : ', ${summary.subtitle}'}',
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.all(2),
@@ -475,7 +475,7 @@ class _HomeShelfCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
+                    borderRadius: BorderRadius.circular(10),
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -490,9 +490,7 @@ class _HomeShelfCard extends StatelessWidget {
                               final image = collages[index % collages.length];
                               return ArtworkImage(
                                 src: image,
-                                width: 72,
-                                height: 72,
-                                maxCacheDimension: 160,
+                                maxCacheDimension: 140,
                               );
                             }),
                           )
@@ -502,15 +500,15 @@ class _HomeShelfCard extends StatelessWidget {
                             youtubeVideoId: summary.youtubeVideoId.isNotEmpty
                                 ? summary.youtubeVideoId
                                 : null,
-                            maxCacheDimension: 240,
+                            maxCacheDimension: 200,
                           ),
                         if (showPlayBadge)
                           Positioned(
-                            right: 8,
-                            bottom: 8,
+                            right: 6,
+                            bottom: 6,
                             child: Container(
-                              width: 30,
-                              height: 30,
+                              width: 26,
+                              height: 26,
                               decoration: const BoxDecoration(
                                 color: RiVibeColors.accent,
                                 shape: BoxShape.circle,
@@ -518,7 +516,7 @@ class _HomeShelfCard extends StatelessWidget {
                               child: const Icon(
                                 Icons.play_arrow_rounded,
                                 color: Colors.white,
-                                size: 20,
+                                size: 17,
                               ),
                             ),
                           ),
@@ -526,13 +524,13 @@ class _HomeShelfCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(height: 7),
+                const SizedBox(height: 6),
                 Text(
                   summary.title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 12,
+                    fontSize: 11.5,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -577,12 +575,12 @@ class _SquareTrackCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       width: width,
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
         color: isActive
             ? RiVibeColors.accent.withValues(alpha: 0.08)
             : const Color(0xFF10131B),
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: isActive
               ? RiVibeColors.accentBright.withValues(alpha: 0.48)
@@ -595,7 +593,7 @@ class _SquareTrackCard extends StatelessWidget {
           AspectRatio(
             aspectRatio: 1,
             child: InkWell(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(10),
               onTap: onPlay,
               child: Stack(
                 fit: StackFit.expand,
@@ -603,16 +601,16 @@ class _SquareTrackCard extends StatelessWidget {
                   ArtworkImage(
                     src: track.artworkUrl,
                     youtubeVideoId: track.youtubeVideoId,
-                    borderRadius: BorderRadius.circular(12),
-                    maxCacheDimension: 320,
+                    borderRadius: BorderRadius.circular(10),
+                    maxCacheDimension: 260,
                   ),
                   if (isActive)
                     Positioned(
-                      right: 8,
-                      bottom: 8,
+                      right: 6,
+                      bottom: 6,
                       child: Container(
-                        width: 32,
-                        height: 32,
+                        width: 26,
+                        height: 26,
                         decoration: const BoxDecoration(
                           color: RiVibeColors.accent,
                           shape: BoxShape.circle,
@@ -621,11 +619,11 @@ class _SquareTrackCard extends StatelessWidget {
                         child: isPlaying
                             ? const EqualizerBars(
                                 color: Colors.white,
-                                height: 12,
+                                height: 10,
                               )
                             : const Icon(
                                 Icons.play_arrow_rounded,
-                                size: 18,
+                                size: 16,
                                 color: Colors.white,
                               ),
                       ),
@@ -634,7 +632,7 @@ class _SquareTrackCard extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Row(
             children: [
               Expanded(
@@ -648,7 +646,7 @@ class _SquareTrackCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 12,
                           fontWeight: FontWeight.w600,
                           color: isActive
                               ? RiVibeColors.accentBright
@@ -660,7 +658,7 @@ class _SquareTrackCard extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 11,
+                          fontSize: 10.5,
                           color: RiVibeColors.textMuted,
                         ),
                       ),
@@ -672,11 +670,11 @@ class _SquareTrackCard extends StatelessWidget {
                 tooltip: 'Add ${track.title} to queue',
                 visualDensity: VisualDensity.compact,
                 padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
                 onPressed: onAddToQueue,
                 icon: const Icon(
                   Icons.playlist_add_rounded,
-                  size: 17,
+                  size: 16,
                   color: RiVibeColors.textMuted,
                 ),
               ),

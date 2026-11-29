@@ -1219,5 +1219,9 @@ void main() {
     await tester.pump();
     expect(find.text('Your Stats'), findsOneWidget);
     expect(find.byKey(const ValueKey('global-shuffle-fab')), findsOneWidget);
+    expect(
+      buildRiVibeTheme().textTheme.bodyMedium?.fontFamily,
+      ThemeData.dark(useMaterial3: true).textTheme.bodyMedium?.fontFamily,
+    );
   });
 }
