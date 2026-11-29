@@ -36,6 +36,7 @@ jobs:
           cache-dependency-path: backend/package-lock.json
       - run: npm --prefix backend ci --prefer-offline --no-audit --no-fund
       - run: npm --prefix backend run typecheck
+      - run: npm --prefix backend test
       - run: npm --prefix backend run build
 
   build-android-apk:
