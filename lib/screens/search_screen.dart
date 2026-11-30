@@ -4,11 +4,14 @@ import '../core/format_utils.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart' hide RepeatMode;
 import '../services/music_apis.dart';
+import '../state/app_providers.dart';
 import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../widgets/artwork_image.dart';
 import '../widgets/track_row.dart';
+
+enum _SearchResultFilter { all, songs, artists }
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key, required this.focusNode});
@@ -22,6 +25,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   late final TextEditingController _controller = TextEditingController(
     text: ref.read(libraryProvider).searchQuery,
   );
+  _SearchResultFilter _filter = _SearchResultFilter.all;
 
   @override
   void dispose() {
@@ -71,7 +75,19 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final hasQuery = query.trim().isNotEmpty;
     final results = libSlice.searchResults;
     final artistProfile = libSlice.matchedArtistProfile;
-    final displayTracks = _mergeArtistAndSearchTracks(query, artistProfile, results);
+    final displayTracks = _mergeArtistAndSearchTracks(
+      query,
+      artistProfile,
+      results,
+      sortByPopularity: _filter == _SearchResultFilter.songs,
+    );
+    final artistMatches = hasQuery
+        ? MusicApiService.rankArtistsByPopularity(
+            query: query,
+            tracks: displayTracks,
+            matchedProfile: artistProfile,
+          )
+        : const <SearchArtistMatch>[];
     final likedIds = libSlice.likedIds;
 
     return CustomScrollView(
@@ -121,9 +137,61 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                 ),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 14),
               if (hasQuery) ...[
-                if (libSlice.isLoadingArtistProfile && artistProfile == null) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('All', style: TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      selected: _filter == _SearchResultFilter.all,
+                      selectedColor: RiVibeColors.accent,
+                      onSelected: (_) => setState(() => _filter = _SearchResultFilter.all),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Songs', style: TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      selected: _filter == _SearchResultFilter.songs,
+                      selectedColor: RiVibeColors.accent,
+                      onSelected: (_) => setState(() => _filter = _SearchResultFilter.songs),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Artists', style: TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      selected: _filter == _SearchResultFilter.artists,
+                      selectedColor: RiVibeColors.accent,
+                      onSelected: (_) => setState(() => _filter = _SearchResultFilter.artists),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(left: 2),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.trending_up_rounded,
+                            size: 14,
+                            color: RiVibeColors.accentBright,
+                          ),
+                          SizedBox(width: 4),
+                          Text(
+                            'By popularity',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: RiVibeColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (_filter == _SearchResultFilter.all &&
+                    libSlice.isLoadingArtistProfile &&
+                    artistProfile == null) ...[
                   Row(
                     children: [
                       const Icon(
@@ -149,7 +217,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   const SizedBox(height: 6),
                   const LinearProgressIndicator(minHeight: 2),
                   const SizedBox(height: 14),
-                ] else if (artistProfile != null) ...[
+                ] else if (_filter == _SearchResultFilter.all && artistProfile != null) ...[
                   _ArtistSearchProfileCard(
                     key: const ValueKey('search-artist-card'),
                     profile: artistProfile,
@@ -180,9 +248,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        artistProfile != null
-                            ? 'Songs by ${artistProfile.name}'
-                            : 'Results for "${query.trim()}"',
+                        _filter == _SearchResultFilter.artists
+                            ? 'Artists sorted by popularity'
+                            : (_filter == _SearchResultFilter.songs
+                                ? 'Songs sorted by popularity'
+                                : (artistProfile != null
+                                    ? 'Songs by ${artistProfile.name}'
+                                    : 'Results for "${query.trim()}"')),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
@@ -192,7 +264,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       (libSlice.isSearching || libSlice.isLoadingArtistProfile) &&
                               displayTracks.isEmpty
                           ? 'Searching...'
-                          : '${displayTracks.length} tracks',
+                          : (_filter == _SearchResultFilter.artists
+                              ? '${artistMatches.length} artists'
+                              : '${displayTracks.length} tracks'),
                       style: const TextStyle(fontSize: 12, color: RiVibeColors.textMuted),
                     ),
                   ],
@@ -204,7 +278,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     padding: EdgeInsets.symmetric(vertical: 24),
                     child: LinearProgressIndicator(minHeight: 2),
                   )
-                else if (displayTracks.isEmpty && artistProfile == null)
+                else if (_filter == _SearchResultFilter.artists && artistMatches.isEmpty ||
+                    _filter != _SearchResultFilter.artists &&
+                        displayTracks.isEmpty &&
+                        artistProfile == null)
                   Container(
                     padding: const EdgeInsets.symmetric(vertical: 42, horizontal: 20),
                     decoration: BoxDecoration(
@@ -273,7 +350,38 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             ]),
           ),
         ),
-        if (hasQuery && displayTracks.isNotEmpty)
+        if (hasQuery && _filter == _SearchResultFilter.artists && artistMatches.isNotEmpty)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
+            sliver: SliverList.builder(
+              itemCount: artistMatches.length,
+              itemBuilder: (_, idx) {
+                final match = artistMatches[idx];
+                return _PopularArtistResultRow(
+                  key: ValueKey('artist-pop-${match.name}'),
+                  artist: match,
+                  onPlay: match.tracks.isNotEmpty
+                      ? () {
+                          libraryNotifier.addRecentSearch(query);
+                          playerNotifier.playTrack(
+                            match.tracks.first,
+                            contextTracks: match.tracks,
+                            appendSimilar: true,
+                          );
+                        }
+                      : null,
+                  onOpenProfile: () {
+                    libraryNotifier.addRecentSearch(query);
+                    overlayNotifier.openArtistInfo(
+                      match.name,
+                      match.tracks.isNotEmpty ? match.tracks.first : null,
+                    );
+                  },
+                );
+              },
+            ),
+          )
+        else if (hasQuery && _filter != _SearchResultFilter.artists && displayTracks.isNotEmpty)
           SliverPadding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
             sliver: SliverList.builder(
@@ -343,8 +451,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   static List<Track> _mergeArtistAndSearchTracks(
     String query,
     ArtistProfileInfo? artistProfile,
-    List<Track> searchResults,
-  ) {
+    List<Track> searchResults, {
+    bool sortByPopularity = false,
+  }) {
     final merged = <Track>[];
     final seenIds = <String>{};
     final seenKeys = <String>{};
@@ -365,7 +474,114 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       addTrack(track);
     }
     if (merged.length <= 1 || query.trim().isEmpty) return merged;
-    return MusicApiService.rankSearchTracks(query, merged);
+    return MusicApiService.rankSearchTracks(
+      query,
+      merged,
+      sortByPopularity: sortByPopularity,
+    );
+  }
+}
+
+class _PopularArtistResultRow extends ConsumerWidget {
+  const _PopularArtistResultRow({
+    super.key,
+    required this.artist,
+    required this.onPlay,
+    required this.onOpenProfile,
+  });
+
+  final SearchArtistMatch artist;
+  final VoidCallback? onPlay;
+  final VoidCallback onOpenProfile;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final asyncImg = ref.watch(artistImageUrlProvider(artist.name));
+    final fetchedUrl = asyncImg.valueOrNull ?? '';
+    final effectiveImg = fetchedUrl.isNotEmpty ? fetchedUrl : artist.artworkUrl;
+    final seedTrack = artist.tracks.isNotEmpty ? artist.tracks.first : null;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: InkWell(
+        onTap: onOpenProfile,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: const Color(0xFF0E1017),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: RiVibeColors.borderSubtle),
+          ),
+          child: Row(
+            children: [
+              ClipOval(
+                child: ArtworkImage(
+                  src: effectiveImg,
+                  youtubeVideoId: seedTrack?.youtubeVideoId,
+                  width: 52,
+                  height: 52,
+                  keepPreviousImage: true,
+                  maxCacheDimension: 160,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            artist.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w700,
+                              color: RiVibeColors.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (artist.isVerified) ...[
+                          const SizedBox(width: 5),
+                          const Icon(
+                            Icons.verified_rounded,
+                            size: 15,
+                            color: Color(0xFF93E8AE),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Artist • ${artist.tracks.length} matching hit${artist.tracks.length == 1 ? '' : 's'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: RiVibeColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (onPlay != null)
+                IconButton(
+                  tooltip: 'Play ${artist.name}',
+                  onPressed: onPlay,
+                  icon: const Icon(
+                    Icons.play_circle_fill_rounded,
+                    size: 32,
+                    color: RiVibeColors.accent,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 

@@ -340,7 +340,16 @@ public final class InnertubeJsonParser {
         String thumb = extractLastThumbnail(optArray(renderer, "thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails"));
         boolean explicit = hasExplicitBadge(renderer.optJSONArray("badges"));
 
-        return buildTrackJson(videoId, title, meta.artist, meta.album, thumb, meta.durationSec, explicit);
+        return buildTrackJson(
+                videoId,
+                title,
+                meta.artist,
+                meta.album,
+                thumb,
+                meta.durationSec,
+                explicit,
+                meta.popularity
+        );
     }
 
     private static JSONObject parsePlaylistPanelVideo(JSONObject renderer) {
@@ -373,24 +382,35 @@ public final class InnertubeJsonParser {
         String thumb = extractLastThumbnail(optArray(renderer, "thumbnail", "thumbnails"));
         boolean explicit = hasExplicitBadge(renderer.optJSONArray("badges"));
 
-        return buildTrackJson(videoId, title, meta.artist, meta.album, thumb, durationSec, explicit);
+        return buildTrackJson(
+                videoId,
+                title,
+                meta.artist,
+                meta.album,
+                thumb,
+                durationSec,
+                explicit,
+                meta.popularity
+        );
     }
 
     private static final class ParsedMetadata {
         final String artist;
         final String album;
         final int durationSec;
+        final int popularity;
 
-        ParsedMetadata(String artist, String album, int durationSec) {
+        ParsedMetadata(String artist, String album, int durationSec, int popularity) {
             this.artist = artist;
             this.album = album;
             this.durationSec = durationSec;
+            this.popularity = popularity;
         }
     }
 
     private static ParsedMetadata parseRunsMetadata(JSONArray runs) {
         if (runs == null || runs.length() == 0) {
-            return new ParsedMetadata("YouTube Music", "YouTube Music", 0);
+            return new ParsedMetadata("YouTube Music", "YouTube Music", 0, -1);
         }
 
         List<List<JSONObject>> groups = new ArrayList<>();
@@ -422,6 +442,16 @@ public final class InnertubeJsonParser {
             }
         }
 
+        int popularity = -1;
+        for (List<JSONObject> group : groups) {
+            for (JSONObject r : group) {
+                int pop = parsePlayCountPopularity(r.optString("text", ""));
+                if (pop > popularity) {
+                    popularity = pop;
+                }
+            }
+        }
+
         StringBuilder artistBuilder = new StringBuilder();
         if (!groups.isEmpty()) {
             // Skip leading label like "Song" or "Video" when first group lacks navigationEndpoint
@@ -445,15 +475,42 @@ public final class InnertubeJsonParser {
             int albumGroupIndex = artistGroupIndex + 1;
             if (albumGroupIndex < groups.size() && !groups.get(albumGroupIndex).isEmpty()) {
                 String candidateAlbum = groups.get(albumGroupIndex).get(0).optString("text", "").trim();
-                if (!candidateAlbum.isEmpty() && !candidateAlbum.endsWith("plays")) {
+                String lowerAlbum = candidateAlbum.toLowerCase(Locale.US);
+                if (!candidateAlbum.isEmpty()
+                        && !lowerAlbum.endsWith("plays")
+                        && !lowerAlbum.endsWith("views")) {
                     album = candidateAlbum;
                 }
             }
             String artist = artistBuilder.length() > 0 ? artistBuilder.toString() : "YouTube Music";
-            return new ParsedMetadata(artist, album, durationSec);
+            return new ParsedMetadata(artist, album, durationSec, popularity);
         }
 
-        return new ParsedMetadata("YouTube Music", "YouTube Music", durationSec);
+        return new ParsedMetadata("YouTube Music", "YouTube Music", durationSec, popularity);
+    }
+
+    private static int parsePlayCountPopularity(String rawText) {
+        if (rawText == null) return -1;
+        String clean = rawText.trim().toLowerCase(Locale.US).replace(",", "");
+        if (!clean.contains("play") && !clean.contains("view")) return -1;
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("([0-9]+(?:\\.[0-9]+)?)\\s*([kmb])?\\s*(?:plays?|views?)")
+                .matcher(clean);
+        if (!m.find()) return -1;
+        double num;
+        try {
+            num = Double.parseDouble(m.group(1));
+        } catch (NumberFormatException e) {
+            return -1;
+        }
+        String suffix = m.group(2);
+        if ("b".equals(suffix)) num *= 1_000_000_000.0;
+        else if ("m".equals(suffix)) num *= 1_000_000.0;
+        else if ("k".equals(suffix)) num *= 1_000.0;
+        if (num <= 0) return -1;
+        double logScore = Math.log10(num);
+        int score = (int) Math.round((logScore - 2.0) * 12.5 + 30.0);
+        return Math.max(25, Math.min(99, score));
     }
 
     private static String extractLastThumbnail(JSONArray thumbs) {
@@ -479,7 +536,8 @@ public final class InnertubeJsonParser {
             String album,
             String artworkUrl,
             int durationSec,
-            boolean explicit
+            boolean explicit,
+            int popularity
     ) {
         try {
             JSONObject obj = new JSONObject();
@@ -495,6 +553,9 @@ public final class InnertubeJsonParser {
             obj.put("source", "youtube");
             obj.put("externalUrl", "https://music.youtube.com/watch?v=" + videoId);
             obj.put("explicit", explicit);
+            if (popularity > 0) {
+                obj.put("popularity", popularity);
+            }
             return obj;
         } catch (JSONException e) {
             return null;

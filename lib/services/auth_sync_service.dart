@@ -296,4 +296,24 @@ class AuthSyncService {
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
   }
+
+  Future<Map<String, dynamic>> exportAccountVaultMap() => _db.exportVaultMap();
+
+  Future<String> exportAccountVaultJson() async {
+    final map = await _db.exportVaultMap();
+    return jsonEncode(map);
+  }
+
+  Future<int> importAccountVaultJson(String rawJson) async {
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(rawJson);
+    } catch (_) {
+      throw const AccountAuthException('Invalid JSON recovery file.');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw const AccountAuthException('Invalid recovery file format.');
+    }
+    return _db.importVaultMap(decoded);
+  }
 }

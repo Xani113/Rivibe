@@ -6,6 +6,24 @@ import '../models/music_models.dart';
 import 'native_audio_bridge.dart';
 import 'seed_catalog.dart';
 
+class SearchArtistMatch {
+  const SearchArtistMatch({
+    required this.name,
+    required this.popularityScore,
+    required this.maxTrackPopularity,
+    required this.tracks,
+    this.artworkUrl = '',
+    this.isVerified = false,
+  });
+
+  final String name;
+  final int popularityScore;
+  final int maxTrackPopularity;
+  final List<Track> tracks;
+  final String artworkUrl;
+  final bool isVerified;
+}
+
 class MusicApiService {
   MusicApiService(this._bridge, [http.Client? client]) : _client = client ?? http.Client();
 
@@ -67,7 +85,12 @@ class MusicApiService {
             genres: [item['genre']?.toString() ?? 'Electronic'],
             moods: const ['for-you', 'chill'],
             source: MusicProviderId.audius,
-            popularity: 78,
+            popularity: () {
+              final plays = (item['play_count'] as num?)?.toDouble() ?? 0;
+              if (plays <= 0) return 76;
+              final score = ((math.log(plays) / math.ln10 - 2.0) * 12.5 + 32.0).round();
+              return score.clamp(45, 98);
+            }(),
           );
         })
         .toList();
@@ -79,10 +102,16 @@ class MusicApiService {
     final json = await _fetchJson(url);
     if (json is! Map<String, dynamic>) return const [];
     final results = json['results'] as List<dynamic>? ?? const [];
-    return results
+    final valid = results
         .whereType<Map<String, dynamic>>()
         .where((i) => i['trackName'] != null && i['artistName'] != null)
-        .map((i) {
+        .toList(growable: false);
+    return valid
+        .asMap()
+        .entries
+        .map((entry) {
+          final idx = entry.key;
+          final i = entry.value;
           final art = (i['artworkUrl100']?.toString() ?? '').replaceAll('100x100bb', '600x600bb');
           final genre = i['primaryGenreName']?.toString() ?? 'Pop';
           final preview = i['previewUrl']?.toString();
@@ -100,7 +129,7 @@ class MusicApiService {
             genres: [genre],
             moods: const ['for-you'],
             source: MusicProviderId.itunes,
-            popularity: 82,
+            popularity: (92 - idx * 2).clamp(60, 92),
           );
         })
         .toList();
@@ -111,9 +140,13 @@ class MusicApiService {
     caseSensitive: false,
   );
 
-  /// Ranks tracks for search relevance so official/famous artist & song matches
-  /// appear ahead of amateur covers, karaoke, or unrelated remixes.
-  static List<Track> rankSearchTracks(String query, List<Track> tracks) {
+  /// Ranks tracks for search relevance and popularity so official/famous
+  /// hits appear ahead of amateur covers, karaoke, or unrelated remixes.
+  static List<Track> rankSearchTracks(
+    String query,
+    List<Track> tracks, {
+    bool sortByPopularity = false,
+  }) {
     if (tracks.length <= 1) return tracks;
     String cleanWords(String s) => s
         .toLowerCase()
@@ -138,23 +171,24 @@ class MusicApiService {
           .where((a) => a.isNotEmpty)
           .toList(growable: false);
 
-      var score = ((track.popularity ?? 50) * 0.65).round();
+      final popWeight = sortByPopularity ? 2.4 : 0.75;
+      var score = ((track.popularity ?? 50) * popWeight).round();
       score += math.max(0, 28 - idx * 2);
 
       if (nt == nq) {
-        score += 150;
+        score += sortByPopularity ? 90 : 150;
       } else if (nt.startsWith('$nq ')) {
-        score += 100;
+        score += sortByPopularity ? 55 : 100;
       } else if (nt.contains(nq)) {
-        score += 45;
+        score += sortByPopularity ? 30 : 45;
       }
 
       if (artistParts.any((a) => a == nq)) {
-        score += 130;
+        score += sortByPopularity ? 80 : 130;
       } else if (artistParts.any((a) => a.startsWith(nq))) {
-        score += 75;
+        score += sortByPopularity ? 45 : 75;
       } else if (na.contains(nq)) {
-        score += 35;
+        score += 25;
       }
 
       for (final token in qTokens) {
@@ -194,6 +228,88 @@ class MusicApiService {
       return cmp != 0 ? cmp : a.idx.compareTo(b.idx);
     });
     return indexed.map((e) => e.track).toList(growable: false);
+  }
+
+  static List<SearchArtistMatch> rankArtistsByPopularity({
+    required String query,
+    required List<Track> tracks,
+    ArtistProfileInfo? matchedProfile,
+  }) {
+    final nq = normalizeText(query);
+    final grouped = <String, ({String displayName, List<Track> tracks})>{};
+
+    for (final track in tracks) {
+      for (final rawName in splitArtistNames(track.artist)) {
+        final clean = rawName.trim();
+        final norm = normalizeText(clean);
+        if (clean.isEmpty || norm == 'youtube music' || norm == 'music') continue;
+        final bucket = grouped.putIfAbsent(
+          norm,
+          () => (displayName: clean, tracks: <Track>[]),
+        );
+        bucket.tracks.add(track);
+      }
+    }
+
+    if (matchedProfile != null && matchedProfile.name.trim().isNotEmpty) {
+      final clean = matchedProfile.name.trim();
+      final norm = normalizeText(clean);
+      final bucket = grouped.putIfAbsent(
+        norm,
+        () => (displayName: clean, tracks: <Track>[]),
+      );
+      final seenIds = bucket.tracks.map((t) => t.id).toSet();
+      for (final t in matchedProfile.topTracks) {
+        if (seenIds.add(t.id)) {
+          bucket.tracks.add(t);
+        }
+      }
+    }
+
+    final out = <SearchArtistMatch>[];
+    for (final entry in grouped.entries) {
+      final norm = entry.key;
+      final name = entry.value.displayName;
+      final sortedTracks = rankSearchTracks(query, entry.value.tracks, sortByPopularity: true);
+      final maxPop = sortedTracks.fold<int>(
+        50,
+        (best, t) => math.max<int>(best, t.popularity ?? 50),
+      );
+      final isMatchedProfile =
+          matchedProfile != null && normalizeText(matchedProfile.name) == norm;
+
+      var score = maxPop * 2 + math.min<int>(60, sortedTracks.length * 10);
+      if (nq.isNotEmpty) {
+        if (norm == nq) {
+          score += 140;
+        } else if (norm.startsWith(nq)) {
+          score += 80;
+        } else if (norm.contains(nq)) {
+          score += 40;
+        }
+      }
+      if (isMatchedProfile) {
+        score += 45;
+      }
+
+      final art = isMatchedProfile && matchedProfile.artworkUrl.isNotEmpty
+          ? matchedProfile.artworkUrl
+          : sortedTracks.map((t) => t.artworkUrl).where((u) => u.isNotEmpty).firstOrNull ?? '';
+
+      out.add(
+        SearchArtistMatch(
+          name: name,
+          popularityScore: score,
+          maxTrackPopularity: maxPop,
+          tracks: sortedTracks,
+          artworkUrl: art,
+          isVerified: isMatchedProfile || sortedTracks.length >= 2 || maxPop >= 85,
+        ),
+      );
+    }
+
+    out.sort((a, b) => b.popularityScore.compareTo(a.popularityScore));
+    return out;
   }
 
   List<Track> _mergeDeduplicate(List<List<Track>> lists) {

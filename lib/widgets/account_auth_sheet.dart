@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../core/theme.dart';
+import '../state/app_providers.dart';
 import '../state/auth_provider.dart';
 import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
@@ -241,6 +242,49 @@ class _AccountAuthSheetState extends ConsumerState<_AccountAuthSheet> {
                     ),
                   ],
                 ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      final playerNotifier = ref.read(playerProvider.notifier);
+                      try {
+                        final bridge = ref.read(nativeAudioBridgeProvider);
+                        final payload =
+                            await ref.read(authProvider.notifier).exportAccountRecoveryJson();
+                        final ok = await bridge.exportBackupFile(
+                          jsonPayload: payload,
+                          fileName: 'rivibe-account-vault.json',
+                        );
+                        if (context.mounted) {
+                          playerNotifier.showToast(
+                            ok
+                                ? 'Recovery file saved (survives uninstall)'
+                                : 'Save cancelled',
+                          );
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          playerNotifier.showToast('Failed to save recovery file: $e');
+                        }
+                      }
+                    },
+                    icon: const Icon(
+                      Icons.save_alt_rounded,
+                      size: 16,
+                      color: RiVibeColors.accentBright,
+                    ),
+                    label: const Text(
+                      'Save Recovery File (Survives Uninstall)',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Tip: Without a Sync Server URL, local accounts live in app storage. Save a recovery file before uninstalling; future app updates keep data automatically.',
+                  style: TextStyle(fontSize: 10.5, color: RiVibeColors.textMuted),
+                ),
               ] else ...[
                 Row(
                   children: [
@@ -380,6 +424,56 @@ class _AccountAuthSheetState extends ConsumerState<_AccountAuthSheet> {
                           ? 'Please wait...'
                           : (_isSignUp ? 'Sign Up & Save Library' : 'Sign In & Restore Library'),
                       style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: auth.isBusy
+                        ? null
+                        : () async {
+                            final playerNotifier = ref.read(playerProvider.notifier);
+                            try {
+                              final raw = await ref
+                                  .read(nativeAudioBridgeProvider)
+                                  .importBackupFile();
+                              if (raw == null || raw.trim().isEmpty) return;
+                              final restored = await ref
+                                  .read(authProvider.notifier)
+                                  .restoreAccountRecoveryJson(raw);
+                              if (!context.mounted) return;
+                              ref.read(authProvider.notifier).clearError();
+                              if (restored > 0 &&
+                                  _emailCtrl.text.trim().isNotEmpty &&
+                                  _passwordCtrl.text.isNotEmpty) {
+                                final loggedIn = await ref.read(authProvider.notifier).login(
+                                      email: _emailCtrl.text.trim(),
+                                      password: _passwordCtrl.text,
+                                    );
+                                if (loggedIn && context.mounted) {
+                                  playerNotifier.showToast('Restored account & signed in');
+                                  return;
+                                }
+                              }
+                              if (context.mounted) {
+                                playerNotifier.showToast(
+                                  restored > 0
+                                      ? 'Restored $restored account(s) — tap Sign In now'
+                                      : 'No accounts found in selected file',
+                                );
+                              }
+                            } catch (e) {
+                              if (context.mounted) {
+                                playerNotifier.showToast('Restore failed: $e');
+                              }
+                            }
+                          },
+                    icon: const Icon(Icons.restore_rounded, size: 16, color: RiVibeColors.accentBright),
+                    label: const Text(
+                      'Restore Account Backup (.json)',
+                      style: TextStyle(fontSize: 12),
                     ),
                   ),
                 ),

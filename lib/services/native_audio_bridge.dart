@@ -155,7 +155,7 @@ Track normalizeNativeTrackDto(Map<dynamic, dynamic> dto) {
     externalUrl: dto['externalUrl']?.toString() ??
         (rawVid.isNotEmpty ? 'https://music.youtube.com/watch?v=$rawVid' : null),
     explicit: dto['explicit'] == true,
-    popularity: 92,
+    popularity: (dto['popularity'] as num?)?.toInt().clamp(1, 100) ?? 78,
   );
 }
 

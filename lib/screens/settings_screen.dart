@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart';
 import '../state/app_providers.dart';
+import '../state/auth_provider.dart';
 import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
@@ -161,10 +162,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final storage = ref.read(storageServiceProvider);
       final bridge = ref.read(nativeAudioBridgeProvider);
+      final accountsVault = await ref.read(authSyncServiceProvider).exportAccountVaultMap();
       final now = DateTime.now();
       final dateStamp =
           '${now.year.toString().padLeft(4, '0')}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
-      final jsonPayload = storage.exportBackupJson();
+      final jsonPayload = storage.exportBackupJson(accountsVault: accountsVault);
       final ok = await bridge.exportBackupFile(
         jsonPayload: jsonPayload,
         fileName: 'rivibe-backup-$dateStamp.json',
@@ -199,6 +201,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         return;
       }
       final summary = await storage.importBackupJson(rawJson);
+      try {
+        await ref.read(authProvider.notifier).restoreAccountRecoveryJson(rawJson);
+      } catch (_) {}
       ref.read(settingsProvider.notifier).reloadFromStorage();
       ref.read(libraryProvider.notifier).reloadFromStorage();
       if (!mounted) return;

@@ -711,6 +711,19 @@ void main() {
     expect(find.text('Songs by Arpit Bala'), findsOneWidget);
     expect(find.text('Rakhlo Tum Chupaake'), findsWidgets);
 
+    // Switch between Popular Songs and Popular Artists filters
+    await tester.tap(find.text('Songs'));
+    await tester.pump();
+    expect(find.text('Songs sorted by popularity'), findsOneWidget);
+
+    await tester.tap(find.text('Artists'));
+    await tester.pump();
+    expect(find.text('Artists sorted by popularity'), findsOneWidget);
+    expect(find.byKey(const ValueKey('artist-pop-Arpit Bala')), findsOneWidget);
+
+    await tester.tap(find.text('All'));
+    await tester.pump();
+
     // Open full artist profile modal from Search card
     await tester.tap(find.text('About Artist'));
     await tester.pump();

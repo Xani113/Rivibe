@@ -192,6 +192,15 @@ class AuthNotifier extends Notifier<AuthState> {
       state = const AuthState();
     }
   }
+
+  Future<String> exportAccountRecoveryJson() async {
+    await syncNow();
+    return _authSync.exportAccountVaultJson();
+  }
+
+  Future<int> restoreAccountRecoveryJson(String rawJson) async {
+    return _authSync.importAccountVaultJson(rawJson);
+  }
 }
 
 final authProvider = NotifierProvider<AuthNotifier, AuthState>(AuthNotifier.new);

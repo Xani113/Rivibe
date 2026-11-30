@@ -13,6 +13,7 @@ import 'package:rivibe/services/app_update_service.dart';
 import 'package:rivibe/services/history_storage.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
+import 'package:rivibe/services/seed_catalog.dart';
 import 'package:rivibe/services/storage_service.dart';
 import 'package:rivibe/state/app_providers.dart';
 import 'package:rivibe/state/auth_provider.dart';
@@ -1349,6 +1350,115 @@ void main() {
       expect(img1, 'https://cdn-images.dzcdn.net/images/artist/local-train/250x250.jpg');
       expect(img2, img1);
       expect(deezerHits, 1);
+    });
+
+    test('AccountDb recovery vault restores accounts + playlists across fresh DB wipe', () async {
+      final oldDb = AccountDb.inMemory();
+      final user = await oldDb.signUp(
+        displayName: 'Sanidhya',
+        email: 'sanidhya@rivibe.app',
+        password: 'mypassword',
+      );
+      await oldDb.saveSnapshot(
+        userId: user.id,
+        tasteProfile: const TasteProfile(likedTrackIds: ['t-1']),
+        playlists: [
+          ...defaultPlaylists,
+          const Playlist(
+            id: 'pl-custom-1',
+            name: 'Post Reinstall Favorites',
+            description: 'Saved across uninstall',
+            coverUrl: '',
+            trackIds: ['t-1'],
+            createdAt: 1000,
+          ),
+        ],
+        tracks: _sampleCatalog().take(1).toList(),
+      );
+
+      final exported = await oldDb.exportVaultMap();
+
+      // Simulate fresh install after uninstall
+      final freshDb = AccountDb.inMemory();
+      expect(
+        () => freshDb.login(email: 'sanidhya@rivibe.app', password: 'mypassword'),
+        throwsA(
+          predicate<AccountAuthException>(
+            (e) => e.message.contains('No account found for "sanidhya@rivibe.app"'),
+          ),
+        ),
+      );
+
+      final count = await freshDb.importVaultMap(exported);
+      expect(count, 1);
+      final restoredUser = await freshDb.login(
+        email: 'sanidhya@rivibe.app',
+        password: 'mypassword',
+      );
+      expect(restoredUser.displayName, 'Sanidhya');
+      final snap = await freshDb.loadSnapshot(restoredUser.id);
+      expect(snap?.tasteProfile.likedTrackIds, contains('t-1'));
+      expect(snap?.playlists.any((p) => p.name == 'Post Reinstall Favorites'), isTrue);
+    });
+
+    test('Search ranks songs and artists by popularity cleanly', () {
+      const lessPopular = Track(
+        id: 'yt-low',
+        title: 'Love Story Demo',
+        artist: 'Indie Cover Band',
+        album: 'Covers',
+        artworkUrl: '',
+        youtubeVideoId: 'low1',
+        streamType: StreamType.youtube,
+        durationSec: 200,
+        genres: ['Pop'],
+        moods: ['for-you'],
+        source: MusicProviderId.youtube,
+        popularity: 42,
+      );
+      const viralHit = Track(
+        id: 'yt-high',
+        title: 'Love Story',
+        artist: 'Taylor Swift',
+        album: 'Fearless',
+        artworkUrl: '',
+        youtubeVideoId: 'high1',
+        streamType: StreamType.youtube,
+        durationSec: 235,
+        genres: ['Pop'],
+        moods: ['for-you'],
+        source: MusicProviderId.youtube,
+        popularity: 98,
+      );
+      const midHit = Track(
+        id: 'yt-mid',
+        title: 'Love Story Live',
+        artist: 'Taylor Swift',
+        album: 'Tour',
+        artworkUrl: '',
+        youtubeVideoId: 'mid1',
+        streamType: StreamType.youtube,
+        durationSec: 240,
+        genres: ['Pop'],
+        moods: ['for-you'],
+        source: MusicProviderId.youtube,
+        popularity: 85,
+      );
+
+      final sortedSongs = MusicApiService.rankSearchTracks(
+        'Love',
+        [lessPopular, midHit, viralHit],
+        sortByPopularity: true,
+      );
+      expect(sortedSongs.map((t) => t.id), ['yt-high', 'yt-mid', 'yt-low']);
+
+      final sortedArtists = MusicApiService.rankArtistsByPopularity(
+        query: 'Love',
+        tracks: [lessPopular, midHit, viralHit],
+      );
+      expect(sortedArtists.first.name, 'Taylor Swift');
+      expect(sortedArtists.first.tracks.length, 2);
+      expect(sortedArtists.first.popularityScore, greaterThan(sortedArtists.last.popularityScore));
     });
   });
 }

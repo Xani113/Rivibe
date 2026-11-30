@@ -220,7 +220,10 @@ class StorageService {
     } catch (_) {}
   }
 
-  String exportBackupJson({List<Map<String, dynamic>> playHistory = const []}) {
+  String exportBackupJson({
+    List<Map<String, dynamic>> playHistory = const [],
+    Map<String, dynamic>? accountsVault,
+  }) {
     final savedTracks = loadSavedTracks()
         .where((t) => t.source != MusicProviderId.seed)
         .take(200)
@@ -238,6 +241,7 @@ class StorageService {
       'apiVault': loadApiVault().toJson(),
       'recentSearches': loadRecentSearches(),
       'playHistory': playHistory,
+      'accountsVault': ?accountsVault,
     });
   }
 

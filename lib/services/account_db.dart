@@ -200,9 +200,13 @@ class AccountDb {
 
     if (_useMemoryOnly) {
       final rec = _memUsersByEmail[normEmail];
-      if (rec == null ||
-          !_constantTimeEquals(_hashPassword(password, rec.salt), rec.passwordHash)) {
-        throw const AccountAuthException('Invalid email or password.');
+      if (rec == null) {
+        throw AccountAuthException(
+          'No account found for "$normEmail" on this device. Uninstalling deletes local-only accounts—create an account, restore a recovery file, or connect a Sync Server.',
+        );
+      }
+      if (!_constantTimeEquals(_hashPassword(password, rec.salt), rec.passwordHash)) {
+        throw const AccountAuthException('Incorrect password.');
       }
       return rec.account;
     }
@@ -215,13 +219,15 @@ class AccountDb {
       limit: 1,
     );
     if (rows.isEmpty) {
-      throw const AccountAuthException('Invalid email or password.');
+      throw AccountAuthException(
+        'No account found for "$normEmail" on this device. Uninstalling deletes local-only accounts—create an account, restore a recovery file, or connect a Sync Server.',
+      );
     }
     final row = rows.first;
     final salt = row['salt'] as String? ?? '';
     final expectedHash = row['password_hash'] as String? ?? '';
     if (!_constantTimeEquals(_hashPassword(password, salt), expectedHash)) {
-      throw const AccountAuthException('Invalid email or password.');
+      throw const AccountAuthException('Incorrect password.');
     }
 
     return UserAccount(
@@ -332,6 +338,147 @@ class AccountDb {
     } catch (_) {
       return null;
     }
+  }
+
+  Future<Map<String, dynamic>> exportVaultMap() async {
+    final entries = <Map<String, dynamic>>[];
+
+    if (_useMemoryOnly) {
+      for (final rec in _memUsersByEmail.values) {
+        final snap = _memSnapshots[rec.account.id];
+        entries.add({
+          'id': rec.account.id,
+          'email': rec.account.email,
+          'displayName': rec.account.displayName,
+          'passwordHash': rec.passwordHash,
+          'salt': rec.salt,
+          'createdAtMs': rec.account.createdAtMs,
+          if (snap != null)
+            'snapshot': {
+              'tasteProfile': snap.tasteProfile.toJson(),
+              'playlists': snap.playlists.map((p) => p.toJson()).toList(),
+              'tracks': snap.tracks.map((t) => t.toJson()).toList(),
+              'updatedAtMs': snap.updatedAtMs,
+            },
+        });
+      }
+      return {
+        'schema': 'rivibe_accounts_vault_v1',
+        'version': 1,
+        'exportedAtMs': DateTime.now().millisecondsSinceEpoch,
+        'accounts': entries,
+      };
+    }
+
+    final db = await _getDb();
+    final userRows = await db.query('users');
+    for (final row in userRows) {
+      final userId = (row['id'] ?? '').toString();
+      final snap = await loadSnapshot(userId);
+      entries.add({
+        'id': userId,
+        'email': (row['email'] ?? '').toString(),
+        'displayName': (row['display_name'] ?? '').toString(),
+        'passwordHash': (row['password_hash'] ?? '').toString(),
+        'salt': (row['salt'] ?? '').toString(),
+        'createdAtMs': (row['created_at'] as num?)?.toInt() ?? 0,
+        if (snap != null)
+          'snapshot': {
+            'tasteProfile': snap.tasteProfile.toJson(),
+            'playlists': snap.playlists.map((p) => p.toJson()).toList(),
+            'tracks': snap.tracks.map((t) => t.toJson()).toList(),
+            'updatedAtMs': snap.updatedAtMs,
+          },
+      });
+    }
+
+    return {
+      'schema': 'rivibe_accounts_vault_v1',
+      'version': 1,
+      'exportedAtMs': DateTime.now().millisecondsSinceEpoch,
+      'accounts': entries,
+    };
+  }
+
+  Future<int> importVaultMap(Map<String, dynamic> decoded) async {
+    final List<dynamic> rawAccounts;
+    if (decoded['schema'] == 'rivibe_accounts_vault_v1') {
+      rawAccounts = decoded['accounts'] as List<dynamic>? ?? const [];
+    } else if (decoded['accountsVault'] is Map<String, dynamic>) {
+      rawAccounts =
+          (decoded['accountsVault'] as Map<String, dynamic>)['accounts'] as List<dynamic>? ??
+              const [];
+    } else {
+      throw const AccountAuthException('Selected file does not contain a RiVibe account vault.');
+    }
+
+    var restored = 0;
+    for (final item in rawAccounts) {
+      if (item is! Map) continue;
+      final map = Map<String, dynamic>.from(item);
+      final id = (map['id'] ?? '').toString().trim();
+      final email = (map['email'] ?? '').toString().trim().toLowerCase();
+      final displayName = (map['displayName'] ?? '').toString().trim();
+      final passwordHash = (map['passwordHash'] ?? '').toString();
+      final salt = (map['salt'] ?? '').toString();
+      final createdAtMs = (map['createdAtMs'] as num?)?.toInt() ?? 0;
+      if (id.isEmpty || email.isEmpty || passwordHash.isEmpty || salt.isEmpty) continue;
+
+      final account = UserAccount(
+        id: id,
+        email: email,
+        displayName: displayName.isEmpty ? email.split('@').first : displayName,
+        createdAtMs: createdAtMs,
+      );
+
+      if (_useMemoryOnly) {
+        _memUsersByEmail[email] = _MemoryUserRecord(
+          account: account,
+          salt: salt,
+          passwordHash: passwordHash,
+        );
+      } else {
+        final db = await _getDb();
+        await db.insert(
+          'users',
+          {
+            'id': id,
+            'email': email,
+            'display_name': account.displayName,
+            'password_hash': passwordHash,
+            'salt': salt,
+            'created_at': createdAtMs,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+
+      final rawSnap = map['snapshot'];
+      if (rawSnap is Map) {
+        final snapMap = Map<String, dynamic>.from(rawSnap);
+        final taste = TasteProfile.fromJson(
+          snapMap['tasteProfile'] is Map
+              ? Map<String, dynamic>.from(snapMap['tasteProfile'] as Map)
+              : const {},
+        );
+        final pls = (snapMap['playlists'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((m) => Playlist.fromJson(Map<String, dynamic>.from(m)))
+            .toList(growable: false);
+        final tracks = (snapMap['tracks'] as List<dynamic>? ?? const [])
+            .whereType<Map>()
+            .map((m) => Track.fromJson(Map<String, dynamic>.from(m)))
+            .toList(growable: false);
+        await saveSnapshot(
+          userId: id,
+          tasteProfile: taste,
+          playlists: pls.isNotEmpty ? pls : defaultPlaylists,
+          tracks: tracks,
+        );
+      }
+      restored += 1;
+    }
+    return restored;
   }
 }
 
