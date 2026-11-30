@@ -13,6 +13,7 @@ class AppReleaseUpdate {
     required this.byteSize,
     required this.publishedAtMs,
     required this.hasUpdate,
+    this.isDebugSigned = false,
   });
 
   final String currentVersion;
@@ -24,6 +25,7 @@ class AppReleaseUpdate {
   final int byteSize;
   final int publishedAtMs;
   final bool hasUpdate;
+  final bool isDebugSigned;
 }
 
 class AppUpdateService {
@@ -104,6 +106,7 @@ class AppUpdateService {
     final json = jsonDecode(resp.body) as Map<String, dynamic>;
     final tag = (json['tag_name'] ?? '').toString();
     final releaseName = (json['name'] ?? tag).toString();
+    final body = (json['body'] ?? '').toString();
     final assets = json['assets'] as List<dynamic>? ?? const [];
     final asset = selectBestApkAsset(assets, abis);
     if (asset == null) {
@@ -120,12 +123,21 @@ class AppUpdateService {
       );
     }
 
+    final isDebugSigned = body.contains('[signing:debug]');
+    final buildMatch = RegExp(r'\[build:(\d+)\]').firstMatch(body);
+    final remoteBuildNumber = buildMatch != null ? int.tryParse(buildMatch.group(1)!) : null;
+    final localBaseBuild = currentBuildNumber % 1000;
+
     final updatedIso = (asset['updated_at'] ?? json['published_at'] ?? '').toString();
     final publishedAtMs = DateTime.tryParse(updatedIso)?.millisecondsSinceEpoch ?? 0;
     final isTagVersioned = RegExp(r'^v?\d+\.\d+\.\d+').hasMatch(tag);
     final bool hasUpdate;
-    if (isTagVersioned) {
+    if (isDebugSigned) {
+      hasUpdate = false;
+    } else if (isTagVersioned) {
       hasUpdate = compareSemver(tag, currentVersion) > 0;
+    } else if (remoteBuildNumber != null) {
+      hasUpdate = remoteBuildNumber > localBaseBuild;
     } else {
       hasUpdate = installedAtMs > 0 && publishedAtMs > installedAtMs + 60000;
     }
@@ -140,6 +152,7 @@ class AppUpdateService {
       byteSize: (asset['size'] as num?)?.toInt() ?? 0,
       publishedAtMs: publishedAtMs,
       hasUpdate: hasUpdate,
+      isDebugSigned: isDebugSigned,
     );
   }
 

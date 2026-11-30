@@ -126,7 +126,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final update = await updater.checkForUpdate();
       if (!mounted) return;
       if (!update.hasUpdate || update.downloadUrl.isEmpty) {
-        playerNotifier.showToast('RiVibe is up to date (${update.currentVersion})');
+        playerNotifier.showToast(
+          update.isDebugSigned
+              ? 'GitHub CI build is debug-signed; add keystore secrets for OTA'
+              : 'RiVibe is up to date (${update.currentVersion})',
+        );
         return;
       }
 
@@ -139,6 +143,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       if (!mounted) return;
       if (status == 'permission_required') {
         playerNotifier.showToast('Allow "Install unknown apps", then tap Update again');
+      } else if (status == 'signature_mismatch') {
+        playerNotifier.showToast(
+          'Update key differs from installed app; install via USB or add GitHub keystore secrets',
+        );
+      } else if (status == 'older_version') {
+        playerNotifier.showToast('You already have a newer build installed');
+      } else if (status == 'invalid_apk') {
+        playerNotifier.showToast('Downloaded update package was invalid');
       } else {
         playerNotifier.showToast('Installer opened for ${update.releaseName}');
       }

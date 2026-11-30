@@ -110,6 +110,12 @@ class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
       if (!mounted) return;
       if (status == 'permission_required') {
         playerNotifier.showToast('Allow "Install unknown apps", then open Settings -> Check Updates');
+      } else if (status == 'signature_mismatch') {
+        playerNotifier.showToast(
+          'Update key differs from installed app; install via USB or add GitHub keystore secrets',
+        );
+      } else if (status == 'older_version') {
+        playerNotifier.showToast('You already have this build or newer installed');
       }
     } catch (e) {
       if (mounted) {

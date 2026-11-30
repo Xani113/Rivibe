@@ -1319,6 +1319,27 @@ void main() {
       expect(update.hasUpdate, isTrue);
       expect(update.assetName, 'rivibe-android.apk');
       expect(await service.downloadAndInstall(update), 'installer_launched');
+
+      final debugClient = MockClient((_) async {
+        return http.Response(
+          jsonEncode({
+            'tag_name': 'latest',
+            'name': 'RiVibe Latest Android APK',
+            'body': 'Automated build [build:55] [signing:debug].',
+            'assets': [
+              {
+                'name': 'rivibe-android.apk',
+                'browser_download_url': 'https://github.com/Xani113/Rivibe/releases/latest/download/rivibe-android.apk',
+                'size': 21000000,
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final debugCheck = await AppUpdateService(bridge, httpClient: debugClient).checkForUpdate();
+      expect(debugCheck.isDebugSigned, isTrue);
+      expect(debugCheck.hasUpdate, isFalse);
     });
 
     test('MusicApiService.fetchArtistImageUrl resolves and caches artist photos', () async {

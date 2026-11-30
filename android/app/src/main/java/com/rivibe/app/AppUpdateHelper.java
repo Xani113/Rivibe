@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
+import android.content.pm.SigningInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -15,9 +17,12 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -138,6 +143,13 @@ public final class AppUpdateHelper {
             throw new IOException("Failed to finalize downloaded APK");
         }
 
+        String preflightStatus = validateApkAgainstInstalled(context, apkFile);
+        if (preflightStatus != null) {
+            //noinspection ResultOfMethodCallIgnored
+            apkFile.delete();
+            return preflightStatus;
+        }
+
         Uri contentUri = FileProvider.getUriForFile(
                 context,
                 context.getPackageName() + ".fileprovider",
@@ -152,5 +164,98 @@ public final class AppUpdateHelper {
             context.startActivity(installIntent);
         }
         return "installer_launched";
+    }
+
+    @Nullable
+    private static String validateApkAgainstInstalled(
+            @NonNull Context context,
+            @NonNull File apkFile
+    ) {
+        try {
+            PackageManager pm = context.getPackageManager();
+            int flags = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                    ? PackageManager.GET_SIGNING_CERTIFICATES
+                    : getLegacySignaturesFlag();
+
+            PackageInfo installed = pm.getPackageInfo(context.getPackageName(), flags);
+            PackageInfo archive = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), flags);
+            if (archive == null) {
+                return "invalid_apk";
+            }
+            if (archive.packageName != null && !archive.packageName.equals(context.getPackageName())) {
+                return "signature_mismatch";
+            }
+
+            long installedCode = readLongVersionCode(installed);
+            long archiveCode = readLongVersionCode(archive);
+            if (archiveCode > 0 && installedCode > 0 && archiveCode < installedCode) {
+                return "older_version";
+            }
+
+            Set<String> installedDigests = extractSignerSha256(installed);
+            Set<String> archiveDigests = extractSignerSha256(archive);
+            if (!installedDigests.isEmpty() && !archiveDigests.isEmpty()) {
+                boolean matches = false;
+                for (String digest : archiveDigests) {
+                    if (installedDigests.contains(digest)) {
+                        matches = true;
+                        break;
+                    }
+                }
+                if (!matches) {
+                    return "signature_mismatch";
+                }
+            }
+            return null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static int getLegacySignaturesFlag() {
+        return PackageManager.GET_SIGNATURES;
+    }
+
+    private static long readLongVersionCode(@NonNull PackageInfo info) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return info.getLongVersionCode();
+        }
+        @SuppressWarnings("deprecation")
+        int legacy = info.versionCode;
+        return legacy;
+    }
+
+    @NonNull
+    private static Set<String> extractSignerSha256(@NonNull PackageInfo info) {
+        Set<String> out = new HashSet<>();
+        Signature[] sigs = null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            SigningInfo signingInfo = info.signingInfo;
+            if (signingInfo != null) {
+                sigs = signingInfo.hasMultipleSigners()
+                        ? signingInfo.getApkContentsSigners()
+                        : signingInfo.getSigningCertificateHistory();
+            }
+        }
+        if (sigs == null || sigs.length == 0) {
+            @SuppressWarnings("deprecation")
+            Signature[] legacySigs = info.signatures;
+            sigs = legacySigs;
+        }
+        if (sigs == null) return out;
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            for (Signature sig : sigs) {
+                if (sig == null) continue;
+                byte[] digest = md.digest(sig.toByteArray());
+                StringBuilder hex = new StringBuilder(digest.length * 2);
+                for (byte b : digest) {
+                    hex.append(String.format("%02x", b));
+                }
+                out.add(hex.toString());
+            }
+        } catch (Exception ignored) {}
+        return out;
     }
 }
