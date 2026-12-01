@@ -396,6 +396,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onChanged: settingsNotifier.setLoudnessNormalization,
             ),
             const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SwitchSettingRow(
+              key: const ValueKey('settings-autoplay-toggle'),
+              title: 'Autoplay',
+              subtitle: 'Autoplay: Keep the music going with similar tracks when your queue ends.',
+              value: settings.autoplayEnabled,
+              onChanged: settingsNotifier.setAutoplayEnabled,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
               child: Column(
@@ -925,6 +933,7 @@ class _SettingsCard extends StatelessWidget {
 
 class _SwitchSettingRow extends StatelessWidget {
   const _SwitchSettingRow({
+    super.key,
     required this.title,
     required this.subtitle,
     required this.value,

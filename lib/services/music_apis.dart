@@ -172,19 +172,20 @@ class MusicApiService {
 
   /// Ranks tracks for search relevance and popularity so official/famous
   /// hits appear ahead of amateur covers, karaoke, or unrelated remixes.
+  static String _cleanSearchWords(String s) => s
+      .toLowerCase()
+      .replaceAll(RegExp(r'[^a-z0-9\s]+'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
   static List<Track> rankSearchTracks(
     String query,
     List<Track> tracks, {
     bool sortByPopularity = false,
   }) {
     if (tracks.length <= 1) return tracks;
-    String cleanWords(String s) => s
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9\s]+'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
 
-    final nq = cleanWords(query);
+    final nq = _cleanSearchWords(query);
     if (nq.isEmpty) return tracks;
     final qTokens = nq.split(' ').where((w) => w.length >= 2).toList(growable: false);
     final requestedDerivatives = _derivativeTrackRe
@@ -194,10 +195,10 @@ class MusicApiService {
     final wantsDerivative = requestedDerivatives.isNotEmpty;
 
     int scoreFor(Track track, int idx) {
-      final nt = cleanWords(track.title);
-      final na = cleanWords(track.artist);
+      final nt = _cleanSearchWords(track.title);
+      final na = _cleanSearchWords(track.artist);
       final artistParts = splitArtistNames(track.artist)
-          .map(cleanWords)
+          .map(_cleanSearchWords)
           .where((a) => a.isNotEmpty)
           .toList(growable: false);
 
@@ -353,22 +354,16 @@ class MusicApiService {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
 
-    String cleanWords(String s) => s
-        .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9\s]+'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-
-    final nq = cleanWords(trimmed);
+    final nq = _cleanSearchWords(trimmed);
     if (nq.isEmpty) return const [];
     final qTokens = nq.split(' ').where((w) => w.length >= 2).toList(growable: false);
     final wantsDerivative = _derivativeTrackRe.hasMatch(nq);
 
     int trackScoreFor(Track track, int idx) {
-      final nt = cleanWords(track.title);
-      final na = cleanWords(track.artist);
+      final nt = _cleanSearchWords(track.title);
+      final na = _cleanSearchWords(track.artist);
       final artistParts = splitArtistNames(track.artist)
-          .map(cleanWords)
+          .map(_cleanSearchWords)
           .where((a) => a.isNotEmpty)
           .toList(growable: false);
       final titleWords = nt.split(' ').where((w) => w.isNotEmpty).toList(growable: false);
@@ -425,9 +420,9 @@ class MusicApiService {
     );
     var promotedArtists = 0;
     for (final artist in artists) {
-      final na = cleanWords(artist.name);
+      final na = _cleanSearchWords(artist.name);
       final isDirectProfile =
-          matchedProfile != null && cleanWords(matchedProfile.name) == na;
+          matchedProfile != null && _cleanSearchWords(matchedProfile.name) == na;
       final nameWords = na.split(' ').where((w) => w.isNotEmpty).toList(growable: false);
       final strongNameMatch = na == nq ||
           na.startsWith(nq) ||
@@ -562,6 +557,116 @@ class MusicApiService {
             normalizeText(t.album).contains(q))
         .toList();
     return rankSearchTracks(trimmed, seedMatches, sortByPopularity: true);
+  }
+
+  String _normalizeBackendBaseUrl(String backendUrl) =>
+      backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+
+  List<Track> _extractTracksFromResultRows(List<dynamic> rawRows) {
+    final out = <Track>[];
+    for (final row in rawRows) {
+      if (row is! Map<String, dynamic>) continue;
+      final t = row['track'] as Map<String, dynamic>?;
+      if (t != null) out.add(Track.fromJson(t));
+    }
+    return out;
+  }
+
+  /// Queries the optional RiVibe backend `/api/search/instant` endpoint for typo-recovered songs.
+  Future<({String? correctedQuery, List<Track> tracks})> fetchBackendInstantSearch(
+    String backendUrl,
+    String query, {
+    int limit = 10,
+  }) async {
+    final cleanUrl = _normalizeBackendBaseUrl(backendUrl);
+    final cleanQ = query.trim();
+    if (cleanUrl.isEmpty || cleanQ.isEmpty) {
+      return (correctedQuery: null, tracks: const <Track>[]);
+    }
+    try {
+      final res = await _client
+          .get(
+            Uri.parse(
+              '$cleanUrl/api/search/instant?q=${Uri.encodeQueryComponent(cleanQ)}&limit=$limit',
+            ),
+          )
+          .timeout(const Duration(seconds: 3));
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return (correctedQuery: null, tracks: const <Track>[]);
+      }
+      final body = jsonDecode(res.body);
+      if (body is! Map<String, dynamic>) {
+        return (correctedQuery: null, tracks: const <Track>[]);
+      }
+      final corrected = body['correctedQuery']?.toString();
+      final cats = body['categories'] as Map<String, dynamic>?;
+      final rawSongs = cats?['songs'] as List<dynamic>? ?? const [];
+      return (correctedQuery: corrected, tracks: _extractTracksFromResultRows(rawSongs));
+    } catch (_) {
+      return (correctedQuery: null, tracks: const <Track>[]);
+    }
+  }
+
+  /// Queries the optional RiVibe backend `/api/search/semantic` Annoy vector endpoint.
+  Future<List<Track>> fetchBackendSemanticSearch(
+    String backendUrl,
+    String vibeQuery, {
+    int topK = 20,
+  }) async {
+    final cleanUrl = _normalizeBackendBaseUrl(backendUrl);
+    final cleanVibe = vibeQuery.trim();
+    if (cleanUrl.isEmpty || cleanVibe.isEmpty) return const [];
+    try {
+      final res = await _client
+          .post(
+            Uri.parse('$cleanUrl/api/search/semantic'),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'query': cleanVibe,
+              'topK': topK,
+              'metric': 'cosine',
+              'blendPopularity': true,
+            }),
+          )
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode < 200 || res.statusCode >= 300) return const [];
+      final body = jsonDecode(res.body);
+      if (body is! Map<String, dynamic>) return const [];
+      final rawResults = body['results'] as List<dynamic>? ?? const [];
+      return _extractTracksFromResultRows(rawResults);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Sends real-time 30-second rule telemetry to the backend `/api/queue/feedback` RL loop.
+  Future<void> sendQueueFeedback(
+    String backendUrl, {
+    required String sessionId,
+    required String trackId,
+    required double listenedSec,
+    required bool completed,
+    required bool explicitlySkipped,
+  }) async {
+    final cleanUrl = _normalizeBackendBaseUrl(backendUrl);
+    if (cleanUrl.isEmpty || sessionId.isEmpty || trackId.isEmpty) return;
+    try {
+      await _client
+          .post(
+            Uri.parse('$cleanUrl/api/queue/feedback'),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'sessionId': sessionId,
+              'trackId': trackId,
+              'listenedSec': listenedSec.clamp(0.0, 86400.0),
+              'completed': completed,
+              'explicitlySkipped': explicitlySkipped,
+            }),
+          )
+          .timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // Offline-first resilience: telemetry failure never blocks local queue adaptation.
+    }
   }
 
   Future<List<Track>> fetchDiscoveryTracks(MoodId mood) async {
@@ -969,7 +1074,7 @@ class MusicApiService {
           derivedAlbums.add(item);
         }
       }
-      if (albums.isEmpty) albums = derivedAlbums.take(10).toList(growable: false);
+      albums = derivedAlbums.take(10).toList(growable: false);
       if (singles.isEmpty) singles = derivedSingles.take(10).toList(growable: false);
     }
 
@@ -1251,7 +1356,7 @@ class MusicApiService {
           itemType: (t.youtubeVideoId?.isNotEmpty ?? false) ? 'track' : 'playlist',
         );
 
-    // 1. Similar to Top Listened Artists (matches Photo 1)
+    // 1. Similar to Top Listened Artists
     final artistCounts = <String, int>{};
     for (final t in catalog) {
       final count = tasteProfile.playCounts[t.id] ?? 0;

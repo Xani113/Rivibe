@@ -9,6 +9,7 @@ import 'package:rivibe/app.dart';
 import 'package:rivibe/core/theme.dart';
 import 'package:rivibe/models/music_models.dart';
 import 'package:rivibe/screens/home_screen.dart';
+import 'package:rivibe/screens/search_screen.dart';
 import 'package:rivibe/screens/settings_screen.dart';
 import 'package:rivibe/services/account_db.dart';
 import 'package:rivibe/services/history_storage.dart';
@@ -699,7 +700,7 @@ void main() {
     expect(find.byKey(const ValueKey('global-shuffle-fab')), findsOneWidget);
 
     // Enter an artist query and pump past the 240ms search debounce
-    await tester.enterText(find.byType(TextField), 'Arpit Bala');
+    await tester.enterText(find.byKey(const ValueKey('traditional-search-input')), 'Arpit Bala');
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump();
 
@@ -709,7 +710,16 @@ void main() {
     expect(find.text('Songs sorted by popularity'), findsNothing);
 
     // Unified Spotify-style list shows verified Artist + Tracks together
+    final searchScrollable = find
+        .descendant(of: find.byType(SearchScreen), matching: find.byType(Scrollable))
+        .first;
     final artistRowFinder = find.byKey(const ValueKey('search-artist-row-Arpit Bala'));
+    await tester.scrollUntilVisible(artistRowFinder, 180, scrollable: searchScrollable);
+    await tester.pump();
+    while (tester.getRect(artistRowFinder).bottom > 740) {
+      await tester.drag(searchScrollable, const Offset(0, -180));
+      await tester.pump();
+    }
     expect(artistRowFinder, findsOneWidget);
     expect(
       find.descendant(of: artistRowFinder, matching: find.byIcon(Icons.verified_rounded)),
@@ -1046,11 +1056,20 @@ void main() {
     // Scroll Search back up to Reveal TextField and search an Artist
     await tester.drag(find.byType(CustomScrollView).last, const Offset(0, 350));
     await tester.pump();
-    await tester.enterText(find.byType(TextField).first, 'Seedhe Maut');
+    await tester.enterText(find.byKey(const ValueKey('traditional-search-input')), 'Seedhe Maut');
     await tester.pump(const Duration(milliseconds: 380));
     await tester.pump(const Duration(milliseconds: 200));
 
+    final searchScrollable2 = find
+        .descendant(of: find.byType(SearchScreen), matching: find.byType(Scrollable))
+        .first;
     final artistRow = find.byKey(const ValueKey('search-artist-row-Seedhe Maut'));
+    await tester.scrollUntilVisible(artistRow, 180, scrollable: searchScrollable2);
+    await tester.pump();
+    while (tester.getRect(artistRow).bottom > 740) {
+      await tester.drag(searchScrollable2, const Offset(0, -180));
+      await tester.pump();
+    }
     expect(artistRow, findsOneWidget);
     expect(
       find.descendant(of: artistRow, matching: find.byIcon(Icons.verified_rounded)),
@@ -1509,6 +1528,182 @@ void main() {
     expect(find.text('Post Malone artist bio.'), findsOneWidget);
     expect(find.textContaining('From Wikipedia'), findsNothing);
     expect(find.textContaining('Creative Commons Attribution'), findsNothing);
+  });
+
+  testWidgets('SearchScreen simulates typo typing journey ("Blinding Lites" -> "Blinding Lights") & Vibe Search',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    final traditionalInput = find.byKey(const ValueKey('traditional-search-input'));
+    final vibeInput = find.byKey(const ValueKey('vibe-search-input'));
+    expect(traditionalInput, findsOneWidget);
+    expect(vibeInput, findsOneWidget);
+
+    // Simulate incremental typo typing journey -> "Blinding Lites"
+    await tester.enterText(traditionalInput, 'Bli');
+    await tester.pump();
+    await tester.enterText(traditionalInput, 'Blinding Lit');
+    await tester.pump();
+    await tester.enterText(traditionalInput, 'Blinding Lites');
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Typo auto-correction banner & categorized Instant Results Dropdown must appear
+    expect(find.byKey(const ValueKey('typo-correction-banner')), findsOneWidget);
+    expect(container.read(libraryProvider).correctedSearchQuery, 'Blinding Lights');
+
+    final dropdown = find.byKey(const ValueKey('instant-results-dropdown'));
+    expect(dropdown, findsOneWidget);
+    expect(find.descendant(of: dropdown, matching: find.text('TOP RESULT')), findsOneWidget);
+    expect(find.descendant(of: dropdown, matching: find.text('SONGS')), findsOneWidget);
+    expect(find.descendant(of: dropdown, matching: find.text('ARTISTS')), findsOneWidget);
+    expect(find.descendant(of: dropdown, matching: find.text('Blinding Lights')), findsWidgets);
+
+    // Clear traditional search and enter a natural language Vibe Search prompt
+    await tester.enterText(traditionalInput, '');
+    await tester.pump();
+    await tester.enterText(vibeInput, 'lofi music for late night coding');
+    await tester.pump(const Duration(milliseconds: 280));
+
+    final vibeDropdown = find.byKey(const ValueKey('instant-results-dropdown'));
+    expect(vibeDropdown, findsOneWidget);
+    expect(find.descendant(of: vibeDropdown, matching: find.text('PLAYLISTS')), findsOneWidget);
+    expect(find.descendant(of: vibeDropdown, matching: find.text('Midnight Terminal')), findsWidgets);
+  });
+
+  testWidgets('SettingsScreen Autoplay toggle syncs infiniteRadio and QueueList visually separates Autoplay section',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+
+    // Build queue with both an explicit upcoming track and dynamically generated Autoplay tracks
+    await container.read(playerProvider.notifier).playTrack(_widgetCatalog().first);
+    const explicitSong = Track(
+      id: 'wt-explicit-1',
+      title: 'Explicit Queued Cut',
+      artist: 'Arpit Bala',
+      album: 'Single',
+      artworkUrl: '',
+      audioUrl: 'https://example.invalid/wtexp.mp3',
+      streamType: StreamType.full,
+      durationSec: 195,
+      genres: ['Indie'],
+      moods: ['chill'],
+      source: MusicProviderId.audius,
+    );
+    container.read(playerProvider.notifier).addToQueue(explicitSong);
+    await tester.pump();
+
+    // Verify QueueList renders both sections clearly separated
+    await tester.tap(
+      find.descendant(
+        of: find.byType(PlayerBar),
+        matching: find.text('Rakhlo Tum Chupaake'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 420));
+    await tester.tap(find.text('Queue'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 380));
+
+    expect(find.byKey(const ValueKey('queue-explicit-section-header')), findsOneWidget);
+    expect(find.byKey(const ValueKey('queue-autoplay-section-header')), findsOneWidget);
+    expect(find.text('Autoplay / Recommended Next'), findsOneWidget);
+
+    // Close Now Playing and verify SettingsScreen Autoplay toggle
+    container.read(overlayProvider.notifier).setNowPlayingExpanded(false);
+    container.read(overlayProvider.notifier).closeNowPlaying();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 420));
+
+    await tester.tap(find.byKey(const ValueKey('profile-avatar-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+
+    final autoplayTile = find.byKey(const ValueKey('settings-autoplay-toggle'));
+    await tester.scrollUntilVisible(
+      autoplayTile,
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
+    expect(
+      find.text('Autoplay: Keep the music going with similar tracks when your queue ends.'),
+      findsOneWidget,
+    );
+    expect(container.read(playerProvider).infiniteRadio, isTrue);
+
+    await tester.tap(autoplayTile);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 120));
+    expect(container.read(settingsProvider).autoplayEnabled, isFalse);
+    expect(container.read(playerProvider).infiniteRadio, isFalse);
+  });
+
+  testWidgets(
+      'NowPlayingSheet opens Queue only from swipe zone above SeekBar while bottom bar ignores vertical swipe and Slider scrubs',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(PlayerBar),
+        matching: find.text('Rakhlo Tum Chupaake'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 420));
+
+    final swipeZone = find.byKey(const ValueKey('now-playing-seekbar-swipe-zone'));
+    final bottomBar = find.byKey(const ValueKey('now-playing-bottom-bar'));
+    final slider = find.byType(Slider);
+    expect(swipeZone, findsOneWidget);
+    expect(bottomBar, findsOneWidget);
+    expect(slider, findsOneWidget);
+
+    // Geometry: swipe zone sits directly above the SeekBar (Slider)
+    expect(tester.getRect(swipeZone).bottom, lessThanOrEqualTo(tester.getRect(slider).top + 8));
+
+    // Bottom bar vertical swipe up must NOT expand the Queue drawer
+    await tester.drag(bottomBar, const Offset(0, -140));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 320));
+    expect(container.read(overlayProvider).nowPlayingExpanded, isFalse);
+
+    // Horizontal drag directly on SeekBar scrubs without opening Queue drawer
+    await tester.drag(slider, const Offset(120, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(container.read(overlayProvider).nowPlayingExpanded, isFalse);
+    expect(container.read(playerProvider).currentTime, greaterThan(10));
+
+    // Vertical swipe up inside the touch-interceptor zone above SeekBar opens Queue drawer
+    await tester.drag(swipeZone, const Offset(0, -150));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 380));
+    expect(container.read(overlayProvider).nowPlayingExpanded, isTrue);
+    expect(container.read(overlayProvider).nowPlayingTab, 'queue');
   });
 }
 

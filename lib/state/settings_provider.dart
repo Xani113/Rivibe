@@ -111,6 +111,9 @@ class SettingsNotifier extends Notifier<PlayerSettings> {
   void setMaxOfflineCacheMb(int maxMb) =>
       _applyUpdate(state.copyWith(maxOfflineCacheMb: maxMb));
 
+  void setAutoplayEnabled(bool enabled) =>
+      _applyUpdate(state.copyWith(autoplayEnabled: enabled));
+
   void reloadFromStorage() {
     final reloaded = _storage.loadPlayerSettings();
     final changed = reloaded != state;

@@ -566,6 +566,7 @@ class PlayerSettings {
     this.autoCacheMostPlayed = true,
     this.autoCacheMinPlays = 2,
     this.maxOfflineCacheMb = 500,
+    this.autoplayEnabled = true,
   });
 
   final int version;
@@ -585,6 +586,7 @@ class PlayerSettings {
   final bool autoCacheMostPlayed;
   final int autoCacheMinPlays;
   final int maxOfflineCacheMb;
+  final bool autoplayEnabled;
 
   static int clampAutoCacheMinPlays(int value) => value.clamp(1, 10);
 
@@ -630,6 +632,7 @@ class PlayerSettings {
     bool? autoCacheMostPlayed,
     int? autoCacheMinPlays,
     int? maxOfflineCacheMb,
+    bool? autoplayEnabled,
   }) {
     return PlayerSettings(
       version: version,
@@ -664,6 +667,7 @@ class PlayerSettings {
       maxOfflineCacheMb: maxOfflineCacheMb != null
           ? clampMaxOfflineCacheMb(maxOfflineCacheMb)
           : this.maxOfflineCacheMb,
+      autoplayEnabled: autoplayEnabled ?? this.autoplayEnabled,
     );
   }
 
@@ -685,6 +689,7 @@ class PlayerSettings {
     'autoCacheMostPlayed': autoCacheMostPlayed,
     'autoCacheMinPlays': autoCacheMinPlays,
     'maxOfflineCacheMb': maxOfflineCacheMb,
+    'autoplayEnabled': autoplayEnabled,
   };
 
   static int _safeIntRound(dynamic raw, int fallback) {
@@ -752,6 +757,9 @@ class PlayerSettings {
       maxOfflineCacheMb: clampMaxOfflineCacheMb(
         _safeIntRound(json['maxOfflineCacheMb'], 500),
       ),
+      autoplayEnabled: json['autoplayEnabled'] is bool
+          ? json['autoplayEnabled'] as bool
+          : true,
     );
   }
 
@@ -775,7 +783,8 @@ class PlayerSettings {
         other.pauseListenHistory == pauseListenHistory &&
         other.autoCacheMostPlayed == autoCacheMostPlayed &&
         other.autoCacheMinPlays == autoCacheMinPlays &&
-        other.maxOfflineCacheMb == maxOfflineCacheMb;
+        other.maxOfflineCacheMb == maxOfflineCacheMb &&
+        other.autoplayEnabled == autoplayEnabled;
   }
 
   @override
@@ -797,6 +806,7 @@ class PlayerSettings {
     autoCacheMostPlayed,
     autoCacheMinPlays,
     maxOfflineCacheMb,
+    autoplayEnabled,
   );
 }
 

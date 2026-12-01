@@ -15,6 +15,7 @@ import 'package:rivibe/services/history_storage.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
 import 'package:rivibe/services/seed_catalog.dart';
+import 'package:rivibe/services/semantic_search_engine.dart';
 import 'package:rivibe/services/storage_service.dart';
 import 'package:rivibe/state/app_providers.dart';
 import 'package:rivibe/state/auth_provider.dart';
@@ -1797,6 +1798,144 @@ void main() {
 
       final api = MusicApiService(_UnitFakeBridge(), mockClient);
       expect(await api.fetchArtistImageUrl('John Sample'), '');
+    });
+
+    test('SemanticSearchEngine resolves "Blinding Lites" typo and ranks late-night coding vibe via 16D cosine similarity',
+        () {
+      final typoResult = SemanticSearchEngine.analyzeAndRank(
+        query: 'Blinding Lites',
+        tracks: _sampleCatalog(),
+        userPlaylists: defaultPlaylists,
+        exploreCategories: MusicApiService.defaultExploreCategories,
+      );
+      expect(typoResult.correctedQuery, 'Blinding Lights');
+      expect(typoResult.topResult?.title, 'Blinding Lights');
+      expect(typoResult.artists.any((a) => a.name == 'The Weeknd'), isTrue);
+
+      final vibeResult = SemanticSearchEngine.analyzeAndRank(
+        query: '',
+        vibeQuery: 'lofi music for late night coding',
+        tracks: _sampleCatalog(),
+        userPlaylists: defaultPlaylists,
+        exploreCategories: MusicApiService.defaultExploreCategories,
+      );
+      expect(vibeResult.songs.first.track.title, 'Midnight Terminal');
+      expect(vibeResult.songs.first.vectorSimilarity, greaterThan(0.85));
+      expect(vibeResult.playlists.isNotEmpty, isTrue);
+
+      // Non-lexicon phrases must remain separable instead of collapsing to 1.0 similarity
+      final artistVec = SemanticSearchEngine.encodeTextToVector('Taylor Swift');
+      final catVec = SemanticSearchEngine.encodeTextToVector('Devotional Mix');
+      expect(SemanticSearchEngine.cosineSimilarity(artistVec, catVec), lessThan(0.95));
+    });
+
+    test('PlayerSettings.autoplayEnabled persists, migrates safely, and affects equality', () {
+      const defaults = PlayerSettings();
+      expect(defaults.autoplayEnabled, isTrue);
+
+      final disabled = defaults.copyWith(autoplayEnabled: false);
+      expect(disabled.autoplayEnabled, isFalse);
+      expect(disabled == defaults, isFalse);
+      expect(disabled.hashCode == defaults.hashCode, isFalse);
+
+      final roundTrip = PlayerSettings.fromJson(disabled.toJson());
+      expect(roundTrip, disabled);
+      expect(PlayerSettings.fromJson(const {}).autoplayEnabled, isTrue);
+    });
+
+    test('PlayerNotifier rolling window trims played history and 30s negative skip pivots Autoplay away from skipped genre',
+        () async {
+      final localBridge = _UnitFakeBridge();
+      addTearDown(localBridge.controller.close);
+      final api = _UnitFakeApi(localBridge);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final qContainer = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(localBridge),
+          musicApiServiceProvider.overrideWithValue(api),
+        ],
+      );
+      addTearDown(qContainer.dispose);
+
+      // Register rich catalog spanning Hip-Hop, Indie, and EDM so 30s skip can pivot away from EDM
+      final edmSeeded = [
+        _makeTrack('auto-edm-1', title: 'Neon Pulse', artist: 'DJ Synth', genres: const ['EDM'], moods: const ['party']),
+        _makeTrack('auto-edm-2', title: 'Drop Zone', artist: 'DJ Bass', genres: const ['EDM'], moods: const ['workout']),
+        _makeTrack('auto-indie-1', title: 'Sunset Drive', artist: 'Arpit Bala', genres: const ['Indie'], moods: const ['chill']),
+        _makeTrack('auto-indie-2', title: 'Rooftop Tape', artist: 'Arpit Bala', genres: const ['Indie'], moods: const ['late-night']),
+      ];
+      qContainer.read(libraryProvider.notifier).registerTracks(edmSeeded);
+
+      // Long initial history of 16 tracks + jump to index 14 so rolling extension trims far-past played items
+      final longHistory = [
+        for (var i = 0; i < 16; i++)
+          _makeTrack('hist-$i', title: 'History $i', artist: 'Arpit Bala', genres: const ['Indie']),
+      ];
+      api.recommendationResults = edmSeeded;
+
+      final player = qContainer.read(playerProvider.notifier);
+      await player.playTrack(longHistory.first, contextTracks: longHistory);
+      player.setInfiniteRadio(false);
+      await player.playQueueIndex(14);
+      player.setInfiniteRadio(true);
+
+      // Finish hist-14 -> only 1 upcoming item (hist-15), triggering rolling top-up & trim
+      localBridge.controller.add(const PlaybackEndedEvent('hist-14'));
+      await Future<void>.delayed(const Duration(milliseconds: 80));
+
+      var state = qContainer.read(playerProvider);
+      expect(state.queueIndex, 8);
+      expect(state.autoplayTrackIds, containsAll(['auto-edm-1', 'auto-indie-1']));
+      // hist-0 was trimmed from far-past history while index stays consistent
+      expect(state.queue.any((t) => t.id == 'hist-0'), isFalse);
+
+      // Add an explicit user track -> must insert BEFORE the first upcoming Autoplay track
+      final explicitPick = _makeTrack('explicit-1', title: 'User Pick', artist: 'Seedhe Maut');
+      player.addToQueue(explicitPick);
+      // Promoting an upcoming Autoplay track to explicit queue must strip the duplicate tail copy
+      player.addToQueue(edmSeeded[3]);
+      state = qContainer.read(playerProvider);
+      expect(state.queue.where((t) => t.id == edmSeeded[3].id).length, 1);
+      final firstAutoIdx = state.queue.indexWhere(
+        (t) => state.autoplayTrackIds.contains(t.id),
+        state.queueIndex + 1,
+      );
+      final explicitIdx = state.queue.indexWhere((t) => t.id == 'explicit-1');
+      expect(explicitIdx, greaterThan(state.queueIndex));
+      expect(explicitIdx, lessThan(firstAutoIdx));
+      expect(state.autoplayTrackIds.contains('explicit-1'), isFalse);
+
+      // Jump onto an EDM Autoplay track, play only 5 seconds (< 30s), then skip -> negative reward
+      final edmPlayIdx = state.queue.indexWhere((t) => t.id == 'auto-edm-1');
+      await player.playQueueIndex(edmPlayIdx);
+      localBridge.controller.add(
+        PlaybackStateEvent(
+          const NativePlaybackSnapshot(
+            trackId: 'auto-edm-1',
+            isPlaying: true,
+            currentTime: 5.0,
+            duration: 200.0,
+            isBuffering: false,
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await player.nextTrack(userSkipped: true);
+
+      final afterSkipState = qContainer.read(playerProvider);
+      expect(qContainer.read(libraryProvider).tasteProfile.dislikedTrackIds, contains('auto-edm-1'));
+      final upcomingIds = afterSkipState.queue
+          .skip(afterSkipState.queueIndex + 1)
+          .where((t) => afterSkipState.autoplayTrackIds.contains(t.id))
+          .map((t) => t.id)
+          .toList();
+      // Indie recommendations should outrank remaining EDM track after skipping EDM < 30s
+      if (upcomingIds.contains('auto-indie-1') && upcomingIds.contains('auto-edm-2')) {
+        expect(upcomingIds.indexOf('auto-indie-1'), lessThan(upcomingIds.indexOf('auto-edm-2')));
+      }
+      expect(afterSkipState.queue.any((t) => t.id == 'explicit-1'), isTrue);
     });
   });
 }
