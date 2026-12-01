@@ -883,19 +883,9 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                                 onVerticalDragCancel: expanded
                                     ? null
                                     : () => _cancelDrawerDrag(expanded),
-                                child: SizedBox(
+                                child: const SizedBox(
                                   width: double.infinity,
-                                  height: 26,
-                                  child: Center(
-                                    child: Container(
-                                      width: 34,
-                                      height: 3.5,
-                                      decoration: BoxDecoration(
-                                        color: tint.subtextColor.withValues(alpha: 0.34),
-                                        borderRadius: BorderRadius.circular(2),
-                                      ),
-                                    ),
-                                  ),
+                                  height: 22,
                                 ),
                               ),
 

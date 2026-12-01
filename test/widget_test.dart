@@ -1530,7 +1530,7 @@ void main() {
     expect(find.textContaining('Creative Commons Attribution'), findsNothing);
   });
 
-  testWidgets('SearchScreen simulates typo typing journey ("Blinding Lites" -> "Blinding Lights") & Vibe Search',
+  testWidgets('SearchScreen keeps single search input without Vibe/Instant Search boxes and resolves typo queries',
       (tester) async {
     final bridge = _WidgetFakeBridge();
     addTearDown(bridge.controller.close);
@@ -1544,9 +1544,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     final traditionalInput = find.byKey(const ValueKey('traditional-search-input'));
-    final vibeInput = find.byKey(const ValueKey('vibe-search-input'));
     expect(traditionalInput, findsOneWidget);
-    expect(vibeInput, findsOneWidget);
+    expect(find.byKey(const ValueKey('vibe-search-input')), findsNothing);
+    expect(find.byKey(const ValueKey('instant-results-dropdown')), findsNothing);
+    expect(find.text('INSTANT SEARCH'), findsNothing);
 
     // Simulate incremental typo typing journey -> "Blinding Lites"
     await tester.enterText(traditionalInput, 'Bli');
@@ -1556,30 +1557,13 @@ void main() {
     await tester.enterText(traditionalInput, 'Blinding Lites');
     await tester.pump(const Duration(milliseconds: 300));
 
-    // Typo auto-correction banner & categorized Instant Results Dropdown must appear
+    // Typo auto-correction still resolves without the Instant Search dropdown card
     expect(find.byKey(const ValueKey('typo-correction-banner')), findsOneWidget);
     expect(container.read(libraryProvider).correctedSearchQuery, 'Blinding Lights');
-
-    final dropdown = find.byKey(const ValueKey('instant-results-dropdown'));
-    expect(dropdown, findsOneWidget);
-    expect(find.descendant(of: dropdown, matching: find.text('TOP RESULT')), findsOneWidget);
-    expect(find.descendant(of: dropdown, matching: find.text('SONGS')), findsOneWidget);
-    expect(find.descendant(of: dropdown, matching: find.text('ARTISTS')), findsOneWidget);
-    expect(find.descendant(of: dropdown, matching: find.text('Blinding Lights')), findsWidgets);
-
-    // Clear traditional search and enter a natural language Vibe Search prompt
-    await tester.enterText(traditionalInput, '');
-    await tester.pump();
-    await tester.enterText(vibeInput, 'lofi music for late night coding');
-    await tester.pump(const Duration(milliseconds: 280));
-
-    final vibeDropdown = find.byKey(const ValueKey('instant-results-dropdown'));
-    expect(vibeDropdown, findsOneWidget);
-    expect(find.descendant(of: vibeDropdown, matching: find.text('PLAYLISTS')), findsOneWidget);
-    expect(find.descendant(of: vibeDropdown, matching: find.text('Midnight Terminal')), findsWidgets);
+    expect(find.byKey(const ValueKey('instant-results-dropdown')), findsNothing);
   });
 
-  testWidgets('SettingsScreen Autoplay toggle syncs infiniteRadio and QueueList visually separates Autoplay section',
+  testWidgets('SettingsScreen Autoplay toggle syncs infiniteRadio and QueueList restores clean UI without duration timer',
       (tester) async {
     final bridge = _WidgetFakeBridge();
     addTearDown(bridge.controller.close);
@@ -1589,25 +1573,10 @@ void main() {
 
     final container = await _pumpRiVibeApp(tester, bridge);
 
-    // Build queue with both an explicit upcoming track and dynamically generated Autoplay tracks
     await container.read(playerProvider.notifier).playTrack(_widgetCatalog().first);
-    const explicitSong = Track(
-      id: 'wt-explicit-1',
-      title: 'Explicit Queued Cut',
-      artist: 'Arpit Bala',
-      album: 'Single',
-      artworkUrl: '',
-      audioUrl: 'https://example.invalid/wtexp.mp3',
-      streamType: StreamType.full,
-      durationSec: 195,
-      genres: ['Indie'],
-      moods: ['chill'],
-      source: MusicProviderId.audius,
-    );
-    container.read(playerProvider.notifier).addToQueue(explicitSong);
     await tester.pump();
 
-    // Verify QueueList renders both sections clearly separated
+    // Verify older clean QueueList UI without extra section banners or header duration timer
     await tester.tap(
       find.descendant(
         of: find.byType(PlayerBar),
@@ -1620,9 +1589,11 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 380));
 
-    expect(find.byKey(const ValueKey('queue-explicit-section-header')), findsOneWidget);
-    expect(find.byKey(const ValueKey('queue-autoplay-section-header')), findsOneWidget);
-    expect(find.text('Autoplay / Recommended Next'), findsOneWidget);
+    expect(find.text('Autoplaying similar music'), findsOneWidget);
+    expect(find.byKey(const ValueKey('queue-explicit-section-header')), findsNothing);
+    expect(find.byKey(const ValueKey('queue-autoplay-section-header')), findsNothing);
+    // Remaining queue duration timer on right side of Autoplaying similar music is removed
+    expect(find.textContaining(RegExp(r'\d+m \d+s')), findsNothing);
 
     // Close Now Playing and verify SettingsScreen Autoplay toggle
     container.read(overlayProvider.notifier).setNowPlayingExpanded(false);
@@ -1682,8 +1653,9 @@ void main() {
     expect(bottomBar, findsOneWidget);
     expect(slider, findsOneWidget);
 
-    // Geometry: swipe zone sits directly above the SeekBar (Slider)
+    // Geometry: invisible swipe zone sits directly above the SeekBar (Slider) without a visible notch
     expect(tester.getRect(swipeZone).bottom, lessThanOrEqualTo(tester.getRect(slider).top + 8));
+    expect(find.descendant(of: swipeZone, matching: find.byType(Container)), findsNothing);
 
     // Bottom bar vertical swipe up must NOT expand the Queue drawer
     await tester.drag(bottomBar, const Offset(0, -140));
