@@ -1033,22 +1033,22 @@ public final class InnertubeJsonParser {
                 );
                 monthlyAudience = joinRunsText(optArray(header, "monthlyListenerCount", "runs"));
                 if (monthlyAudience.isEmpty()) {
-                    monthlyAudience = optString(
+                    monthlyAudience = joinRunsText(optArray(
                             header,
                             "subscriptionButton",
                             "subscribeButtonRenderer",
                             "subscriberCountText",
                             "runs"
+                    ));
+                }
+                if (monthlyAudience.isEmpty()) {
+                    monthlyAudience = optString(
+                            header,
+                            "subscriptionButton",
+                            "subscribeButtonRenderer",
+                            "subscriberCountText",
+                            "simpleText"
                     );
-                    if (monthlyAudience.isEmpty()) {
-                        monthlyAudience = joinRunsText(optArray(
-                                header,
-                                "subscriptionButton",
-                                "subscribeButtonRenderer",
-                                "subscriberCountText",
-                                "runs"
-                        ));
-                    }
                 }
                 bio = joinRunsText(optArray(header, "description", "runs"));
             }

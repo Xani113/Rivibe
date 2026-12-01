@@ -33,7 +33,7 @@ flutter build apk --debug
 To run Android native unit tests (`InnertubeJsonParserTest`):
 
 ```bash
-cd android && ./gradlew testDebugUnitTest
+cd android && ./gradlew :app:testDebugUnitTest
 ```
 
 ## License

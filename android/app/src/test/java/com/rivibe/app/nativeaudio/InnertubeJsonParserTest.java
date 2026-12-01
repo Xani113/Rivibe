@@ -187,4 +187,63 @@ public class InnertubeJsonParserTest {
         assertEquals("Similar to Arijit Singh", shelf.getString("title"));
         assertEquals(1, shelf.getJSONArray("items").length());
     }
+
+    @Test
+    public void parseSearchSuggestions_andArtistBrowseExtractShelvesAndRelatedArtists() throws Exception {
+        String sugJson = "{"
+                + "\"contents\":[{\"searchSuggestionsSectionRenderer\":{\"contents\":["
+                + "{\"searchSuggestionRenderer\":{\"suggestion\":{\"runs\":[{\"text\":\"post malone\"}]}}},"
+                + "{\"searchSuggestionRenderer\":{\"suggestion\":{\"runs\":[{\"text\":\"poster boy\"}]}}}"
+                + "]}}]}";
+        JSONArray suggestions = InnertubeJsonParser.parseSearchSuggestions(new JSONObject(sugJson));
+        assertEquals(2, suggestions.length());
+        assertEquals("post malone", suggestions.getString(0));
+        assertEquals("poster boy", suggestions.getString(1));
+
+        String artistSearchJson = "{"
+                + "\"contents\":{\"musicCardShelfRenderer\":{"
+                + "\"title\":{\"runs\":[{\"text\":\"Post Malone\"}]},"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"UC_post_malone\"}}"
+                + "}}}";
+        assertEquals(
+                "UC_post_malone",
+                InnertubeJsonParser.extractArtistBrowseId(new JSONObject(artistSearchJson), "Post Malone")
+        );
+
+        String artistBrowseJson = "{"
+                + "\"header\":{\"musicImmersiveHeaderRenderer\":{"
+                + "\"title\":{\"runs\":[{\"text\":\"Post Malone\"}]},"
+                + "\"monthlyListenerCount\":{\"runs\":[{\"text\":\"211M monthly audience\"}]},"
+                + "\"description\":{\"runs\":[{\"text\":\"American singer and songwriter.\"}]},"
+                + "\"thumbnail\":{\"musicThumbnailRenderer\":{\"thumbnail\":{\"thumbnails\":[{\"url\":\"https://example.invalid/pm=w120-h120\"}]}}}"
+                + "}},"
+                + "\"contents\":{\"singleColumnBrowseResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{\"content\":{\"sectionListRenderer\":{\"contents\":["
+                + "{\"musicCarouselShelfRenderer\":{"
+                + "\"header\":{\"musicCarouselShelfBasicHeaderRenderer\":{\"title\":{\"runs\":[{\"text\":\"Albums\"}]}}},"
+                + "\"contents\":[{\"musicTwoRowItemRenderer\":{\"title\":{\"runs\":[{\"text\":\"F-1 Trillion\"}]},\"subtitle\":{\"runs\":[{\"text\":\"2024\"}]},\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"MPREb_f1\"}}}}]"
+                + "}},"
+                + "{\"musicCarouselShelfRenderer\":{"
+                + "\"header\":{\"musicCarouselShelfBasicHeaderRenderer\":{\"title\":{\"runs\":[{\"text\":\"Singles & EPs\"}]}}},"
+                + "\"contents\":[{\"musicTwoRowItemRenderer\":{\"title\":{\"runs\":[{\"text\":\"Cold\"}]},\"subtitle\":{\"runs\":[{\"text\":\"Single • 2025\"}]},\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"MPREb_cold\"}}}}]"
+                + "}},"
+                + "{\"musicCarouselShelfRenderer\":{"
+                + "\"header\":{\"musicCarouselShelfBasicHeaderRenderer\":{\"title\":{\"runs\":[{\"text\":\"Playlists by Post Malone\"}]}}},"
+                + "\"contents\":[{\"musicTwoRowItemRenderer\":{\"title\":{\"runs\":[{\"text\":\"Live Videos\"}]},\"subtitle\":{\"runs\":[{\"text\":\"Playlist • Post Malone\"}]},\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"VLPL_live\"}}}}]"
+                + "}},"
+                + "{\"musicCarouselShelfRenderer\":{"
+                + "\"header\":{\"musicCarouselShelfBasicHeaderRenderer\":{\"title\":{\"runs\":[{\"text\":\"Fans might also like\"}]}}},"
+                + "\"contents\":[{\"musicTwoRowItemRenderer\":{\"title\":{\"runs\":[{\"text\":\"Khalid\"}]},\"subtitle\":{\"runs\":[{\"text\":\"211M monthly audience\"}]},\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"UC_khalid\"}}}}]"
+                + "}}"
+                + "]}}}}]}}}";
+
+        JSONObject parsed = InnertubeJsonParser.parseArtistBrowse(new JSONObject(artistBrowseJson), "Post Malone");
+        assertEquals("Post Malone", parsed.getString("name"));
+        assertEquals("211M monthly audience", parsed.getString("monthlyAudience"));
+        assertEquals(1, parsed.getJSONArray("albums").length());
+        assertEquals("F-1 Trillion", parsed.getJSONArray("albums").getJSONObject(0).getString("title"));
+        assertEquals(1, parsed.getJSONArray("singles").length());
+        assertEquals(1, parsed.getJSONArray("playlists").length());
+        assertEquals(1, parsed.getJSONArray("relatedArtists").length());
+        assertEquals("Khalid", parsed.getJSONArray("relatedArtists").getJSONObject(0).getString("name"));
+    }
 }

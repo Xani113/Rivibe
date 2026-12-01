@@ -101,7 +101,7 @@ jobs:
           flutter build appbundle --release --build-number=$((10 + GITHUB_RUN_NUMBER))
       - name: Run Android Native Unit Tests
         working-directory: android
-        run: ./gradlew testDebugUnitTest --parallel --build-cache
+        run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
       - name: Analyze APK Sizes & Largest Contributors
         run: |
           mkdir -p release-apk
