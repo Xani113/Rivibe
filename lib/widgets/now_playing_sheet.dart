@@ -19,10 +19,12 @@ class NowPlayingSheet extends ConsumerStatefulWidget {
 }
 
 class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
-    with SingleTickerProviderStateMixin {
-  double _sheetDragY = 0;
-  double _sheetDragX = 0;
-  bool _isDraggingSheet = false;
+    with TickerProviderStateMixin {
+  final ValueNotifier<double> _dragYNotifier = ValueNotifier<double>(0);
+  final ValueNotifier<double> _dragXNotifier = ValueNotifier<double>(0);
+  double _snapStartX = 0;
+  bool _isDraggingY = false;
+  bool _isDraggingX = false;
   bool _isDraggingDrawer = false;
   double _drawerDragStartVal = 1.0;
   double _drawerDragStartY = 0;
@@ -36,12 +38,31 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
     duration: const Duration(milliseconds: 280),
     value: ref.read(overlayProvider).nowPlayingExpanded ? 1.0 : 0.0,
   );
+  late final AnimationController _snapController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 180),
+  )..addListener(() {
+      final t = Curves.easeOutCubic.transform(_snapController.value);
+      _dragXNotifier.value = _snapStartX * (1.0 - t);
+    });
 
   final ScrollController _queueScrollController = ScrollController();
   final ScrollController _lyricsScrollController = ScrollController();
 
+  void _animateSwipeReset() {
+    _snapStartX = _dragXNotifier.value;
+    if (_snapStartX.abs() < 0.5) {
+      _dragXNotifier.value = 0;
+      return;
+    }
+    _snapController.forward(from: 0);
+  }
+
   @override
   void dispose() {
+    _dragYNotifier.dispose();
+    _dragXNotifier.dispose();
+    _snapController.dispose();
     _drawerController.dispose();
     _queueScrollController.dispose();
     _lyricsScrollController.dispose();
@@ -371,33 +392,39 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
         ignoring: !isOpen,
         child: AnimatedSlide(
           offset: isOpen ? Offset.zero : const Offset(0, 1),
-          duration: _isDraggingSheet ? Duration.zero : const Duration(milliseconds: 340),
+          duration: const Duration(milliseconds: 340),
           curve: Curves.easeOutCubic,
           child: AnimatedOpacity(
-            opacity: isOpen
-                ? (_isDraggingSheet && _sheetDragY > 0
-                    ? (1.0 - _sheetDragY / 620.0).clamp(0.45, 1.0)
-                    : 1.0)
-                : 0.0,
-            duration: _isDraggingSheet ? Duration.zero : const Duration(milliseconds: 280),
-            child: Transform.translate(
-              offset: Offset(0, _isDraggingSheet ? _sheetDragY : 0),
+            opacity: isOpen ? 1.0 : 0.0,
+            duration: const Duration(milliseconds: 280),
+            child: ValueListenableBuilder<double>(
+              valueListenable: _dragYNotifier,
+              builder: (context, dragY, child) {
+                final dragOpacity = dragY > 0 ? (1.0 - dragY / 620.0).clamp(0.45, 1.0) : 1.0;
+                return Opacity(
+                  opacity: dragOpacity,
+                  child: Transform.translate(
+                    offset: Offset(0, dragY),
+                    child: child,
+                  ),
+                );
+              },
               child: Material(
                 color: tint.deepSurface,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    // Seamless Album-Synced Canvas Across Upper & Lower Halves
+                    // Ambient Synced Surface Backdrop Behind Artwork & Controls
                     Positioned.fill(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
                             end: Alignment.bottomCenter,
-                            stops: const [0.0, 0.36, 0.72, 1.0],
+                            stops: const [0.0, 0.34, 0.70, 1.0],
                             colors: [
                               tint.deepSurface,
-                              Color.lerp(tint.deepSurface, tint.glowColor, 0.14) ??
+                              Color.lerp(tint.deepSurface, tint.glowColor, 0.16) ??
                                   tint.deepSurface,
                               tint.deepSurface,
                               tint.deepSurface,
@@ -407,73 +434,143 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                       ),
                     ),
 
-                    // Primary Upper Now Playing Controls (Swipe Down = Close, Left = Prev, Right = Next)
+                    // Seamless Full-Bleed Hero Artwork With Multi-Stop Top & Bottom Shade Dissolve
+                    Positioned(
+                      top: safeTop * 0.35,
+                      left: 0,
+                      right: 0,
+                      bottom: 248 + safeBottom,
+                      child: RepaintBoundary(
+                        child: ValueListenableBuilder<double>(
+                          valueListenable: _dragXNotifier,
+                          builder: (context, dragX, child) {
+                            final scale = 1.0 - (dragX.abs() / 2400.0).clamp(0.0, 0.08);
+                            final fade = (1.0 - dragX.abs() / 460.0).clamp(0.55, 1.0);
+                            return Opacity(
+                              opacity: fade,
+                              child: Transform.translate(
+                                offset: Offset(dragX * 0.42, 0),
+                                child: Transform.scale(
+                                  scale: scale,
+                                  child: child,
+                                ),
+                              ),
+                            );
+                          },
+                          child: ShaderMask(
+                            blendMode: BlendMode.dstIn,
+                            shaderCallback: (rect) => const LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: [0.0, 0.08, 0.20, 0.34, 0.56, 0.72, 0.87, 1.0],
+                              colors: [
+                                Color(0x00FFFFFF),
+                                Color(0x2EFFFFFF),
+                                Color(0x9EFFFFFF),
+                                Color(0xFFFFFFFF),
+                                Color(0xFFFFFFFF),
+                                Color(0xB3FFFFFF),
+                                Color(0x38FFFFFF),
+                                Color(0x00FFFFFF),
+                              ],
+                            ).createShader(rect),
+                            child: ArtworkImage(
+                              src: track.artworkUrl,
+                              youtubeVideoId: track.youtubeVideoId,
+                              fit: BoxFit.cover,
+                              keepPreviousImage: true,
+                              maxCacheDimension: 720,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    // Soft Upper Shade Sync Veil Under Status & Pill Bar
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: safeTop + 96,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              stops: const [0.0, 0.42, 1.0],
+                              colors: [
+                                tint.deepSurface.withValues(alpha: 0.84),
+                                tint.deepSurface.withValues(alpha: 0.38),
+                                Colors.transparent,
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+
+                    // Primary Foreground Shell & 120fps Gesture Surface
                     GestureDetector(
                       key: const ValueKey('now-playing-gesture-area'),
                       behavior: HitTestBehavior.translucent,
                       onVerticalDragStart: expanded
                           ? null
-                          : (_) => setState(() {
-                                _isDraggingSheet = true;
-                                _sheetDragY = 0;
-                              }),
+                          : (_) {
+                              _isDraggingY = true;
+                              _dragYNotifier.value = 0;
+                            },
                       onVerticalDragUpdate: expanded
                           ? null
                           : (d) {
-                              if (!_isDraggingSheet) return;
-                              setState(() {
-                                _sheetDragY = (_sheetDragY + d.delta.dy).clamp(0.0, screenH);
-                              });
+                              if (!_isDraggingY) return;
+                              _dragYNotifier.value =
+                                  (_dragYNotifier.value + d.delta.dy).clamp(0.0, screenH);
                             },
                       onVerticalDragEnd: expanded
                           ? null
                           : (d) {
                               final v = d.primaryVelocity ?? 0;
-                              final shouldClose =
-                                  _sheetDragY >= 100 || (v > 520 && _sheetDragY >= 24);
-                              setState(() {
-                                _isDraggingSheet = false;
-                                _sheetDragY = 0;
-                              });
+                              final dragY = _dragYNotifier.value;
+                              final shouldClose = dragY >= 100 || (v > 520 && dragY >= 24);
+                              _isDraggingY = false;
+                              _dragYNotifier.value = 0;
                               if (shouldClose) overlayNotifier.closeNowPlaying();
                             },
-                      onVerticalDragCancel: () => setState(() {
-                        _isDraggingSheet = false;
-                        _sheetDragY = 0;
-                      }),
+                      onVerticalDragCancel: () {
+                        _isDraggingY = false;
+                        _dragYNotifier.value = 0;
+                      },
                       onHorizontalDragStart: expanded
                           ? null
-                          : (_) => setState(() {
-                                _isDraggingSheet = true;
-                                _sheetDragX = 0;
-                              }),
+                          : (_) {
+                              _snapController.stop();
+                              _isDraggingX = true;
+                            },
                       onHorizontalDragUpdate: expanded
                           ? null
                           : (d) {
-                              if (!_isDraggingSheet) return;
-                              setState(() {
-                                _sheetDragX = (_sheetDragX + d.delta.dx).clamp(-160.0, 160.0);
-                              });
+                              if (!_isDraggingX) return;
+                              _dragXNotifier.value =
+                                  (_dragXNotifier.value + d.delta.dx).clamp(-220.0, 220.0);
                             },
                       onHorizontalDragEnd: expanded
                           ? null
                           : (d) {
+                              _isDraggingX = false;
                               final v = d.primaryVelocity ?? 0;
-                              final deltaX = _sheetDragX;
-                              setState(() {
-                                _isDraggingSheet = false;
-                                _sheetDragX = 0;
-                              });
-                              if (v < -250 || deltaX < -64) {
+                              final deltaX = _dragXNotifier.value;
+                              _animateSwipeReset();
+                              if (v < -180 || deltaX < -48) {
                                 playerNotifier.prevTrack();
-                              } else if (v > 250 || deltaX > 64) {
+                              } else if (v > 180 || deltaX > 48) {
                                 playerNotifier.nextTrack(userSkipped: true);
                               }
                             },
-                      onHorizontalDragCancel: () => setState(() {
-                        _isDraggingSheet = false;
-                        _sheetDragX = 0;
-                      }),
+                      onHorizontalDragCancel: () {
+                        _isDraggingX = false;
+                        _animateSwipeReset();
+                      },
                       child: Column(
                         children: [
                           // Top Floating Bar
@@ -528,44 +625,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                             ),
                           ),
 
-                          // Lowered Hero Artwork Seamlessly Synced With Upper & Lower Surface
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 10),
-                              child: Transform.translate(
-                                offset: Offset((_sheetDragX * 0.25).clamp(-40.0, 40.0), 0),
-                                child: Stack(
-                                  fit: StackFit.expand,
-                                  children: [
-                                    ArtworkImage(
-                                      src: track.artworkUrl,
-                                      youtubeVideoId: track.youtubeVideoId,
-                                      fit: BoxFit.cover,
-                                      keepPreviousImage: true,
-                                      maxCacheDimension: 720,
-                                    ),
-                                    DecoratedBox(
-                                      decoration: BoxDecoration(
-                                        gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          stops: const [0.0, 0.16, 0.70, 1.0],
-                                          colors: [
-                                            tint.deepSurface,
-                                            Colors.transparent,
-                                            Colors.transparent,
-                                            tint.deepSurface,
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-
-                          const SizedBox(height: 10),
+                          const Expanded(child: SizedBox.expand()),
 
                           // Title, Artist, Stacked Radio Above Like, Seekbar & Transport
                         Padding(
