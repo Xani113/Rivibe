@@ -1254,4 +1254,99 @@ void main() {
       ThemeData.dark(useMaterial3: true).textTheme.bodyMedium?.fontFamily,
     );
   });
+
+  testWidgets('Tapping another tab closes an open remote playlist or category overlay',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+    final overlay = container.read(overlayProvider.notifier);
+
+    // Simulate opening a remote playlist sheet (e.g. Jailer 2) over Home
+    overlay.openRemotePlaylist(
+      const RemotePlaylistSummary(
+        id: 'rem-pl-1',
+        title: 'Jailer 2',
+        subtitle: 'Anirudh Ravichander',
+        playlistId: 'PL-jailer-2',
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(container.read(overlayProvider).activeRemotePlaylist?.title, 'Jailer 2');
+
+    // Tapping Search bottom tab must close the open playlist and switch tab
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(container.read(overlayProvider).activeTab, AppTab.search);
+    expect(container.read(overlayProvider).activeRemotePlaylist, isNull);
+
+    // Open a category overlay and verify tapping Library dismisses it immediately
+    overlay.openCategory(
+      const ExploreCategory(
+        id: 'cat-1',
+        title: 'Workout Hits',
+        colorValue: 0xFF7C5CFF,
+        browseId: 'FEmusic_moods_and_genres_category',
+        query: 'Workout Hits',
+      ),
+    );
+    await tester.pump();
+    expect(container.read(overlayProvider).activeCategory?.title, 'Workout Hits');
+
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(container.read(overlayProvider).activeTab, AppTab.library);
+    expect(container.read(overlayProvider).activeCategory, isNull);
+  });
+
+  testWidgets('NowPlaying horizontal swipe plays previous on swipe left and next on swipe right',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+    final tracks = _widgetCatalog();
+    await container.read(playerProvider.notifier).playTrack(tracks[0], contextTracks: tracks);
+    await tester.pump();
+
+    // Open NowPlayingSheet
+    await tester.tap(
+      find.descendant(
+        of: find.byType(PlayerBar),
+        matching: find.text(tracks[0].title),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 380));
+    expect(container.read(overlayProvider).nowPlayingOpen, isTrue);
+    expect(container.read(playerProvider).currentTrack?.id, tracks[0].id);
+
+    final gestureArea = find.byKey(const ValueKey('now-playing-gesture-area'));
+    expect(gestureArea, findsOneWidget);
+
+    // Swipe right -> next song
+    await tester.fling(gestureArea, const Offset(180, 0), 900);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(container.read(playerProvider).currentTrack?.id, tracks[1].id);
+
+    // Swipe left -> previous song
+    await tester.fling(gestureArea, const Offset(-180, 0), 900);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+    expect(container.read(playerProvider).currentTrack?.id, tracks[0].id);
+
+    container.read(playerProvider.notifier).clearToast();
+    await tester.pump(const Duration(milliseconds: 50));
+  });
 }

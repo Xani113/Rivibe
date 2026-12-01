@@ -350,7 +350,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           _persistQueue();
 
           final remaining = state.queue.length - 1 - matchIdx;
-          if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= 4) {
+          if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= 8) {
             final seed = _effectiveSeedTrack;
             if (seed != null) {
               unawaited(_extendQueueNearEnd(seed));
@@ -448,21 +448,31 @@ class PlayerNotifier extends Notifier<PlayerState> {
     try {
       final lib = ref.read(libraryProvider);
       final hideExplicit = ref.read(settingsProvider).hideExplicit;
+      final allowSeedProvider = seedTrack.source == MusicProviderId.seed;
       final existingIds = state.queue.map((t) => t.id).toSet();
+
+      bool isEligible(Track t) =>
+          !existingIds.contains(t.id) &&
+          (!hideExplicit || !t.explicit) &&
+          (allowSeedProvider || t.source != MusicProviderId.seed);
 
       var fresh = await _api.fetchPersonalizedRecommendations(seedTrack, lib.activeMood);
       if (fresh.isNotEmpty) {
         ref.read(libraryProvider.notifier).registerTracks(fresh);
       }
 
-      var candidates = fresh
-          .where((f) => !existingIds.contains(f.id) && (!hideExplicit || !f.explicit))
-          .toList();
+      var candidates = fresh.where(isEligible).toList();
+
+      // Strictly only pull cached catalog tracks that share artist, genre, or
+      // mood with the active seed so unrelated Focus/Study tracks never sneak in.
       if (candidates.length < 8) {
         final updatedLib = ref.read(libraryProvider);
-        final catalogPool = hideExplicit
-            ? updatedLib.catalog.where((t) => !t.explicit).toList()
-            : updatedLib.catalog;
+        final catalogPool = updatedLib.catalog
+            .where((t) =>
+                (!hideExplicit || !t.explicit) &&
+                (allowSeedProvider || t.source != MusicProviderId.seed) &&
+                isTrackSimilarToSeed(t, seedTrack))
+            .toList();
         final rankedCatalog = rankRecommendations(
           catalogPool,
           updatedLib.tasteProfile,
@@ -470,6 +480,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           maxPerArtist: 3,
           excludeIds: existingIds,
           seedTrack: seedTrack,
+          requireSeedSimilarity: true,
         ).map((s) => s.track).toList();
 
         final seen = candidates.map((t) => t.id).toSet();
@@ -480,22 +491,48 @@ class PlayerNotifier extends Notifier<PlayerState> {
         }
       }
 
+      // If the original seed track's direct neighborhood is already queued after
+      // long playback, rotate the anchor to the active/tail track to keep the
+      // queue genuinely endless while staying inside the same musical chain.
+      if (candidates.isEmpty) {
+        final chainAnchor = [
+          if (state.currentTrack != null) state.currentTrack!,
+          ...state.queue.reversed,
+        ]
+            .where((t) =>
+                t.id != seedTrack.id &&
+                (allowSeedProvider || t.source != MusicProviderId.seed))
+            .firstOrNull;
+        if (chainAnchor != null) {
+          final chainedFresh =
+              await _api.fetchPersonalizedRecommendations(chainAnchor, lib.activeMood);
+          if (chainedFresh.isNotEmpty) {
+            ref.read(libraryProvider.notifier).registerTracks(chainedFresh);
+            candidates = chainedFresh.where(isEligible).toList();
+            if (candidates.isNotEmpty) {
+              _sessionSeedTrack = chainAnchor;
+            }
+          }
+        }
+      }
+
       if (candidates.isEmpty && forceNow) {
         final primaryArtist = splitArtistNames(seedTrack.artist).firstOrNull ?? seedTrack.artist;
         final fallbackSearch = await _api.searchAllMusic(primaryArtist);
         if (fallbackSearch.isNotEmpty) {
           ref.read(libraryProvider.notifier).registerTracks(fallbackSearch);
-          candidates = fallbackSearch
-              .where((t) => !existingIds.contains(t.id) && (!hideExplicit || !t.explicit))
-              .toList();
+          candidates = fallbackSearch.where(isEligible).toList();
         }
       }
 
       final currentExisting = state.queue.map((t) => t.id).toSet();
       final remaining = math.max(0, state.queue.length - 1 - state.queueIndex);
-      final desired = math.max(15, 30 - remaining);
+      final desired = math.max(20, 35 - remaining);
       final additions = candidates
-          .where((t) => !currentExisting.contains(t.id) && (!hideExplicit || !t.explicit))
+          .where((t) =>
+              !currentExisting.contains(t.id) &&
+              (!hideExplicit || !t.explicit) &&
+              (allowSeedProvider || t.source != MusicProviderId.seed))
           .take(desired)
           .toList();
       if (additions.isEmpty) return const [];
@@ -511,6 +548,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       final updated = [...state.queue, ...ordered];
       state = state.copyWith(queue: updated);
       _persistQueue();
+      _syncNativeUpcomingQueue();
       return ordered;
     } finally {
       _isExtendingTail = false;
@@ -574,7 +612,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     await _loadAudioSource(target);
 
     final remaining = state.queue.length - 1 - index;
-    if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= 2) {
+    if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= 8) {
       final seed = _effectiveSeedTrack;
       if (seed != null) {
         unawaited(_extendQueueNearEnd(seed));
@@ -742,18 +780,25 @@ class PlayerNotifier extends Notifier<PlayerState> {
     ref.read(libraryProvider.notifier).registerTracks(fresh);
     final updatedLib = ref.read(libraryProvider);
     final updatedHideExplicit = ref.read(settingsProvider).hideExplicit;
-    final combinedPool = [...fresh, ...updatedLib.catalog];
+    final similarCatalog = updatedLib.catalog
+        .where((t) => t.id != seedTrack.id && isTrackSimilarToSeed(t, seedTrack))
+        .toList();
+    final combinedPool = [...fresh, ...similarCatalog];
     final filteredCombined = updatedHideExplicit
         ? combinedPool.where((t) => !t.explicit || t.id == seedTrack.id).toList()
         : combinedPool;
-    final enriched = buildTrackRadioQueue(
-      seedTrack,
+    final rankedTail = rankRecommendations(
       filteredCombined,
       updatedLib.tasteProfile,
-      limit: 45,
-    );
+      limit: 44,
+      maxPerArtist: 3,
+      seedTrack: seedTrack,
+      excludeIds: {seedTrack.id},
+    ).map((s) => s.track).toList();
+    final enriched = [seedTrack, ...rankedTail];
     state = state.copyWith(queue: enriched);
     _persistQueue();
+    _syncNativeUpcomingQueue();
   }
 
   void toggleShuffle() {
@@ -903,7 +948,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
     final remaining = workingQueue.length - 1 - finalIdx;
     final seed = _effectiveSeedTrack ?? resolved;
-    if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining < 5) {
+    if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= 8) {
       unawaited(_extendQueueNearEnd(seed));
     }
   }

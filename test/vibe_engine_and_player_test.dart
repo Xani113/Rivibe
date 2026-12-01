@@ -408,6 +408,30 @@ void main() {
       expect(radio.first.id, seed.id);
       // t-2 shares artist "Arpit Bala" with "Arpit Bala, Adil"
       expect(radio[1].id, 't-2');
+      // t-5 (Miles Davis / Jazz / jazz) shares no artist, genre, or mood -> excluded
+      expect(radio.any((t) => t.id == 't-5'), isFalse);
+    });
+
+    test('MusicApiService.fetchPersonalizedRecommendations supplements via seed query instead of generic discovery fallback',
+        () async {
+      final baseHttp = MockClient(
+        (_) async => http.Response(jsonEncode({'data': <dynamic>[], 'results': <dynamic>[]}), 200),
+      );
+      final seededBridge = _UnitFakeBridge();
+      addTearDown(seededBridge.controller.close);
+      final api = MusicApiService(seededBridge, baseHttp);
+
+      final seed = _makeTrack(
+        'seed-hindi',
+        title: 'Vaaroon',
+        artist: 'Anand Bhaskar, Romy',
+        genres: const ['Hindi Pop'],
+        moods: const ['feel-good'],
+      );
+      // Even when online iTunes/Audius return empty (count < 25), fallback must NOT
+      // return unrelated static Focus/Jazz seedTracks from seed_catalog.
+      final recs = await api.fetchPersonalizedRecommendations(seed, MoodId.focus);
+      expect(recs.any((t) => t.source == MusicProviderId.seed), isFalse);
     });
   });
 
@@ -609,6 +633,55 @@ void main() {
       expect(extendedState.queue.length, greaterThanOrEqualTo(10));
       expect(extendedState.queueIndex, 6);
       expect(extendedState.currentTrack?.id, 'sim-1');
+    });
+
+    test('playTrack & endless extension keep unrelated Focus/Piano catalog tracks out of Up Next',
+        () async {
+      final api = _UnitFakeApi(fakeBridge);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final simContainer = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(fakeBridge),
+          musicApiServiceProvider.overrideWithValue(api),
+        ],
+      );
+      addTearDown(simContainer.dispose);
+
+      final activeSong = _makeTrack(
+        'v-1',
+        title: 'Vaaroon',
+        artist: 'Romy',
+        genres: const ['Bollywood'],
+        moods: const ['romantic'],
+      );
+      final unrelatedFocus = _makeTrack(
+        'focus-piano',
+        title: 'Deep Focus Music for Studying',
+        artist: 'Greenred Productions',
+        genres: const ['Ambient Piano'],
+        moods: const ['focus'],
+      );
+      final relatedSong = _makeTrack(
+        'v-2',
+        title: 'Kesariya',
+        artist: 'Romy, Arijit',
+        genres: const ['Bollywood'],
+        moods: const ['romantic'],
+      );
+
+      // Register both unrelated Focus track and related track into library catalog
+      simContainer.read(libraryProvider.notifier).registerTracks([unrelatedFocus, relatedSong]);
+      api.recommendationResults = [relatedSong];
+
+      final player = simContainer.read(playerProvider.notifier);
+      await player.playTrack(activeSong);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      final queueIds = simContainer.read(playerProvider).queue.map((t) => t.id).toSet();
+      expect(queueIds, containsAll(['v-1', 'v-2']));
+      expect(queueIds.contains('focus-piano'), isFalse);
     });
 
     test('LibraryNotifier loads matchedArtistProfile and prioritizes artist songs on artist query',

@@ -174,6 +174,57 @@ ScoredTrack scoreTrack(
   );
 }
 
+const _genericSimilarityGenres = {'youtube music', 'music', 'single', 'audio', 'song'};
+const _genericSimilarityMoods = {'for-you', 'all', 'discover'};
+
+/// Returns true when [candidate] shares an artist, non-generic genre, or
+/// non-generic mood with [seed], preventing unrelated catalog tracks from
+/// leaking into track radio or endless Up Next queues.
+bool isTrackSimilarToSeed(Track candidate, Track seed) {
+  if (candidate.id == seed.id) return true;
+
+  final seedArtistNorm = normalizeText(seed.artist);
+  final candArtistNorm = normalizeText(candidate.artist);
+  if (seedArtistNorm.isNotEmpty && candArtistNorm == seedArtistNorm) {
+    return true;
+  }
+
+  final seedArtists = splitArtistNames(seed.artist)
+      .map(normalizeText)
+      .where((a) => a.isNotEmpty)
+      .toSet();
+  final candArtists = splitArtistNames(candidate.artist)
+      .map(normalizeText)
+      .where((a) => a.isNotEmpty);
+  if (seedArtists.isNotEmpty && candArtists.any(seedArtists.contains)) {
+    return true;
+  }
+
+  final seedGenres = seed.genres
+      .map(normalizeText)
+      .where((g) => g.isNotEmpty && !_genericSimilarityGenres.contains(g))
+      .toSet();
+  final candGenres = candidate.genres
+      .map(normalizeText)
+      .where((g) => g.isNotEmpty && !_genericSimilarityGenres.contains(g));
+  if (seedGenres.isNotEmpty && candGenres.any(seedGenres.contains)) {
+    return true;
+  }
+
+  final seedMoods = seed.moods
+      .map(normalizeText)
+      .where((m) => m.isNotEmpty && !_genericSimilarityMoods.contains(m))
+      .toSet();
+  final candMoods = candidate.moods
+      .map(normalizeText)
+      .where((m) => m.isNotEmpty && !_genericSimilarityMoods.contains(m));
+  if (seedMoods.isNotEmpty && candMoods.any(seedMoods.contains)) {
+    return true;
+  }
+
+  return false;
+}
+
 List<ScoredTrack> rankRecommendations(
   List<Track> candidates,
   TasteProfile profile, {
@@ -182,6 +233,7 @@ List<ScoredTrack> rankRecommendations(
   MoodId? moodFilter,
   Track? seedTrack,
   Set<String> excludeIds = const {},
+  bool requireSeedSimilarity = false,
 }) {
   final effectiveMood = moodFilter ?? profile.preferredMood;
   final deduped = <String, Track>{};
@@ -189,6 +241,11 @@ List<ScoredTrack> rankRecommendations(
   for (final track in candidates) {
     if (excludeIds.contains(track.id)) continue;
     if (profile.dislikedTrackIds.contains(track.id)) continue;
+    if (requireSeedSimilarity &&
+        seedTrack != null &&
+        !isTrackSimilarToSeed(track, seedTrack)) {
+      continue;
+    }
     final key = '${normalizeText(track.title)}::${normalizeText(track.artist)}';
     final existing = deduped[key];
     if (existing == null ||
@@ -223,6 +280,7 @@ List<Track> buildTrackRadioQueue(
   List<Track> catalog,
   TasteProfile profile, {
   int limit = 42,
+  bool requireSeedSimilarity = true,
 }) {
   final ranked = rankRecommendations(
     catalog,
@@ -231,6 +289,7 @@ List<Track> buildTrackRadioQueue(
     maxPerArtist: 3,
     seedTrack: seedTrack,
     excludeIds: {seedTrack.id},
+    requireSeedSimilarity: requireSeedSimilarity,
   );
   return [seedTrack, ...ranked.map((s) => s.track)];
 }

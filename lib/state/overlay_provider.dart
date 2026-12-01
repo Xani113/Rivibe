@@ -98,6 +98,10 @@ class OverlayNotifier extends Notifier<OverlayState> {
     state = state.copyWith(
       activeTab: tab,
       clearActivePlaylistId: true,
+      clearActiveCategory: true,
+      clearActiveRemotePlaylist: true,
+      clearArtistInfo: true,
+      clearTrackMenu: true,
       settingsOpen: false,
     );
   }
@@ -115,6 +119,10 @@ class OverlayNotifier extends Notifier<OverlayState> {
       activeTab: AppTab.library,
       librarySubTab: subTab,
       clearActivePlaylistId: true,
+      clearActiveCategory: true,
+      clearActiveRemotePlaylist: true,
+      clearArtistInfo: true,
+      clearTrackMenu: true,
       settingsOpen: false,
     );
   }
@@ -124,6 +132,8 @@ class OverlayNotifier extends Notifier<OverlayState> {
       settingsOpen: true,
       clearActiveCategory: true,
       clearActiveRemotePlaylist: true,
+      clearArtistInfo: true,
+      clearTrackMenu: true,
     );
   }
 
@@ -136,6 +146,11 @@ class OverlayNotifier extends Notifier<OverlayState> {
       activeTab: AppTab.library,
       activePlaylistId: playlistId,
       clearActivePlaylistId: playlistId == null,
+      clearActiveCategory: true,
+      clearActiveRemotePlaylist: true,
+      clearArtistInfo: true,
+      clearTrackMenu: true,
+      settingsOpen: false,
     );
   }
 

@@ -21,6 +21,7 @@ class NowPlayingSheet extends ConsumerStatefulWidget {
 class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
     with SingleTickerProviderStateMixin {
   double _sheetDragY = 0;
+  double _sheetDragX = 0;
   bool _isDraggingSheet = false;
   bool _isDraggingDrawer = false;
   double _drawerDragStartVal = 1.0;
@@ -382,134 +383,191 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
             child: Transform.translate(
               offset: Offset(0, _isDraggingSheet ? _sheetDragY : 0),
               child: Material(
-                color: RiVibeColors.bgCanvas,
+                color: tint.deepSurface,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    // Mobile Full-Bleed Top Hero Artwork + Seamless Album-Synced Lower Background
+                    // Seamless Album-Synced Canvas Across Upper & Lower Halves
                     Positioned.fill(
-                      child: Column(
-                        children: [
-                          SizedBox(
-                            height: screenH * 0.58,
-                            width: double.infinity,
-                            child: ArtworkImage(
-                              src: track.artworkUrl,
-                              youtubeVideoId: track.youtubeVideoId,
-                              fit: BoxFit.cover,
-                              keepPreviousImage: true,
-                              maxCacheDimension: 720,
-                            ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            stops: const [0.0, 0.36, 0.72, 1.0],
+                            colors: [
+                              tint.deepSurface,
+                              Color.lerp(tint.deepSurface, tint.glowColor, 0.14) ??
+                                  tint.deepSurface,
+                              tint.deepSurface,
+                              tint.deepSurface,
+                            ],
                           ),
-                          Expanded(child: ColoredBox(color: tint.deepSurface)),
-                        ],
-                      ),
-                    ),
-                  Positioned.fill(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          stops: const [0.0, 0.14, 0.52, 1.0],
-                          colors: [
-                            RiVibeColors.bgCanvas.withValues(alpha: 0.72),
-                            Colors.transparent,
-                            tint.deepSurface,
-                            tint.deepSurface,
-                          ],
                         ),
                       ),
                     ),
-                  ),
 
-                  // Primary Upper Now Playing Controls (Gesture Swipe Down to Close Player)
-                  GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onVerticalDragStart: expanded
-                        ? null
-                        : (_) => setState(() {
-                              _isDraggingSheet = true;
-                              _sheetDragY = 0;
-                            }),
-                    onVerticalDragUpdate: expanded
-                        ? null
-                        : (d) {
-                            if (!_isDraggingSheet) return;
-                            setState(() {
-                              _sheetDragY = (_sheetDragY + d.delta.dy).clamp(0.0, screenH);
-                            });
-                          },
-                    onVerticalDragEnd: expanded
-                        ? null
-                        : (d) {
-                            final v = d.primaryVelocity ?? 0;
-                            final shouldClose = _sheetDragY >= 100 || (v > 520 && _sheetDragY >= 24);
-                            setState(() {
-                              _isDraggingSheet = false;
-                              _sheetDragY = 0;
-                            });
-                            if (shouldClose) overlayNotifier.closeNowPlaying();
-                          },
-                    onVerticalDragCancel: () => setState(() {
-                      _isDraggingSheet = false;
-                      _sheetDragY = 0;
-                    }),
-                    child: Column(
-                      children: [
-                        // Top Floating Bar
-                        Padding(
-                          padding: EdgeInsets.fromLTRB(16, safeTop + 4, 16, 6),
-                          child: Row(
-                            children: [
-                              _FrostedIconButton(
-                                tooltip: 'Close now playing',
-                                icon: Icons.keyboard_arrow_down_rounded,
-                                onTap: overlayNotifier.closeNowPlaying,
-                              ),
-                              Expanded(
-                                child: Center(
-                                  child: Container(
-                                    constraints: const BoxConstraints(maxWidth: 220),
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0x940E121B),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
-                                    ),
-                                    child: Text(
-                                      track.album.isNotEmpty ? track.album : 'Now Playing',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: RiVibeColors.textPrimary,
+                    // Primary Upper Now Playing Controls (Swipe Down = Close, Left = Prev, Right = Next)
+                    GestureDetector(
+                      key: const ValueKey('now-playing-gesture-area'),
+                      behavior: HitTestBehavior.translucent,
+                      onVerticalDragStart: expanded
+                          ? null
+                          : (_) => setState(() {
+                                _isDraggingSheet = true;
+                                _sheetDragY = 0;
+                              }),
+                      onVerticalDragUpdate: expanded
+                          ? null
+                          : (d) {
+                              if (!_isDraggingSheet) return;
+                              setState(() {
+                                _sheetDragY = (_sheetDragY + d.delta.dy).clamp(0.0, screenH);
+                              });
+                            },
+                      onVerticalDragEnd: expanded
+                          ? null
+                          : (d) {
+                              final v = d.primaryVelocity ?? 0;
+                              final shouldClose =
+                                  _sheetDragY >= 100 || (v > 520 && _sheetDragY >= 24);
+                              setState(() {
+                                _isDraggingSheet = false;
+                                _sheetDragY = 0;
+                              });
+                              if (shouldClose) overlayNotifier.closeNowPlaying();
+                            },
+                      onVerticalDragCancel: () => setState(() {
+                        _isDraggingSheet = false;
+                        _sheetDragY = 0;
+                      }),
+                      onHorizontalDragStart: expanded
+                          ? null
+                          : (_) => setState(() {
+                                _isDraggingSheet = true;
+                                _sheetDragX = 0;
+                              }),
+                      onHorizontalDragUpdate: expanded
+                          ? null
+                          : (d) {
+                              if (!_isDraggingSheet) return;
+                              setState(() {
+                                _sheetDragX = (_sheetDragX + d.delta.dx).clamp(-160.0, 160.0);
+                              });
+                            },
+                      onHorizontalDragEnd: expanded
+                          ? null
+                          : (d) {
+                              final v = d.primaryVelocity ?? 0;
+                              final deltaX = _sheetDragX;
+                              setState(() {
+                                _isDraggingSheet = false;
+                                _sheetDragX = 0;
+                              });
+                              if (v < -250 || deltaX < -64) {
+                                playerNotifier.prevTrack();
+                              } else if (v > 250 || deltaX > 64) {
+                                playerNotifier.nextTrack(userSkipped: true);
+                              }
+                            },
+                      onHorizontalDragCancel: () => setState(() {
+                        _isDraggingSheet = false;
+                        _sheetDragX = 0;
+                      }),
+                      child: Column(
+                        children: [
+                          // Top Floating Bar
+                          Padding(
+                            padding: EdgeInsets.fromLTRB(16, safeTop + 4, 16, 4),
+                            child: Row(
+                              children: [
+                                _FrostedIconButton(
+                                  tooltip: 'Close now playing',
+                                  icon: Icons.keyboard_arrow_down_rounded,
+                                  onTap: overlayNotifier.closeNowPlaying,
+                                ),
+                                Expanded(
+                                  child: Center(
+                                    child: Container(
+                                      constraints: const BoxConstraints(maxWidth: 220),
+                                      padding:
+                                          const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0x940E121B),
+                                        borderRadius: BorderRadius.circular(999),
+                                        border:
+                                            Border.all(color: Colors.white.withValues(alpha: 0.14)),
+                                      ),
+                                      child: Text(
+                                        track.album.isNotEmpty ? track.album : 'Now Playing',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                          color: RiVibeColors.textPrimary,
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                              _FrostedIconButton(
-                                tooltip: 'Playlist options',
-                                icon: Icons.more_horiz_rounded,
-                                badgeActive: playerSlice.sleepTimerMode != SleepTimerMode.off,
-                                onTap: () => _openMenuDialog(
-                                  context,
-                                  track,
-                                  playlists,
-                                  playerSlice.infiniteRadio,
-                                  playerSlice.sleepTimerMode,
+                                _FrostedIconButton(
+                                  tooltip: 'Playlist options',
+                                  icon: Icons.more_horiz_rounded,
+                                  badgeActive: playerSlice.sleepTimerMode != SleepTimerMode.off,
+                                  onTap: () => _openMenuDialog(
+                                    context,
+                                    track,
+                                    playlists,
+                                    playerSlice.infiniteRadio,
+                                    playerSlice.sleepTimerMode,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+
+                          // Lowered Hero Artwork Seamlessly Synced With Upper & Lower Surface
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.only(top: 10),
+                              child: Transform.translate(
+                                offset: Offset((_sheetDragX * 0.25).clamp(-40.0, 40.0), 0),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    ArtworkImage(
+                                      src: track.artworkUrl,
+                                      youtubeVideoId: track.youtubeVideoId,
+                                      fit: BoxFit.cover,
+                                      keepPreviousImage: true,
+                                      maxCacheDimension: 720,
+                                    ),
+                                    DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          stops: const [0.0, 0.16, 0.70, 1.0],
+                                          colors: [
+                                            tint.deepSurface,
+                                            Colors.transparent,
+                                            Colors.transparent,
+                                            tint.deepSurface,
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
-                            ],
+                            ),
                           ),
-                        ),
 
-                        const Spacer(),
+                          const SizedBox(height: 10),
 
-                        // Title, Artist, Stacked Radio Above Like, Seekbar & Transport
+                          // Title, Artist, Stacked Radio Above Like, Seekbar & Transport
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 20),
                           child: Column(

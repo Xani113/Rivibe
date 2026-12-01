@@ -417,11 +417,34 @@ class MusicApiService {
     final result = byKey.values.toList();
     if (result.length >= 25) return result.take(50).toList();
 
-    final fallback = await fetchDiscoveryTracks(mood);
-    for (final track in fallback) {
-      final key = '${normalizeText(track.title)}::${normalizeText(track.artist)}';
-      if (key == seedKey || (seedVid.isNotEmpty && track.youtubeVideoId == seedVid)) continue;
-      byKey.putIfAbsent(key, () => track);
+    // Supplement using strictly seed-anchored queries (collaborating artists /
+    // title / genre vibe) instead of generic discovery moods so unrelated
+    // focus/study tracks never leak into a listener's radio queue.
+    final artistList = splitArtistNames(seedTrack.artist);
+    final secondaryArtist = artistList.length > 1 ? artistList[1] : '';
+    final cleanTitle = seedTrack.title
+        .replaceAll(RegExp(r'\s*[\(\[].*?[\)\]]'), '')
+        .replaceAll(RegExp(r'\s*-\s*Single$', caseSensitive: false), '')
+        .trim();
+    final vibeQuery = secondaryArtist.isNotEmpty
+        ? '$secondaryArtist songs'
+        : (cleanTitle.isNotEmpty ? '$primaryArtist $cleanTitle radio' : '$primaryArtist mix');
+
+    final extraLists = await Future.wait<List<Track>>([
+      if (_bridge.isNativeAvailable)
+        _bridge.searchCatalog(vibeQuery, limit: 24)
+      else
+        searchItunes(vibeQuery, limit: 16),
+      if (secondaryArtist.isNotEmpty) searchAudius(secondaryArtist, limit: 12),
+    ]);
+
+    for (final list in extraLists) {
+      for (final track in list) {
+        if (seedVid.isNotEmpty && track.youtubeVideoId == seedVid) continue;
+        final key = '${normalizeText(track.title)}::${normalizeText(track.artist)}';
+        if (key == seedKey) continue;
+        byKey.putIfAbsent(key, () => track);
+      }
     }
     return byKey.values.take(50).toList();
   }
