@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/format_utils.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart';
+import '../services/music_apis.dart';
 import '../state/app_providers.dart';
 import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
@@ -62,6 +63,7 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
         _artists = splitArtistNames(name);
       }
       _selectedArtist = name;
+      _profile = null;
       _loading = true;
       _showAllTopSongs = false;
     });
@@ -90,7 +92,14 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
     final overlayNotifier = ref.read(overlayProvider.notifier);
 
     final fallbackArt = widget.target.seedTrack?.artworkUrl ?? '';
-    final heroArt = (_profile?.artworkUrl.isNotEmpty ?? false) ? _profile!.artworkUrl : fallbackArt;
+    final asyncArtistImg = ref.watch(artistImageUrlProvider(_selectedArtist));
+    final fetchedArtistImg = asyncArtistImg.valueOrNull ?? '';
+    final profileArt = _profile?.artworkUrl ?? '';
+    final heroArt = fetchedArtistImg.isNotEmpty
+        ? fetchedArtistImg
+        : profileArt.isNotEmpty
+            ? profileArt
+            : (_loading || asyncArtistImg.isLoading ? '' : fallbackArt);
     final topTracks = _profile?.topTracks ?? const <Track>[];
     final visibleTopTracks =
         _showAllTopSongs ? topTracks : topTracks.take(5).toList(growable: false);
@@ -445,14 +454,20 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                           ),
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          _profile?.bio ??
-                              'Discover top songs and similar tracks for $_selectedArtist.',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            height: 1.5,
-                            color: Color(0xD6F4F5F7),
-                          ),
+                        Builder(
+                          builder: (_) {
+                            final cleanBio = MusicApiService.cleanArtistBio(_profile?.bio ?? '');
+                            return Text(
+                              cleanBio.isNotEmpty
+                                  ? cleanBio
+                                  : 'Discover top songs and similar tracks for $_selectedArtist.',
+                              style: const TextStyle(
+                                fontSize: 13,
+                                height: 1.5,
+                                color: Color(0xD6F4F5F7),
+                              ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -654,59 +669,80 @@ class _RelatedArtistsShelf extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         SizedBox(
-          height: 162,
+          height: 144,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: artists.length,
             separatorBuilder: (_, _) => const SizedBox(width: 14),
             itemBuilder: (_, idx) {
               final rel = artists[idx];
-              return SizedBox(
-                width: 102,
-                child: InkWell(
-                  onTap: () => onTapArtist(rel),
-                  borderRadius: BorderRadius.circular(14),
-                  child: Column(
-                    children: [
-                      ClipOval(
-                        child: ArtworkImage(
-                          src: rel.artworkUrl,
-                          width: 96,
-                          height: 96,
-                          maxCacheDimension: 240,
-                        ),
-                      ),
-                      const SizedBox(height: 7),
-                      Text(
-                        rel.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: RiVibeColors.textPrimary,
-                        ),
-                      ),
-                      if (rel.subtitle.isNotEmpty)
-                        Text(
-                          rel.subtitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            color: RiVibeColors.textSecondary,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+              return _RelatedArtistCard(
+                key: ValueKey('related-artist-${rel.name}'),
+                artist: rel,
+                onTap: () => onTapArtist(rel),
               );
             },
           ),
         ),
       ],
+    );
+  }
+}
+
+class _RelatedArtistCard extends ConsumerWidget {
+  const _RelatedArtistCard({
+    super.key,
+    required this.artist,
+    required this.onTap,
+  });
+
+  final RelatedArtistSummary artist;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final asyncImg = ref.watch(artistImageUrlProvider(artist.name));
+    final fetchedUrl = asyncImg.valueOrNull ?? '';
+    final isVerifiedYtmPortrait =
+        artist.subtitle.toLowerCase().contains('monthly audience') &&
+            artist.artworkUrl.contains('lh3.googleusercontent.com');
+    final resolvedArt = fetchedUrl.isNotEmpty
+        ? fetchedUrl
+        : isVerifiedYtmPortrait
+            ? artist.artworkUrl
+            : (asyncImg.isLoading ? '' : artist.artworkUrl);
+
+    return SizedBox(
+      width: 102,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Column(
+          children: [
+            ClipOval(
+              child: ArtworkImage(
+                src: resolvedArt,
+                width: 96,
+                height: 96,
+                keepPreviousImage: true,
+                maxCacheDimension: 240,
+              ),
+            ),
+            const SizedBox(height: 7),
+            Text(
+              artist.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: RiVibeColors.textPrimary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

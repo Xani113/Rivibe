@@ -670,36 +670,153 @@ class MusicApiService {
     return track;
   }
 
-  bool _isLikelyMusicianWiki(dynamic data) {
+  static final RegExp _wikiAttributionRe = RegExp(
+    r'(?:\s*\n+\s*|\s+)From Wikipedia\s*(?:\([^)]*\)|,[^\n]*)?\s*under Creative Commons[\s\S]*$',
+    caseSensitive: false,
+  );
+  static final RegExp _artistTitleNoiseRe = RegExp(r'\s*\([^)]*\)');
+  static final RegExp _ytBannerSizeRe = RegExp(r'=w\d+-h\d+-p(?:-l\d+-rj)?$');
+
+  /// Removes Wikipedia/Creative Commons attribution footers from artist bios.
+  static String cleanArtistBio(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed.replaceFirst(_wikiAttributionRe, '').trim();
+  }
+
+  /// Normalizes wide Google User Content `-p-` artist banners into square portraits.
+  static String normalizeArtistAvatarUrl(String url) {
+    final clean = url.trim();
+    if (clean.isEmpty) return '';
+    if ((clean.contains('lh3.googleusercontent.com') || clean.contains('yt3.googleusercontent.com')) &&
+        _ytBannerSizeRe.hasMatch(clean)) {
+      return clean.replaceFirst(_ytBannerSizeRe, '=w544-h544-p-l90-rj');
+    }
+    return clean;
+  }
+
+  static String _canonicalArtistKey(String name) {
+    return name
+        .replaceAll(_artistTitleNoiseRe, ' ')
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^\p{L}\p{N}\s]+', unicode: true), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  static bool _isWithinOneEdit(String a, String b) {
+    if (a == b) return true;
+    if ((a.length - b.length).abs() > 1) return false;
+    var i = 0;
+    var j = 0;
+    var edits = 0;
+    while (i < a.length && j < b.length) {
+      if (a.codeUnitAt(i) == b.codeUnitAt(j)) {
+        i++;
+        j++;
+        continue;
+      }
+      if (++edits > 1) return false;
+      if (a.length > b.length) {
+        i++;
+      } else if (b.length > a.length) {
+        j++;
+      } else {
+        i++;
+        j++;
+      }
+    }
+    if (i < a.length || j < b.length) edits++;
+    return edits <= 1;
+  }
+
+  static bool _isCloseArtistName(String candidate, String target) {
+    final nc = _canonicalArtistKey(candidate);
+    final nt = _canonicalArtistKey(target);
+    if (nc.isEmpty || nt.isEmpty) return false;
+    if (nc == nt || nc.replaceAll(' ', '') == nt.replaceAll(' ', '')) return true;
+
+    final cWords = nc.split(' ');
+    final tWords = nt.split(' ');
+    if (cWords.length != tWords.length || nt.length < 5) return false;
+
+    var diffWords = 0;
+    for (var i = 0; i < cWords.length; i++) {
+      final cw = cWords[i];
+      final tw = tWords[i];
+      if (cw == tw) continue;
+      if (cw.isEmpty || tw.isEmpty || cw[0] != tw[0] || !_isWithinOneEdit(cw, tw)) {
+        return false;
+      }
+      diffWords++;
+      if (diffWords > 1) return false;
+    }
+    return diffWords == 1;
+  }
+
+  bool _isLikelyMusicianWiki(dynamic data, {String? expectedName}) {
     if (data is! Map<String, dynamic>) return false;
     if (data['type'] != 'standard' || data['extract'] == null) return false;
-    final combined = '${data['description'] ?? ''} ${data['extract'] ?? ''}'.toLowerCase();
+    if (expectedName != null) {
+      final title = (data['title'] ?? '').toString();
+      if (!_isCloseArtistName(title, expectedName)) return false;
+    }
+    final extract = (data['extract'] ?? '').toString();
+    final intro = extract.length > 260 ? extract.substring(0, 260) : extract;
+    final combined = '${data['description'] ?? ''} $intro'.toLowerCase();
     return RegExp(
-      r'(singer|musician|songwriter|rapper|dj|producer|band|composer|vocalist|music|recording artist|performer)',
+      r'\b(singer|musician|songwriter|rapper|dj|record producer|music producer|music director|band|composer|vocalist|playback singer|recording artist|performer|lyricist)s?\b',
     ).hasMatch(combined);
   }
 
   Future<String> _fetchDeezerArtistImage(String cleanName) async {
-    final normTarget = normalizeText(cleanName);
+    final normTarget = _canonicalArtistKey(cleanName);
     if (normTarget.isEmpty) return '';
     final url =
-        'https://api.deezer.com/search/artist?q=${Uri.encodeQueryComponent(cleanName)}&limit=3';
+        'https://api.deezer.com/search/artist?q=${Uri.encodeQueryComponent(cleanName)}&limit=6';
     final json = await _fetchJson(url, timeout: const Duration(seconds: 4));
     final items = (json is Map<String, dynamic> ? json['data'] : null) as List<dynamic>? ?? const [];
-    Map<String, dynamic>? best;
+
+    String extractPic(Map<String, dynamic> raw) {
+      final pic = (raw['picture_big'] ??
+              raw['picture_medium'] ??
+              raw['picture_xl'] ??
+              raw['picture'] ??
+              '')
+          .toString();
+      if (!pic.startsWith('http') ||
+          pic.contains('/artist//') ||
+          pic.contains('d41d8cd98f00b204e9800998ecf8427e')) {
+        return '';
+      }
+      return pic;
+    }
+
+    String exactPic = '';
+    var exactFans = -1;
+    String closePic = '';
+    var closeFans = -1;
+
     for (final raw in items) {
       if (raw is! Map<String, dynamic>) continue;
-      final candidate = normalizeText((raw['name'] ?? '').toString());
-      if (candidate == normTarget) {
-        best = raw;
-        break;
+      final candidate = (raw['name'] ?? '').toString();
+      final pic = extractPic(raw);
+      if (pic.isEmpty) continue;
+      final fans = (raw['nb_fan'] as num?)?.toInt() ?? 0;
+      final nc = _canonicalArtistKey(candidate);
+      if (nc == normTarget || nc.replaceAll(' ', '') == normTarget.replaceAll(' ', '')) {
+        if (exactPic.isEmpty || fans > exactFans) {
+          exactPic = pic;
+          exactFans = fans;
+        }
+      } else if (_isCloseArtistName(candidate, cleanName)) {
+        if (closePic.isEmpty || fans > closeFans) {
+          closePic = pic;
+          closeFans = fans;
+        }
       }
-      best ??= raw;
     }
-    if (best == null) return '';
-    final pic = (best['picture_medium'] ?? best['picture_big'] ?? best['picture'] ?? '').toString();
-    if (!pic.startsWith('http') || pic.contains('/artist//')) return '';
-    return pic;
+    return exactPic.isNotEmpty ? exactPic : closePic;
   }
 
   Future<Map<String, dynamic>?> _fetchMusicianWiki(
@@ -716,12 +833,14 @@ class MusicApiService {
       _fetchJson(wikiUrls[1], timeout: timeout),
       _fetchJson(wikiUrls[2], timeout: timeout),
     ).wait;
-    return [w1, w2, w3].where(_isLikelyMusicianWiki).firstOrNull as Map<String, dynamic>?;
+    return [w1, w2, w3]
+        .where((entry) => _isLikelyMusicianWiki(entry, expectedName: cleanName))
+        .firstOrNull as Map<String, dynamic>?;
   }
 
   Future<String> fetchArtistImageUrl(String artistName) async {
     final clean = artistName.trim();
-    final norm = normalizeText(clean);
+    final norm = _canonicalArtistKey(clean);
     if (norm.isEmpty || norm == 'unknown' || norm == 'unknown artist') {
       return '';
     }
@@ -734,9 +853,9 @@ class MusicApiService {
     ).wait;
 
     final wikiThumb = (wiki?['thumbnail'] as Map<String, dynamic>?)?['source']?.toString() ?? '';
-    final resolved = wikiThumb.startsWith('http')
-        ? wikiThumb
-        : (deezerImg.startsWith('http') ? deezerImg : '');
+    final resolved = deezerImg.startsWith('http')
+        ? deezerImg
+        : (wikiThumb.startsWith('http') ? wikiThumb : '');
 
     if (resolved.isNotEmpty) {
       _artistImageCache[norm] = resolved;
@@ -758,9 +877,9 @@ class MusicApiService {
       _fetchMusicianWiki(clean, timeout: const Duration(seconds: 5)),
     ).wait;
 
-    final normArtist = normalizeText(clean);
+    final normArtist = _canonicalArtistKey(clean);
     bool matchesArtist(Track t) => splitArtistNames(t.artist).any((a) {
-          final na = normalizeText(a);
+          final na = _canonicalArtistKey(a);
           return na == normArtist || na.contains(normArtist) || normArtist.contains(na);
         });
 
@@ -784,27 +903,37 @@ class MusicApiService {
         .take(5)
         .toList();
 
-    final thumb = (wiki?['thumbnail'] as Map<String, dynamic>?)?['source']?.toString();
+    final thumb = (wiki?['thumbnail'] as Map<String, dynamic>?)?['source']?.toString() ?? '';
     final nativeArt = nativeProfile?.artworkUrl ?? '';
-    final artworkUrl = nativeArt.isNotEmpty
-        ? nativeArt
-        : (thumb != null && thumb.isNotEmpty)
-            ? thumb
-            : (deezerImg.isNotEmpty
-                ? deezerImg
-                : topTracks.map((t) => t.artworkUrl).where((u) => u.isNotEmpty).firstOrNull ?? '');
-    if (artworkUrl.isNotEmpty) {
+    final hasOfficialAudience =
+        (nativeProfile?.monthlyAudience ?? '').toLowerCase().contains('monthly audience');
+    final verifiedNativeArt =
+        nativeArt.contains('lh3.googleusercontent.com') &&
+                (hasOfficialAudience || nativeArt.contains('-p-'))
+            ? normalizeArtistAvatarUrl(nativeArt)
+            : '';
+    final artworkUrl = deezerImg.isNotEmpty
+        ? deezerImg
+        : verifiedNativeArt.isNotEmpty
+            ? verifiedNativeArt
+            : thumb.isNotEmpty
+                ? thumb
+                : nativeArt.isNotEmpty
+                    ? normalizeArtistAvatarUrl(nativeArt)
+                    : topTracks.map((t) => t.artworkUrl).where((u) => u.isNotEmpty).firstOrNull ?? '';
+    if (artworkUrl.isNotEmpty && normArtist.isNotEmpty) {
       _artistImageCache[normArtist] = artworkUrl;
     }
 
     final monthlyAudience = nativeProfile?.monthlyAudience ?? '';
-    final nativeBio = nativeProfile?.bio ?? '';
-    final bio = nativeBio.isNotEmpty
+    final nativeBio = cleanArtistBio(nativeProfile?.bio ?? '');
+    final rawBio = nativeBio.isNotEmpty
         ? nativeBio
         : wiki?['extract']?.toString() ??
             (topTracks.isNotEmpty
                 ? '$clean has ${topTracks.length} tracks available across ${genres.isNotEmpty ? genres.join(', ') : 'live music streams'}.'
                 : 'Artist details and tracks for $clean.');
+    final bio = cleanArtistBio(rawBio);
 
     var albums = nativeProfile?.albums ?? const <RemotePlaylistSummary>[];
     var singles = nativeProfile?.singles ?? const <RemotePlaylistSummary>[];

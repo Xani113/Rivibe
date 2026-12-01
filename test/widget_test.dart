@@ -1384,7 +1384,7 @@ void main() {
         name: 'Post Malone',
         subtitle: '211M monthly audience',
         monthlyAudience: '211M monthly audience',
-        bio: 'Post Malone artist bio.',
+        bio: 'Post Malone artist bio.\n\nFrom Wikipedia (https://en.wikipedia.org/wiki/Post_Malone) under Creative Commons Attribution CC-BY-SA 3.0 (http://creativecommons.org/licenses/by-sa/3.0/)',
         artworkUrl: '',
         genres: const ['Pop', 'Hip-Hop'],
         topTracks: sixTracks,
@@ -1492,6 +1492,23 @@ void main() {
       scrollable: modalScrollable,
     );
     expect(find.text('Khalid'), findsOneWidget);
+    // Yellow-marked removals: related-artist subscriber/monthly-audience labels & Wikipedia CC footer
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('artist-related-shelf')),
+        matching: find.text('211M monthly audience'),
+      ),
+      findsNothing,
+    );
+
+    await tester.scrollUntilVisible(
+      find.text('ABOUT'),
+      220,
+      scrollable: modalScrollable,
+    );
+    expect(find.text('Post Malone artist bio.'), findsOneWidget);
+    expect(find.textContaining('From Wikipedia'), findsNothing);
+    expect(find.textContaining('Creative Commons Attribution'), findsNothing);
   });
 }
 

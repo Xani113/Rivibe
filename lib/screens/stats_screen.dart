@@ -337,8 +337,10 @@ class _TopArtistAvatarTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncImg = ref.watch(artistImageUrlProvider(artistName));
     final fetchedUrl = asyncImg.valueOrNull ?? '';
-    final effectiveSrc = fetchedUrl.isNotEmpty ? fetchedUrl : fallbackEntry.artworkUrl;
-    final ytId = fallbackEntry.trackId.startsWith('yt-')
+    final effectiveSrc = fetchedUrl.isNotEmpty
+        ? fetchedUrl
+        : (asyncImg.isLoading ? '' : fallbackEntry.artworkUrl);
+    final ytId = effectiveSrc.isEmpty && !asyncImg.isLoading && fallbackEntry.trackId.startsWith('yt-')
         ? fallbackEntry.trackId.substring(3)
         : null;
 

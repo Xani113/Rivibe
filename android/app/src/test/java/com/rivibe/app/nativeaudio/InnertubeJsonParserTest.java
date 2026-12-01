@@ -246,4 +246,30 @@ public class InnertubeJsonParserTest {
         assertEquals(1, parsed.getJSONArray("relatedArtists").length());
         assertEquals("Khalid", parsed.getJSONArray("relatedArtists").getJSONObject(0).getString("name"));
     }
+
+    @Test
+    public void parseArtistBrowse_stripsWikipediaCreativeCommonsAttribution() throws Exception {
+        String artistJson = "{"
+                + "\"header\":{\"musicImmersiveHeaderRenderer\":{"
+                + "\"title\":{\"runs\":[{\"text\":\"Mohammed Irfan\"}]},"
+                + "\"description\":{\"runs\":[{\"text\":\"Mohammed Irfan is an Indian playback singer.\\n\\nFrom Wikipedia (https://en.wikipedia.org/wiki/Mohamme...) under Creative Commons Attribution CC-BY-SA 3.0 (http://creativecommons.org/licenses/b...)\"}]},"
+                + "\"subscriptionButton\":{\"subscribeButtonRenderer\":{\"subscriberCountText\":{\"runs\":[{\"text\":\"139K\"}]}}}"
+                + "}},"
+                + "\"contents\":{\"singleColumnBrowseResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{\"content\":{\"sectionListRenderer\":{\"contents\":[{"
+                + "\"musicCarouselShelfRenderer\":{"
+                + "\"header\":{\"musicCarouselShelfBasicHeaderRenderer\":{\"title\":{\"runs\":[{\"text\":\"Fans might also like\"}]}}},"
+                + "\"contents\":[{\"musicTwoRowItemRenderer\":{"
+                + "\"title\":{\"runs\":[{\"text\":\"Harshit Saxena\"}]},"
+                + "\"subtitle\":{\"runs\":[{\"text\":\"70.1K subscribers\"}]},"
+                + "\"thumbnailRenderer\":{\"musicThumbnailRenderer\":{\"thumbnail\":{\"thumbnails\":[{\"url\":\"https://example.invalid/art.jpg\"}]}}},"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"UC_harshit\"}}"
+                + "}}]"
+                + "}}]}}}}]}}}";
+
+        JSONObject parsed = InnertubeJsonParser.parseArtistBrowse(new JSONObject(artistJson), "Mohammed Irfan");
+        assertEquals("Mohammed Irfan", parsed.getString("name"));
+        assertEquals("Mohammed Irfan is an Indian playback singer.", parsed.getString("bio"));
+        assertEquals("139K", parsed.getString("monthlyAudience"));
+        assertEquals(1, parsed.getJSONArray("relatedArtists").length());
+    }
 }

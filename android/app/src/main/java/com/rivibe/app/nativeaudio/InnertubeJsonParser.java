@@ -21,6 +21,10 @@ public final class InnertubeJsonParser {
 
     private static final Pattern CODEC_PATTERN = Pattern.compile("codecs=\"([^\"]+)\"");
     private static final Pattern TIME_PATTERN = Pattern.compile("^\\d+(?::\\d{1,2}){1,2}$");
+    private static final Pattern WIKI_ATTRIBUTION_PATTERN = Pattern.compile(
+            "(?:\\s*\\n+\\s*|\\s+)From Wikipedia\\s*(?:\\([^)]*\\)|,[^\\n]*)?\\s*under Creative Commons[\\s\\S]*$",
+            Pattern.CASE_INSENSITIVE
+    );
 
     private InnertubeJsonParser() {}
 
@@ -1050,7 +1054,7 @@ public final class InnertubeJsonParser {
                             "simpleText"
                     );
                 }
-                bio = joinRunsText(optArray(header, "description", "runs"));
+                bio = cleanArtistBio(joinRunsText(optArray(header, "description", "runs")));
             }
 
             Set<String> seenVids = new HashSet<>();
@@ -1157,6 +1161,11 @@ public final class InnertubeJsonParser {
             }
         }
         return "";
+    }
+
+    public static String cleanArtistBio(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        return WIKI_ATTRIBUTION_PATTERN.matcher(raw).replaceFirst("").trim();
     }
 
     private static String joinRunsText(JSONArray runs) {

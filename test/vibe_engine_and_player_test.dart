@@ -1701,5 +1701,102 @@ void main() {
       expect(trackIds.take(2), containsAll(['t-circles', 't-poster']));
       expect(trackIds.last, 't-cover');
     });
+
+    test('MusicApiService.cleanArtistBio removes Wikipedia Creative Commons attribution footer', () {
+      const raw = 'Mohammed Irfan is an Indian playback singer.\n\n'
+          'From Wikipedia (https://en.wikipedia.org/wiki/Mohamme...) under Creative Commons Attribution CC-BY-SA 3.0 (http://creativecommons.org/licenses/b...)';
+      expect(
+        MusicApiService.cleanArtistBio(raw),
+        'Mohammed Irfan is an Indian playback singer.',
+      );
+      expect(
+        MusicApiService.cleanArtistBio('Pritam Chakraborty is a composer.'),
+        'Pritam Chakraborty is a composer.',
+      );
+      expect(
+        MusicApiService.normalizeArtistAvatarUrl(
+          'https://lh3.googleusercontent.com/abc=w1920-h800-p-l90-rj',
+        ),
+        'https://lh3.googleusercontent.com/abc=w544-h544-p-l90-rj',
+      );
+    });
+
+    test('MusicApiService.fetchArtistImageUrl prefers exact Deezer match and never falls back to wrong artist',
+        () async {
+      final mockClient = MockClient((req) async {
+        final uri = req.url;
+        if (uri.host == 'api.deezer.com') {
+          final q = uri.queryParameters['q'] ?? '';
+          if (q == 'Harshit Saxena') {
+            return http.Response(
+              jsonEncode({
+                'data': [
+                  {
+                    'name': 'Harshit Saxena',
+                    'nb_fan': 634,
+                    'picture_big': 'https://cdn-images.dzcdn.net/images/artist/harshit/500x500.jpg',
+                  },
+                  {
+                    'name': 'Arijit Singh',
+                    'nb_fan': 234182,
+                    'picture_big': 'https://cdn-images.dzcdn.net/images/artist/arijit/500x500.jpg',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          // Missing target: Deezer returns unrelated popular artists + a blank /artist// entry
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'name': 'Unknown Artist',
+                  'nb_fan': 0,
+                  'picture_big': 'https://cdn-images.dzcdn.net/images/artist//500x500-000000-80-0-0.jpg',
+                },
+                {
+                  'name': 'Arijit Singh',
+                  'nb_fan': 234182,
+                  'picture_big': 'https://cdn-images.dzcdn.net/images/artist/arijit/500x500.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = MusicApiService(_UnitFakeBridge(), mockClient);
+      expect(
+        await api.fetchArtistImageUrl('Harshit Saxena'),
+        'https://cdn-images.dzcdn.net/images/artist/harshit/500x500.jpg',
+      );
+      // Must NOT return Arijit Singh's photo for an unmatched artist
+      expect(await api.fetchArtistImageUrl('Obscure Local Singer'), '');
+    });
+
+    test('MusicApiService.fetchArtistImageUrl rejects non-musician Wiki false matches like husband containing band',
+        () async {
+      final mockClient = MockClient((req) async {
+        if (req.url.host == 'en.wikipedia.org' && !req.url.path.contains('(')) {
+          return http.Response(
+            jsonEncode({
+              'type': 'standard',
+              'title': 'John Sample',
+              'description': 'politician and author',
+              'extract': 'John Sample is known as the husband of a mayor.',
+              'thumbnail': {'source': 'https://upload.wikimedia.org/wrong.jpg'},
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final api = MusicApiService(_UnitFakeBridge(), mockClient);
+      expect(await api.fetchArtistImageUrl('John Sample'), '');
+    });
   });
 }

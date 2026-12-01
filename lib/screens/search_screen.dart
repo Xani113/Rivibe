@@ -445,8 +445,17 @@ class _SpotifyArtistResultTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncImg = ref.watch(artistImageUrlProvider(artist.name));
     final fetchedUrl = asyncImg.valueOrNull ?? '';
-    final effectiveImg = fetchedUrl.isNotEmpty ? fetchedUrl : artist.artworkUrl;
+    final hasDedicatedPortrait = artist.artworkUrl.contains('cdn-images.dzcdn.net/images/artist/') ||
+        artist.artworkUrl.contains('lh3.googleusercontent.com') ||
+        artist.artworkUrl.contains('wikimedia.org');
+    final effectiveImg = fetchedUrl.isNotEmpty
+        ? fetchedUrl
+        : hasDedicatedPortrait
+            ? artist.artworkUrl
+            : (asyncImg.isLoading ? '' : artist.artworkUrl);
     final seedTrack = artist.tracks.isNotEmpty ? artist.tracks.first : null;
+    final fallbackYt =
+        effectiveImg.isEmpty && !asyncImg.isLoading ? seedTrack?.youtubeVideoId : null;
 
     return InkWell(
       onTap: onTap,
@@ -458,7 +467,7 @@ class _SpotifyArtistResultTile extends ConsumerWidget {
             ClipOval(
               child: ArtworkImage(
                 src: effectiveImg,
-                youtubeVideoId: seedTrack?.youtubeVideoId,
+                youtubeVideoId: fallbackYt,
                 width: 50,
                 height: 50,
                 keepPreviousImage: true,
