@@ -26,6 +26,7 @@ class LibraryState {
     required this.activeMood,
     required this.searchQuery,
     required this.searchResults,
+    this.searchSuggestions = const [],
     required this.isSearching,
     required this.isLoadingCatalog,
     this.matchedArtistProfile,
@@ -51,6 +52,7 @@ class LibraryState {
   final MoodId activeMood;
   final String searchQuery;
   final List<Track> searchResults;
+  final List<String> searchSuggestions;
   final bool isSearching;
   final bool isLoadingCatalog;
   final ArtistProfileInfo? matchedArtistProfile;
@@ -76,6 +78,7 @@ class LibraryState {
     MoodId? activeMood,
     String? searchQuery,
     List<Track>? searchResults,
+    List<String>? searchSuggestions,
     bool? isSearching,
     bool? isLoadingCatalog,
     ArtistProfileInfo? matchedArtistProfile,
@@ -102,6 +105,7 @@ class LibraryState {
       activeMood: activeMood ?? this.activeMood,
       searchQuery: searchQuery ?? this.searchQuery,
       searchResults: searchResults ?? this.searchResults,
+      searchSuggestions: searchSuggestions ?? this.searchSuggestions,
       isSearching: isSearching ?? this.isSearching,
       isLoadingCatalog: isLoadingCatalog ?? this.isLoadingCatalog,
       matchedArtistProfile: clearMatchedArtistProfile
@@ -463,12 +467,14 @@ class LibraryNotifier extends Notifier<LibraryState> {
       _rawSearchResults = const [];
       if (state.searchQuery.isNotEmpty ||
           state.searchResults.isNotEmpty ||
+          state.searchSuggestions.isNotEmpty ||
           state.isSearching ||
           state.matchedArtistProfile != null ||
           state.isLoadingArtistProfile) {
         state = state.copyWith(
           searchQuery: '',
           searchResults: const [],
+          searchSuggestions: const [],
           isSearching: false,
           clearMatchedArtistProfile: true,
           isLoadingArtistProfile: false,
@@ -478,14 +484,21 @@ class LibraryNotifier extends Notifier<LibraryState> {
     }
 
     final seq = ++_searchRequestSeq;
-    _searchDebounce = Timer(const Duration(milliseconds: 280), () async {
+    _searchDebounce = Timer(const Duration(milliseconds: 240), () async {
       state = state.copyWith(
         searchQuery: query,
         isSearching: true,
         clearMatchedArtistProfile: true,
         isLoadingArtistProfile: false,
       );
-      final results = await _api.searchAllMusic(trimmed);
+      final (results, suggestions) = await (
+        _api.searchAllMusic(trimmed),
+        _api.fetchSearchSuggestions(
+          trimmed,
+          recentSearches: state.recentSearches,
+          catalog: state.catalog,
+        ),
+      ).wait;
       if (seq != _searchRequestSeq) return;
       _rawSearchResults = results;
       registerTracks(results);
@@ -497,6 +510,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
       state = state.copyWith(
         searchQuery: query,
         searchResults: visibleResults,
+        searchSuggestions: suggestions,
         isSearching: false,
         isLoadingArtistProfile: artistCandidate != null,
       );

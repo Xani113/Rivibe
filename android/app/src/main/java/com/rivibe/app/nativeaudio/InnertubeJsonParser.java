@@ -868,6 +868,7 @@ public final class InnertubeJsonParser {
         String artworkUrl = extractLastThumbnail(
                 optArray(twoRow, "thumbnailRenderer", "musicThumbnailRenderer", "thumbnail", "thumbnails")
         );
+        boolean explicit = hasExplicitBadge(twoRow.optJSONArray("subtitleBadges"));
 
         String videoId = optString(twoRow, "navigationEndpoint", "watchEndpoint", "videoId");
         String browseId = optString(twoRow, "navigationEndpoint", "browseEndpoint", "browseId");
@@ -900,10 +901,262 @@ public final class InnertubeJsonParser {
             card.put("youtubeVideoId", videoId);
             card.put("browseId", browseId);
             card.put("playlistId", playlistId);
+            card.put("explicit", explicit);
             return card;
         } catch (JSONException e) {
             return null;
         }
+    }
+
+    public static JSONArray parseSearchSuggestions(JSONObject root) {
+        JSONArray out = new JSONArray();
+        if (root == null) return out;
+        Set<String> seen = new HashSet<>();
+        collectSearchSuggestionsRecursive(root, out, seen, 6);
+        return out;
+    }
+
+    private static void collectSearchSuggestionsRecursive(
+            Object node,
+            JSONArray out,
+            Set<String> seen,
+            int limit
+    ) {
+        if (node == null || out.length() >= limit) return;
+        if (node instanceof JSONObject obj) {
+            JSONObject sug = obj.optJSONObject("searchSuggestionRenderer");
+            if (sug != null) {
+                String text = joinRunsText(optArray(sug, "suggestion", "runs"));
+                if (text.isEmpty()) {
+                    text = optString(sug, "navigationEndpoint", "searchEndpoint", "query").trim();
+                }
+                if (!text.isEmpty() && seen.add(text.toLowerCase(Locale.US))) {
+                    out.put(text);
+                }
+                if (out.length() >= limit) return;
+            }
+            JSONArray names = obj.names();
+            if (names != null) {
+                for (int i = 0; i < names.length(); i++) {
+                    collectSearchSuggestionsRecursive(obj.opt(names.optString(i)), out, seen, limit);
+                    if (out.length() >= limit) return;
+                }
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                collectSearchSuggestionsRecursive(arr.opt(i), out, seen, limit);
+                if (out.length() >= limit) return;
+            }
+        }
+    }
+
+    public static String extractArtistBrowseId(JSONObject searchRoot, String artistName) {
+        if (searchRoot == null) return "";
+        List<String[]> candidates = new ArrayList<>();
+        collectArtistBrowseCandidatesRecursive(searchRoot, candidates);
+        if (candidates.isEmpty()) return "";
+        String normTarget = artistName == null ? "" : artistName.trim().toLowerCase(Locale.US);
+        if (!normTarget.isEmpty()) {
+            for (String[] pair : candidates) {
+                if (pair[0].toLowerCase(Locale.US).equals(normTarget)) {
+                    return pair[1];
+                }
+            }
+            for (String[] pair : candidates) {
+                String lc = pair[0].toLowerCase(Locale.US);
+                if (lc.contains(normTarget) || normTarget.contains(lc)) {
+                    return pair[1];
+                }
+            }
+        }
+        return candidates.get(0)[1];
+    }
+
+    private static void collectArtistBrowseCandidatesRecursive(Object node, List<String[]> out) {
+        if (node == null || out.size() >= 12) return;
+        if (node instanceof JSONObject obj) {
+            String browseId = optString(obj, "navigationEndpoint", "browseEndpoint", "browseId");
+            if (browseId.startsWith("UC")) {
+                String title = joinRunsText(optArray(obj, "title", "runs"));
+                if (title.isEmpty()) {
+                    JSONArray flex = obj.optJSONArray("flexColumns");
+                    if (flex != null && flex.length() > 0) {
+                        title = joinRunsText(optArray(
+                                flex.optJSONObject(0),
+                                "musicResponsiveListItemFlexColumnRenderer",
+                                "text",
+                                "runs"
+                        ));
+                    }
+                }
+                out.add(new String[] { title, browseId });
+            }
+            JSONArray names = obj.names();
+            if (names != null) {
+                for (int i = 0; i < names.length(); i++) {
+                    collectArtistBrowseCandidatesRecursive(obj.opt(names.optString(i)), out);
+                }
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                collectArtistBrowseCandidatesRecursive(arr.opt(i), out);
+            }
+        }
+    }
+
+    public static JSONObject parseArtistBrowse(JSONObject browseRoot, String fallbackArtistName) {
+        JSONObject out = new JSONObject();
+        String name = fallbackArtistName == null ? "" : fallbackArtistName.trim();
+        String artworkUrl = "";
+        String monthlyAudience = "";
+        String bio = "";
+        JSONArray topTracks = new JSONArray();
+        String topSongsBrowseId = "";
+        JSONArray albums = new JSONArray();
+        JSONArray singles = new JSONArray();
+        JSONArray playlists = new JSONArray();
+        JSONArray relatedArtists = new JSONArray();
+        String albumsMoreBrowseId = "";
+        String singlesMoreBrowseId = "";
+        String playlistsMoreBrowseId = "";
+
+        if (browseRoot != null) {
+            JSONObject header = optObj(browseRoot, "header", "musicImmersiveHeaderRenderer");
+            if (header == null) {
+                header = optObj(browseRoot, "header", "musicVisualHeaderRenderer");
+            }
+            if (header != null) {
+                String parsedName = joinRunsText(optArray(header, "title", "runs"));
+                if (!parsedName.isEmpty()) name = parsedName;
+                artworkUrl = extractLastThumbnail(
+                        optArray(header, "thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails")
+                );
+                monthlyAudience = joinRunsText(optArray(header, "monthlyListenerCount", "runs"));
+                if (monthlyAudience.isEmpty()) {
+                    monthlyAudience = optString(
+                            header,
+                            "subscriptionButton",
+                            "subscribeButtonRenderer",
+                            "subscriberCountText",
+                            "runs"
+                    );
+                    if (monthlyAudience.isEmpty()) {
+                        monthlyAudience = joinRunsText(optArray(
+                                header,
+                                "subscriptionButton",
+                                "subscribeButtonRenderer",
+                                "subscriberCountText",
+                                "runs"
+                        ));
+                    }
+                }
+                bio = joinRunsText(optArray(header, "description", "runs"));
+            }
+
+            Set<String> seenVids = new HashSet<>();
+            collectRenderersRecursive(browseRoot, topTracks, seenVids, 25);
+            topSongsBrowseId = extractShelfMoreBrowseIdRecursive(browseRoot, "songs");
+
+            JSONArray shelves = new JSONArray();
+            Set<String> seenShelves = new HashSet<>();
+            collectCarouselsRecursive(browseRoot, shelves, seenShelves, 14);
+            for (int i = 0; i < shelves.length(); i++) {
+                JSONObject shelf = shelves.optJSONObject(i);
+                if (shelf == null) continue;
+                String shelfTitle = shelf.optString("title", "").toLowerCase(Locale.US);
+                String moreId = shelf.optString("moreBrowseId", "");
+                JSONArray items = shelf.optJSONArray("items");
+                if (items == null || items.length() == 0) continue;
+
+                boolean hasArtistCards = false;
+                for (int j = 0; j < items.length(); j++) {
+                    JSONObject it = items.optJSONObject(j);
+                    if (it != null && it.optString("browseId", "").startsWith("UC")) {
+                        hasArtistCards = true;
+                        break;
+                    }
+                }
+
+                if (shelfTitle.contains("fans might also like")
+                        || shelfTitle.contains("similar artist")
+                        || hasArtistCards) {
+                    for (int j = 0; j < items.length(); j++) {
+                        JSONObject it = items.optJSONObject(j);
+                        if (it == null) continue;
+                        try {
+                            JSONObject rel = new JSONObject();
+                            rel.put("name", it.optString("title", ""));
+                            rel.put("subtitle", it.optString("subtitle", ""));
+                            rel.put("artworkUrl", it.optString("artworkUrl", ""));
+                            rel.put("browseId", it.optString("browseId", ""));
+                            if (!rel.optString("name", "").isEmpty()) {
+                                relatedArtists.put(rel);
+                            }
+                        } catch (JSONException ignored) {}
+                    }
+                } else if (shelfTitle.contains("single") || shelfTitle.contains("ep")) {
+                    appendJsonArray(singles, items);
+                    if (singlesMoreBrowseId.isEmpty() && !moreId.isEmpty()) singlesMoreBrowseId = moreId;
+                } else if (shelfTitle.contains("album")) {
+                    appendJsonArray(albums, items);
+                    if (albumsMoreBrowseId.isEmpty() && !moreId.isEmpty()) albumsMoreBrowseId = moreId;
+                } else if (shelfTitle.contains("playlist") || shelfTitle.contains("featured on")) {
+                    appendJsonArray(playlists, items);
+                    if (playlistsMoreBrowseId.isEmpty() && !moreId.isEmpty()) playlistsMoreBrowseId = moreId;
+                }
+            }
+        }
+
+        try {
+            out.put("name", name);
+            out.put("artworkUrl", artworkUrl);
+            out.put("monthlyAudience", monthlyAudience);
+            out.put("bio", bio);
+            out.put("topTracks", topTracks);
+            out.put("topSongsBrowseId", topSongsBrowseId);
+            out.put("albums", albums);
+            out.put("singles", singles);
+            out.put("playlists", playlists);
+            out.put("relatedArtists", relatedArtists);
+            out.put("albumsMoreBrowseId", albumsMoreBrowseId);
+            out.put("singlesMoreBrowseId", singlesMoreBrowseId);
+            out.put("playlistsMoreBrowseId", playlistsMoreBrowseId);
+        } catch (JSONException ignored) {}
+        return out;
+    }
+
+    private static void appendJsonArray(JSONArray target, JSONArray source) {
+        for (int i = 0; i < source.length(); i++) {
+            JSONObject item = source.optJSONObject(i);
+            if (item != null) target.put(item);
+        }
+    }
+
+    private static String extractShelfMoreBrowseIdRecursive(Object node, String keyword) {
+        if (node == null) return "";
+        if (node instanceof JSONObject obj) {
+            JSONObject shelf = obj.optJSONObject("musicShelfRenderer");
+            if (shelf != null) {
+                String title = joinRunsText(optArray(shelf, "title", "runs")).toLowerCase(Locale.US);
+                if (title.contains(keyword)) {
+                    String bid = optString(shelf, "bottomEndpoint", "browseEndpoint", "browseId");
+                    if (!bid.isEmpty()) return bid;
+                }
+            }
+            JSONArray names = obj.names();
+            if (names != null) {
+                for (int i = 0; i < names.length(); i++) {
+                    String found = extractShelfMoreBrowseIdRecursive(obj.opt(names.optString(i)), keyword);
+                    if (!found.isEmpty()) return found;
+                }
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                String found = extractShelfMoreBrowseIdRecursive(arr.opt(i), keyword);
+                if (!found.isEmpty()) return found;
+            }
+        }
+        return "";
     }
 
     private static String joinRunsText(JSONArray runs) {

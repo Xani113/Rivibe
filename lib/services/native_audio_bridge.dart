@@ -86,6 +86,8 @@ abstract class NativeAudioBridge {
     String browseId = '',
     int limit = 40,
   });
+  Future<List<String>> getSearchSuggestions(String query);
+  Future<ArtistProfileInfo?> fetchArtistProfile(String artistName);
   Future<bool> hasLocalAudioPermission();
   Future<bool> requestLocalAudioPermission();
   Future<List<Track>> scanLocalAudio({int limit = 500});
@@ -500,6 +502,69 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
       );
     } catch (_) {
       return const RemotePlaylistDetail();
+    }
+  }
+
+  List<RemotePlaylistSummary> _parseSummaryList(dynamic rawList) {
+    if (rawList is! List) return const [];
+    return rawList
+        .whereType<Map<dynamic, dynamic>>()
+        .map(RemotePlaylistSummary.fromMap)
+        .where((item) => item.title.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  @override
+  Future<List<String>> getSearchSuggestions(String query) async {
+    if (query.trim().isEmpty) return const [];
+    try {
+      final res = await _channel.invokeMapMethod<dynamic, dynamic>('getSearchSuggestions', {
+        'query': query.trim(),
+      });
+      final raw = res?['suggestions'] as List<dynamic>? ?? const [];
+      return raw
+          .map((e) => e.toString().trim())
+          .where((s) => s.isNotEmpty)
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<ArtistProfileInfo?> fetchArtistProfile(String artistName) async {
+    if (artistName.trim().isEmpty) return null;
+    try {
+      final res = await _channel.invokeMapMethod<dynamic, dynamic>('fetchArtistProfile', {
+        'artistName': artistName.trim(),
+      });
+      if (res == null) return null;
+      final name = (res['name'] ?? artistName).toString().trim();
+      final monthlyAudience = (res['monthlyAudience'] ?? '').toString().trim();
+      final rawRelated = res['relatedArtists'] as List<dynamic>? ?? const [];
+      final related = rawRelated
+          .whereType<Map<dynamic, dynamic>>()
+          .map(RelatedArtistSummary.fromMap)
+          .where((r) => r.name.isNotEmpty)
+          .toList(growable: false);
+      return ArtistProfileInfo(
+        name: name.isNotEmpty ? name : artistName.trim(),
+        subtitle: monthlyAudience.isNotEmpty ? monthlyAudience : 'Artist',
+        bio: (res['bio'] ?? '').toString(),
+        artworkUrl: (res['artworkUrl'] ?? '').toString(),
+        genres: const [],
+        topTracks: _parseTrackList(res['topTracks']),
+        monthlyAudience: monthlyAudience,
+        albums: _parseSummaryList(res['albums']),
+        singles: _parseSummaryList(res['singles']),
+        playlists: _parseSummaryList(res['playlists']),
+        relatedArtists: related,
+        albumsMoreBrowseId: (res['albumsMoreBrowseId'] ?? '').toString(),
+        singlesMoreBrowseId: (res['singlesMoreBrowseId'] ?? '').toString(),
+        playlistsMoreBrowseId: (res['playlistsMoreBrowseId'] ?? '').toString(),
+      );
+    } catch (_) {
+      return null;
     }
   }
 

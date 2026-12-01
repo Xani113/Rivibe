@@ -174,6 +174,12 @@ class _UnitFakeBridge implements NativeAudioBridge {
   }) async =>
       const RemotePlaylistDetail();
 
+  @override
+  Future<List<String>> getSearchSuggestions(String query) async => const [];
+
+  @override
+  Future<ArtistProfileInfo?> fetchArtistProfile(String artistName) async => null;
+
   bool localPermission = false;
   List<Track> scannedLocalTracks = const [];
   final List<CachedAudioEntry> offlineCachedEntries = [];
@@ -1635,6 +1641,65 @@ void main() {
         backendUrl: 'https://rivibe.example.com',
       );
       expect(loaded?.tasteProfile.preferredMood, MoodId.lateNight);
+    });
+
+    test('MusicApiService.buildUnifiedSearchResults ranks prefix popular artist + hits together Spotify-style',
+        () {
+      final tracks = [
+        const Track(
+          id: 't-cover',
+          title: 'Post Cover Acoustic',
+          artist: 'Cover Studio',
+          album: 'Covers',
+          artworkUrl: '',
+          youtubeVideoId: 'c1',
+          streamType: StreamType.youtube,
+          durationSec: 180,
+          genres: ['Acoustic'],
+          moods: ['chill'],
+          source: MusicProviderId.youtube,
+          popularity: 70,
+        ),
+        const Track(
+          id: 't-circles',
+          title: 'Circles',
+          artist: 'Post Malone',
+          album: "Hollywood's Bleeding",
+          artworkUrl: '',
+          youtubeVideoId: 'c2',
+          streamType: StreamType.youtube,
+          durationSec: 215,
+          genres: ['Pop'],
+          moods: ['for-you'],
+          source: MusicProviderId.youtube,
+          popularity: 98,
+        ),
+        const Track(
+          id: 't-poster',
+          title: 'poster boy',
+          artist: '2hollis',
+          album: 'boy',
+          artworkUrl: '',
+          youtubeVideoId: 'c3',
+          streamType: StreamType.youtube,
+          durationSec: 165,
+          genres: ['Electronic'],
+          moods: ['workout'],
+          source: MusicProviderId.youtube,
+          popularity: 92,
+        ),
+      ];
+
+      final unified = MusicApiService.buildUnifiedSearchResults(
+        query: 'post',
+        tracks: tracks,
+      );
+
+      expect(unified.first, isA<UnifiedArtistSearchItem>());
+      expect((unified.first as UnifiedArtistSearchItem).artist.name, 'Post Malone');
+      final trackIds = unified.whereType<UnifiedTrackSearchItem>().map((i) => i.track.id).toList();
+      expect(trackIds.take(2), containsAll(['t-circles', 't-poster']));
+      expect(trackIds.last, 't-cover');
     });
   });
 }

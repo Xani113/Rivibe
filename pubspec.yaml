@@ -1,7 +1,7 @@
 name: rivibe
 description: "RiVibe — Fast, distraction-free native music player with keyless YouTube Music streaming, smart queue control, synced lyrics, and playlists."
 publish_to: 'none'
-version: 1.0.0+10
+version: 1.0.0+11
 
 environment:
   sdk: ^3.14.0

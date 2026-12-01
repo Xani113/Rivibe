@@ -20,6 +20,7 @@ import 'package:rivibe/state/library_provider.dart';
 import 'package:rivibe/state/overlay_provider.dart';
 import 'package:rivibe/state/player_provider.dart';
 import 'package:rivibe/state/settings_provider.dart';
+import 'package:rivibe/widgets/artist_info_modal.dart';
 import 'package:rivibe/widgets/artwork_image.dart';
 import 'package:rivibe/widgets/player_bar.dart';
 import 'package:rivibe/widgets/playlist_cover.dart';
@@ -163,6 +164,12 @@ class _WidgetFakeBridge implements NativeAudioBridge {
     int limit = 40,
   }) async =>
       const RemotePlaylistDetail();
+
+  @override
+  Future<List<String>> getSearchSuggestions(String query) async => const [];
+
+  @override
+  Future<ArtistProfileInfo?> fetchArtistProfile(String artistName) async => null;
 
   bool localPermission = false;
   List<Track> scannedLocalTracks = const [];
@@ -691,44 +698,35 @@ void main() {
     await tester.pump(const Duration(milliseconds: 220));
     expect(find.byKey(const ValueKey('global-shuffle-fab')), findsOneWidget);
 
-    // Enter an artist query and pump past the 280ms search debounce
+    // Enter an artist query and pump past the 240ms search debounce
     await tester.enterText(find.byType(TextField), 'Arpit Bala');
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump();
 
-    final artistCardFinder = find.byKey(const ValueKey('search-artist-card'));
-    expect(artistCardFinder, findsOneWidget);
-    expect(find.text('Artist'), findsOneWidget);
+    // Filter chips / By popularity / About Artist button must be removed cleanly
+    expect(find.text('By popularity'), findsNothing);
+    expect(find.text('About Artist'), findsNothing);
+    expect(find.text('Songs sorted by popularity'), findsNothing);
+
+    // Unified Spotify-style list shows verified Artist + Tracks together
+    final artistRowFinder = find.byKey(const ValueKey('search-artist-row-Arpit Bala'));
+    expect(artistRowFinder, findsOneWidget);
     expect(
-      find.descendant(of: artistCardFinder, matching: find.byIcon(Icons.verified_rounded)),
+      find.descendant(of: artistRowFinder, matching: find.byIcon(Icons.verified_rounded)),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: artistCardFinder, matching: find.text('Arpit Bala')),
+      find.descendant(of: artistRowFinder, matching: find.text('Artist')),
       findsOneWidget,
     );
-    expect(find.text('About Artist'), findsOneWidget);
-    expect(find.text('Songs by Arpit Bala'), findsOneWidget);
     expect(find.text('Rakhlo Tum Chupaake'), findsWidgets);
 
-    // Switch between Popular Songs and Popular Artists filters
-    await tester.tap(find.text('Songs'));
-    await tester.pump();
-    expect(find.text('Songs sorted by popularity'), findsOneWidget);
-
-    await tester.tap(find.text('Artists'));
-    await tester.pump();
-    expect(find.text('Artists sorted by popularity'), findsOneWidget);
-    expect(find.byKey(const ValueKey('artist-pop-Arpit Bala')), findsOneWidget);
-
-    await tester.tap(find.text('All'));
-    await tester.pump();
-
-    // Open full artist profile modal from Search card
-    await tester.tap(find.text('About Artist'));
+    // Tapping artist row opens full Artist Profile modal with Top Songs & About
+    await tester.tap(artistRowFinder);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
     expect(container.read(overlayProvider).artistInfo?.artistQuery, 'Arpit Bala');
+    expect(find.text('Know About Artist'), findsOneWidget);
   });
 
   testWidgets(
@@ -1052,13 +1050,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 380));
     await tester.pump(const Duration(milliseconds: 200));
 
-    final artistCard = find.byKey(const ValueKey('search-artist-card'));
-    expect(artistCard, findsOneWidget);
+    final artistRow = find.byKey(const ValueKey('search-artist-row-Seedhe Maut'));
+    expect(artistRow, findsOneWidget);
     expect(
-      find.descendant(of: artistCard, matching: find.byIcon(Icons.verified_rounded)),
+      find.descendant(of: artistRow, matching: find.byIcon(Icons.verified_rounded)),
       findsOneWidget,
     );
-    expect(find.descendant(of: artistCard, matching: find.text('Artist')), findsOneWidget);
+    expect(find.descendant(of: artistRow, matching: find.text('Artist')), findsOneWidget);
 
     // Open NowPlaying & Queue drawer, then minimize smoothly (Offstage hides drawer when collapsed)
     await tester.tap(
@@ -1353,4 +1351,159 @@ void main() {
     container.read(playerProvider.notifier).clearToast();
     await tester.pump(const Duration(milliseconds: 50));
   });
+
+  testWidgets('ArtistInfoModal shows More toggle on famous songs plus Albums, Singles, Playlists and Related Artists',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final sixTracks = [
+      for (var i = 1; i <= 6; i++)
+        Track(
+          id: 'pm-$i',
+          title: 'Post Hit $i',
+          artist: 'Post Malone',
+          album: 'AUSTIN',
+          artworkUrl: '',
+          youtubeVideoId: 'vid-$i',
+          streamType: StreamType.youtube,
+          durationSec: 200,
+          genres: const ['Pop'],
+          moods: const ['for-you'],
+          source: MusicProviderId.youtube,
+          popularity: 99 - i,
+        ),
+    ];
+
+    final richApi = _RichArtistFakeApi(
+      bridge,
+      richProfile: ArtistProfileInfo(
+        name: 'Post Malone',
+        subtitle: '211M monthly audience',
+        monthlyAudience: '211M monthly audience',
+        bio: 'Post Malone artist bio.',
+        artworkUrl: '',
+        genres: const ['Pop', 'Hip-Hop'],
+        topTracks: sixTracks,
+        albums: const [
+          RemotePlaylistSummary(
+            id: 'alb-1',
+            title: 'F-1 Trillion',
+            subtitle: '2024',
+            browseId: 'MPREb_1',
+            explicit: true,
+          ),
+        ],
+        singles: const [
+          RemotePlaylistSummary(
+            id: 'sng-1',
+            title: 'Cold',
+            subtitle: 'Single • 2025',
+            browseId: 'MPREb_2',
+          ),
+        ],
+        playlists: const [
+          RemotePlaylistSummary(
+            id: 'pl-1',
+            title: 'Post Malone - Official Music Videos',
+            subtitle: 'Playlist • Post Malone',
+            browseId: 'VLPL_1',
+          ),
+        ],
+        relatedArtists: const [
+          RelatedArtistSummary(
+            name: 'Khalid',
+            subtitle: '211M monthly audience',
+            browseId: 'UC_khalid',
+          ),
+        ],
+      ),
+    );
+
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [
+        storageServiceProvider.overrideWithValue(StorageService(prefs)),
+        nativeAudioBridgeProvider.overrideWithValue(bridge),
+        musicApiServiceProvider.overrideWithValue(richApi),
+        historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+        accountDbProvider.overrideWithValue(AccountDb.inMemory()),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const RiVibeApp(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    container.read(overlayProvider.notifier).openArtistInfo('Post Malone');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+
+    // Top 5 tracks shown initially; 6th appears after tapping More
+    expect(find.text('Top Songs (6)'), findsOneWidget);
+    expect(find.text('Post Hit 1'), findsOneWidget);
+    expect(find.text('Post Hit 6'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('artist-songs-more-btn')));
+    await tester.pump();
+    expect(find.text('Post Hit 6'), findsOneWidget);
+
+    // Scroll down to verify Albums, Singles & EPs, Playlists by Artist, and Fans might also like
+    final modalScrollable = find
+        .descendant(
+          of: find.byType(ArtistInfoModal),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('Albums'),
+      220,
+      scrollable: modalScrollable,
+    );
+    expect(find.text('F-1 Trillion'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Singles & EPs'),
+      220,
+      scrollable: modalScrollable,
+    );
+    expect(find.text('Cold'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Playlists by Post Malone'),
+      220,
+      scrollable: modalScrollable,
+    );
+    expect(find.text('Post Malone - Official Music Videos'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Fans might also like'),
+      220,
+      scrollable: modalScrollable,
+    );
+    expect(find.text('Khalid'), findsOneWidget);
+  });
+}
+
+class _RichArtistFakeApi extends _WidgetFakeApi {
+  _RichArtistFakeApi(super.bridge, {required this.richProfile});
+  final ArtistProfileInfo richProfile;
+
+  @override
+  Future<ArtistProfileInfo> fetchArtistProfile(
+    String artistName, {
+    List<Track> catalogFallback = const [],
+  }) async {
+    return richProfile;
+  }
 }

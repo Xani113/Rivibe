@@ -20,16 +20,24 @@ class ArtistInfoModal extends ConsumerStatefulWidget {
 }
 
 class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
+  final ScrollController _scrollController = ScrollController();
   late List<String> _artists;
   late String _selectedArtist;
   ArtistProfileInfo? _profile;
   bool _loading = false;
+  bool _showAllTopSongs = false;
   int _fetchSeq = 0;
 
   @override
   void initState() {
     super.initState();
     _initArtists();
+  }
+
+  @override
+  void dispose() {
+    _scrollController.dispose();
+    super.dispose();
   }
 
   @override
@@ -46,13 +54,20 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
     _loadProfile(_selectedArtist);
   }
 
-  void _loadProfile(String name) {
+  void _loadProfile(String name, {bool resetChipList = false}) {
     if (name.trim().isEmpty) return;
     final seq = ++_fetchSeq;
     setState(() {
+      if (resetChipList) {
+        _artists = splitArtistNames(name);
+      }
       _selectedArtist = name;
       _loading = true;
+      _showAllTopSongs = false;
     });
+    if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
     final api = ref.read(musicApiServiceProvider);
     final catalog = ref.read(libraryProvider).catalog;
     unawaited(
@@ -77,6 +92,12 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
     final fallbackArt = widget.target.seedTrack?.artworkUrl ?? '';
     final heroArt = (_profile?.artworkUrl.isNotEmpty ?? false) ? _profile!.artworkUrl : fallbackArt;
     final topTracks = _profile?.topTracks ?? const <Track>[];
+    final visibleTopTracks =
+        _showAllTopSongs ? topTracks : topTracks.take(5).toList(growable: false);
+    final albums = _profile?.albums ?? const <RemotePlaylistSummary>[];
+    final singles = _profile?.singles ?? const <RemotePlaylistSummary>[];
+    final artistPlaylists = _profile?.playlists ?? const <RemotePlaylistSummary>[];
+    final relatedArtists = _profile?.relatedArtists ?? const <RelatedArtistSummary>[];
 
     return GestureDetector(
       onTap: overlayNotifier.closeArtistInfo,
@@ -145,6 +166,7 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                   const Divider(height: 1, color: RiVibeColors.borderSubtle),
                   Expanded(
                     child: ListView(
+                      controller: _scrollController,
                       padding: const EdgeInsets.all(20),
                       children: [
                         Container(
@@ -156,11 +178,12 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                           ),
                           child: Row(
                             children: [
-                              ArtworkImage(
-                                src: heroArt,
-                                width: 76,
-                                height: 76,
-                                borderRadius: BorderRadius.circular(12),
+                              ClipOval(
+                                child: ArtworkImage(
+                                  src: heroArt,
+                                  width: 76,
+                                  height: 76,
+                                ),
                               ),
                               const SizedBox(width: 14),
                               Expanded(
@@ -168,7 +191,10 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      (_profile?.subtitle ?? 'Artist').toUpperCase(),
+                                      (_profile?.monthlyAudience.isNotEmpty == true
+                                              ? _profile!.monthlyAudience
+                                              : (_profile?.subtitle ?? 'Artist'))
+                                          .toUpperCase(),
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
@@ -209,46 +235,19 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 18),
-                        const Text(
-                          'ABOUT',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.0,
-                            color: RiVibeColors.textMuted,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        if (_loading && _profile == null)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 12),
-                            child: LinearProgressIndicator(minHeight: 2),
-                          )
-                        else
-                          Text(
-                            _profile?.bio ??
-                                'Discover top songs and similar tracks for $_selectedArtist.',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              height: 1.5,
-                              color: Color(0xD6F4F5F7),
-                            ),
-                          ),
                         const SizedBox(height: 20),
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Expanded(
                               child: Text(
-                                'TOP & RELATED TRACKS (${topTracks.length})',
+                                'Top Songs (${topTracks.length})',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 16,
                                   fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.0,
-                                  color: RiVibeColors.textMuted,
+                                  color: RiVibeColors.textPrimary,
                                 ),
                               ),
                             ),
@@ -289,7 +288,12 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                           ],
                         ),
                         const SizedBox(height: 10),
-                        if (topTracks.isEmpty && !_loading)
+                        if (_loading && topTracks.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 12),
+                            child: LinearProgressIndicator(minHeight: 2),
+                          )
+                        else if (topTracks.isEmpty && !_loading)
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 20),
                             child: Center(
@@ -299,8 +303,8 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                               ),
                             ),
                           )
-                        else
-                          ...topTracks.asMap().entries.map(
+                        else ...[
+                          ...visibleTopTracks.asMap().entries.map(
                             (e) => TrackRow(
                               track: e.value,
                               index: e.key,
@@ -320,6 +324,136 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                               ),
                             ),
                           ),
+                          if (topTracks.length > 5) ...[
+                            const SizedBox(height: 8),
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: OutlinedButton(
+                                key: const ValueKey('artist-songs-more-btn'),
+                                onPressed: () =>
+                                    setState(() => _showAllTopSongs = !_showAllTopSongs),
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  side: const BorderSide(color: RiVibeColors.borderStrong),
+                                  shape: const StadiumBorder(),
+                                ),
+                                child: Text(
+                                  _showAllTopSongs ? 'Show less' : 'More',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: RiVibeColors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                        if (albums.isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          _ArtistCollectionShelf(
+                            key: const ValueKey('artist-albums-shelf'),
+                            title: 'Albums',
+                            items: albums,
+                            onMore: (_profile?.albumsMoreBrowseId.isNotEmpty ?? false)
+                                ? () => overlayNotifier.openCategory(
+                                      ExploreCategory(
+                                        id: 'alb-$_selectedArtist',
+                                        title: 'Albums · $_selectedArtist',
+                                        colorValue: 0xFF7C5CFF,
+                                        browseId: _profile!.albumsMoreBrowseId,
+                                        query: '$_selectedArtist albums',
+                                      ),
+                                    )
+                                : null,
+                            onTapItem: (item) => _openReleaseItem(
+                              item,
+                              topTracks,
+                              playerNotifier,
+                              overlayNotifier,
+                            ),
+                          ),
+                        ],
+                        if (singles.isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          _ArtistCollectionShelf(
+                            key: const ValueKey('artist-singles-shelf'),
+                            title: 'Singles & EPs',
+                            items: singles,
+                            onMore: (_profile?.singlesMoreBrowseId.isNotEmpty ?? false)
+                                ? () => overlayNotifier.openCategory(
+                                      ExploreCategory(
+                                        id: 'sng-$_selectedArtist',
+                                        title: 'Singles & EPs · $_selectedArtist',
+                                        colorValue: 0xFF7C5CFF,
+                                        browseId: _profile!.singlesMoreBrowseId,
+                                        query: '$_selectedArtist singles',
+                                      ),
+                                    )
+                                : null,
+                            onTapItem: (item) => _openReleaseItem(
+                              item,
+                              topTracks,
+                              playerNotifier,
+                              overlayNotifier,
+                            ),
+                          ),
+                        ],
+                        if (artistPlaylists.isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          _ArtistCollectionShelf(
+                            key: const ValueKey('artist-playlists-shelf'),
+                            title: 'Playlists by $_selectedArtist',
+                            items: artistPlaylists,
+                            onMore: (_profile?.playlistsMoreBrowseId.isNotEmpty ?? false)
+                                ? () => overlayNotifier.openCategory(
+                                      ExploreCategory(
+                                        id: 'pl-$_selectedArtist',
+                                        title: 'Playlists by $_selectedArtist',
+                                        colorValue: 0xFF7C5CFF,
+                                        browseId: _profile!.playlistsMoreBrowseId,
+                                        query: '$_selectedArtist playlist',
+                                      ),
+                                    )
+                                : null,
+                            onTapItem: (item) => _openReleaseItem(
+                              item,
+                              topTracks,
+                              playerNotifier,
+                              overlayNotifier,
+                            ),
+                          ),
+                        ],
+                        if (relatedArtists.isNotEmpty) ...[
+                          const SizedBox(height: 24),
+                          _RelatedArtistsShelf(
+                            key: const ValueKey('artist-related-shelf'),
+                            artists: relatedArtists,
+                            onTapArtist: (rel) => _loadProfile(rel.name, resetChipList: true),
+                          ),
+                        ],
+                        const SizedBox(height: 24),
+                        const Text(
+                          'ABOUT',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.0,
+                            color: RiVibeColors.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          _profile?.bio ??
+                              'Discover top songs and similar tracks for $_selectedArtist.',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            height: 1.5,
+                            color: Color(0xD6F4F5F7),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -329,6 +463,250 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
           ),
         ),
       ),
+    );
+  }
+
+  void _openReleaseItem(
+    RemotePlaylistSummary item,
+    List<Track> artistTopTracks,
+    PlayerNotifier playerNotifier,
+    OverlayNotifier overlayNotifier,
+  ) {
+    if (item.browseId.isNotEmpty || item.playlistId.isNotEmpty) {
+      overlayNotifier.openRemotePlaylist(item);
+      return;
+    }
+    if (item.youtubeVideoId.isNotEmpty) {
+      final matched = artistTopTracks
+          .where((t) => t.youtubeVideoId == item.youtubeVideoId)
+          .firstOrNull;
+      if (matched != null) {
+        playerNotifier.playTrack(matched, contextTracks: artistTopTracks, appendSimilar: true);
+        return;
+      }
+    }
+    overlayNotifier.openRemotePlaylist(item);
+  }
+}
+
+class _ArtistCollectionShelf extends StatelessWidget {
+  const _ArtistCollectionShelf({
+    super.key,
+    required this.title,
+    required this.items,
+    required this.onTapItem,
+    this.onMore,
+  });
+
+  final String title;
+  final List<RemotePlaylistSummary> items;
+  final void Function(RemotePlaylistSummary item) onTapItem;
+  final VoidCallback? onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: RiVibeColors.textPrimary,
+                ),
+              ),
+            ),
+            if (onMore != null || items.length > 4)
+              OutlinedButton(
+                onPressed: onMore ?? () => onTapItem(items.first),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  side: const BorderSide(color: RiVibeColors.borderStrong),
+                  shape: const StadiumBorder(),
+                ),
+                child: const Text(
+                  'More',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: RiVibeColors.textPrimary,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 184,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: items.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 12),
+            itemBuilder: (_, idx) {
+              final item = items[idx];
+              return SizedBox(
+                width: 126,
+                child: InkWell(
+                  onTap: () => onTapItem(item),
+                  borderRadius: BorderRadius.circular(10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ArtworkImage(
+                        src: item.artworkUrl,
+                        youtubeVideoId:
+                            item.youtubeVideoId.isNotEmpty ? item.youtubeVideoId : null,
+                        width: 126,
+                        height: 126,
+                        borderRadius: BorderRadius.circular(8),
+                        maxCacheDimension: 320,
+                      ),
+                      const SizedBox(height: 7),
+                      Text(
+                        item.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: RiVibeColors.textPrimary,
+                        ),
+                      ),
+                      if (item.subtitle.isNotEmpty || item.explicit)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Row(
+                            children: [
+                              if (item.explicit)
+                                Container(
+                                  margin: const EdgeInsets.only(right: 4),
+                                  padding: const EdgeInsets.symmetric(horizontal: 3.5, vertical: 0.5),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white.withValues(alpha: 0.25),
+                                    borderRadius: BorderRadius.circular(2.5),
+                                  ),
+                                  child: const Text(
+                                    'E',
+                                    style: TextStyle(
+                                      fontSize: 8.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: Color(0xFF0A0C12),
+                                    ),
+                                  ),
+                                ),
+                              Expanded(
+                                child: Text(
+                                  item.subtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: RiVibeColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RelatedArtistsShelf extends StatelessWidget {
+  const _RelatedArtistsShelf({
+    super.key,
+    required this.artists,
+    required this.onTapArtist,
+  });
+
+  final List<RelatedArtistSummary> artists;
+  final void Function(RelatedArtistSummary artist) onTapArtist;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Fans might also like',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: RiVibeColors.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: 162,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: artists.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 14),
+            itemBuilder: (_, idx) {
+              final rel = artists[idx];
+              return SizedBox(
+                width: 102,
+                child: InkWell(
+                  onTap: () => onTapArtist(rel),
+                  borderRadius: BorderRadius.circular(14),
+                  child: Column(
+                    children: [
+                      ClipOval(
+                        child: ArtworkImage(
+                          src: rel.artworkUrl,
+                          width: 96,
+                          height: 96,
+                          maxCacheDimension: 240,
+                        ),
+                      ),
+                      const SizedBox(height: 7),
+                      Text(
+                        rel.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: RiVibeColors.textPrimary,
+                        ),
+                      ),
+                      if (rel.subtitle.isNotEmpty)
+                        Text(
+                          rel.subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: RiVibeColors.textSecondary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }

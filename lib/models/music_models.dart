@@ -461,6 +461,30 @@ class LyricsResult {
 }
 
 @immutable
+class RelatedArtistSummary {
+  const RelatedArtistSummary({
+    required this.name,
+    this.subtitle = '',
+    this.artworkUrl = '',
+    this.browseId = '',
+  });
+
+  final String name;
+  final String subtitle;
+  final String artworkUrl;
+  final String browseId;
+
+  factory RelatedArtistSummary.fromMap(Map<dynamic, dynamic> map) {
+    return RelatedArtistSummary(
+      name: (map['name'] ?? map['title'] ?? '').toString(),
+      subtitle: (map['subtitle'] ?? '').toString(),
+      artworkUrl: (map['artworkUrl'] ?? '').toString(),
+      browseId: (map['browseId'] ?? '').toString(),
+    );
+  }
+}
+
+@immutable
 class ArtistProfileInfo {
   const ArtistProfileInfo({
     required this.name,
@@ -469,6 +493,14 @@ class ArtistProfileInfo {
     required this.artworkUrl,
     required this.genres,
     required this.topTracks,
+    this.monthlyAudience = '',
+    this.albums = const [],
+    this.singles = const [],
+    this.playlists = const [],
+    this.relatedArtists = const [],
+    this.albumsMoreBrowseId = '',
+    this.singlesMoreBrowseId = '',
+    this.playlistsMoreBrowseId = '',
   });
 
   final String name;
@@ -477,6 +509,14 @@ class ArtistProfileInfo {
   final String artworkUrl;
   final List<String> genres;
   final List<Track> topTracks;
+  final String monthlyAudience;
+  final List<RemotePlaylistSummary> albums;
+  final List<RemotePlaylistSummary> singles;
+  final List<RemotePlaylistSummary> playlists;
+  final List<RelatedArtistSummary> relatedArtists;
+  final String albumsMoreBrowseId;
+  final String singlesMoreBrowseId;
+  final String playlistsMoreBrowseId;
 }
 
 @immutable
@@ -894,6 +934,7 @@ class RemotePlaylistSummary {
     this.youtubeVideoId = '',
     this.itemType = 'playlist',
     this.collageArtworks = const [],
+    this.explicit = false,
   });
 
   final String id;
@@ -905,6 +946,7 @@ class RemotePlaylistSummary {
   final String youtubeVideoId;
   final String itemType; // 'playlist' | 'track'
   final List<String> collageArtworks;
+  final bool explicit;
 
   bool get isPlayableTrack => itemType == 'track' && youtubeVideoId.isNotEmpty;
 
@@ -927,6 +969,7 @@ class RemotePlaylistSummary {
           .map((e) => e.toString())
           .where((s) => s.isNotEmpty)
           .toList(growable: false),
+      explicit: map['explicit'] == true,
     );
   }
 }

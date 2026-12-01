@@ -24,6 +24,29 @@ class SearchArtistMatch {
   final bool isVerified;
 }
 
+sealed class UnifiedSearchItem {
+  const UnifiedSearchItem(this.score);
+  final int score;
+}
+
+class UnifiedArtistSearchItem extends UnifiedSearchItem {
+  const UnifiedArtistSearchItem({
+    required this.artist,
+    required int score,
+  }) : super(score);
+
+  final SearchArtistMatch artist;
+}
+
+class UnifiedTrackSearchItem extends UnifiedSearchItem {
+  const UnifiedTrackSearchItem({
+    required this.track,
+    required int score,
+  }) : super(score);
+
+  final Track track;
+}
+
 class MusicApiService {
   MusicApiService(this._bridge, [http.Client? client]) : _client = client ?? http.Client();
 
@@ -319,6 +342,121 @@ class MusicApiService {
     return out;
   }
 
+  /// Spotify-style unified search algorithm combining prefix/token relevance,
+  /// track/artist popularity, and derivative suppression into a single mixed list
+  /// of verified artists and tracks sorted together by descending score.
+  static List<UnifiedSearchItem> buildUnifiedSearchResults({
+    required String query,
+    required List<Track> tracks,
+    ArtistProfileInfo? matchedProfile,
+  }) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return const [];
+
+    String cleanWords(String s) => s
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+
+    final nq = cleanWords(trimmed);
+    if (nq.isEmpty) return const [];
+    final qTokens = nq.split(' ').where((w) => w.length >= 2).toList(growable: false);
+    final wantsDerivative = _derivativeTrackRe.hasMatch(nq);
+
+    int trackScoreFor(Track track, int idx) {
+      final nt = cleanWords(track.title);
+      final na = cleanWords(track.artist);
+      final artistParts = splitArtistNames(track.artist)
+          .map(cleanWords)
+          .where((a) => a.isNotEmpty)
+          .toList(growable: false);
+      final titleWords = nt.split(' ').where((w) => w.isNotEmpty).toList(growable: false);
+
+      var score = ((track.popularity ?? 55) * 2.5).round();
+      score += math.max(0, 24 - idx * 2);
+
+      if (nt == nq) {
+        score += 170;
+      } else if (nt.startsWith('$nq ') || nt.startsWith(nq)) {
+        score += 115;
+      } else if (titleWords.any((w) => w.startsWith(nq))) {
+        score += 75;
+      } else if (nt.contains(nq)) {
+        score += 45;
+      }
+
+      if (artistParts.any((a) => a == nq)) {
+        score += 120;
+      } else if (artistParts.any((a) => a.startsWith(nq))) {
+        score += 85;
+      } else if (na.contains(nq)) {
+        score += 35;
+      }
+
+      for (final token in qTokens) {
+        if (nt.contains(token) || na.contains(token)) {
+          score += 14;
+        }
+      }
+
+      if (track.streamType == StreamType.none) {
+        score -= 40;
+      }
+      if (!wantsDerivative && _derivativeTrackRe.hasMatch('${track.title} ${track.artist}')) {
+        score -= 130;
+      }
+      return score;
+    }
+
+    final rankedTracks = rankSearchTracks(trimmed, tracks, sortByPopularity: true);
+    final items = <UnifiedSearchItem>[
+      for (var i = 0; i < rankedTracks.length; i++)
+        UnifiedTrackSearchItem(
+          track: rankedTracks[i],
+          score: trackScoreFor(rankedTracks[i], i),
+        ),
+    ];
+
+    final artists = rankArtistsByPopularity(
+      query: trimmed,
+      tracks: rankedTracks,
+      matchedProfile: matchedProfile,
+    );
+    var promotedArtists = 0;
+    for (final artist in artists) {
+      final na = cleanWords(artist.name);
+      final isDirectProfile =
+          matchedProfile != null && cleanWords(matchedProfile.name) == na;
+      final nameWords = na.split(' ').where((w) => w.isNotEmpty).toList(growable: false);
+      final strongNameMatch = na == nq ||
+          na.startsWith(nq) ||
+          nameWords.any((w) => w.startsWith(nq)) ||
+          (nq.length >= 4 && na.contains(nq));
+      if (!isDirectProfile && !strongNameMatch) continue;
+      if (promotedArtists >= 3) break;
+
+      var artistScore = (artist.maxTrackPopularity * 2.55).round() +
+          math.min<int>(60, artist.tracks.length * 10);
+      if (na == nq) {
+        artistScore += 190;
+      } else if (na.startsWith(nq)) {
+        artistScore += 135;
+      } else if (nameWords.any((w) => w.startsWith(nq))) {
+        artistScore += 95;
+      } else {
+        artistScore += 55;
+      }
+      if (isDirectProfile) artistScore += 50;
+
+      items.add(UnifiedArtistSearchItem(artist: artist, score: artistScore));
+      promotedArtists++;
+    }
+
+    items.sort((a, b) => b.score.compareTo(a.score));
+    return items;
+  }
+
   List<Track> _mergeDeduplicate(List<List<Track>> lists) {
     int rank(Track t) => switch (t.streamType) {
           StreamType.full => 3,
@@ -332,8 +470,19 @@ class MusicApiService {
       for (final track in list) {
         final key = '${normalizeText(track.title)}::${normalizeText(track.artist)}';
         final existing = byKey[key];
-        if (existing == null || rank(track) > rank(existing)) {
+        if (existing == null) {
           byKey[key] = track;
+        } else {
+          final incomingWins = rank(track) > rank(existing);
+          final winner = incomingWins ? track : existing;
+          final runnerUp = incomingWins ? existing : track;
+          final mergedPop = math.max<int>(winner.popularity ?? 0, runnerUp.popularity ?? 0);
+          byKey[key] = winner.copyWith(
+            popularity: mergedPop > 0 ? mergedPop : winner.popularity,
+            artworkUrl: winner.artworkUrl.isNotEmpty ? winner.artworkUrl : runnerUp.artworkUrl,
+            explicit: winner.explicit || runnerUp.explicit,
+            genres: winner.genres.isNotEmpty ? winner.genres : runnerUp.genres,
+          );
         }
       }
     }
@@ -341,14 +490,57 @@ class MusicApiService {
     return merged;
   }
 
+  Future<List<String>> fetchSearchSuggestions(
+    String query, {
+    List<String> recentSearches = const [],
+    List<Track> catalog = const [],
+  }) async {
+    final clean = query.trim();
+    if (clean.isEmpty) return const [];
+
+    final nativeSuggestions = _bridge.isNativeAvailable
+        ? await _bridge.getSearchSuggestions(clean)
+        : const <String>[];
+
+    final nq = normalizeText(clean);
+    final localMatches = <String>[];
+    for (final r in recentSearches) {
+      if (normalizeText(r).contains(nq)) localMatches.add(r.trim());
+    }
+    for (final t in catalog) {
+      if (normalizeText(t.artist).startsWith(nq) || normalizeText(t.artist).contains(nq)) {
+        final primary = splitArtistNames(t.artist).firstOrNull;
+        if (primary != null && primary.trim().isNotEmpty) localMatches.add(primary.trim());
+      }
+      if (normalizeText(t.title).startsWith(nq)) {
+        localMatches.add(t.title.trim());
+      }
+      if (localMatches.length >= 12) break;
+    }
+
+    final seen = <String>{};
+    final out = <String>[];
+    for (final candidate in [...nativeSuggestions, ...localMatches]) {
+      final key = normalizeText(candidate);
+      if (key.isEmpty || !seen.add(key)) continue;
+      out.add(candidate);
+      if (out.length >= 5) break;
+    }
+    return out;
+  }
+
   Future<List<Track>> searchAllMusic(String query) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return seedTracks;
 
     if (_bridge.isNativeAvailable) {
-      final nativeTracks = await _bridge.searchCatalog(trimmed, limit: 16);
-      if (nativeTracks.isNotEmpty) {
-        return rankSearchTracks(trimmed, _mergeDeduplicate([nativeTracks]));
+      final (nativeTracks, itunesPopTracks) = await (
+        _bridge.searchCatalog(trimmed, limit: 18),
+        searchItunes(trimmed, limit: 12),
+      ).wait;
+      final merged = _mergeDeduplicate([nativeTracks, itunesPopTracks]);
+      if (merged.isNotEmpty) {
+        return rankSearchTracks(trimmed, merged, sortByPopularity: true);
       }
     }
 
@@ -358,7 +550,9 @@ class MusicApiService {
     ).wait;
 
     final merged = _mergeDeduplicate([audiusTracks, itunesTracks]);
-    if (merged.isNotEmpty) return rankSearchTracks(trimmed, merged);
+    if (merged.isNotEmpty) {
+      return rankSearchTracks(trimmed, merged, sortByPopularity: true);
+    }
 
     final q = normalizeText(trimmed);
     final seedMatches = seedTracks
@@ -367,7 +561,7 @@ class MusicApiService {
             normalizeText(t.artist).contains(q) ||
             normalizeText(t.album).contains(q))
         .toList();
-    return rankSearchTracks(trimmed, seedMatches);
+    return rankSearchTracks(trimmed, seedMatches, sortByPopularity: true);
   }
 
   Future<List<Track>> fetchDiscoveryTracks(MoodId mood) async {
@@ -555,7 +749,10 @@ class MusicApiService {
     List<Track> catalogFallback = const [],
   }) async {
     final clean = artistName.trim();
-    final (searched, deezerImg, wiki) = await (
+    final (nativeProfile, searched, deezerImg, wiki) = await (
+      _bridge.isNativeAvailable
+          ? _bridge.fetchArtistProfile(clean)
+          : Future<ArtistProfileInfo?>.value(null),
       searchAllMusic(clean),
       _fetchDeezerArtistImage(clean),
       _fetchMusicianWiki(clean, timeout: const Duration(seconds: 5)),
@@ -568,12 +765,17 @@ class MusicApiService {
         });
 
     final catMatches = catalogFallback.where(matchesArtist).toList();
-    final combined = _mergeDeduplicate([searched, catMatches]);
+    final combined = _mergeDeduplicate([
+      nativeProfile?.topTracks ?? const [],
+      searched,
+      catMatches,
+    ]);
     final artistOnly = combined.where(matchesArtist).toList();
     final topTracks = rankSearchTracks(
       clean,
       artistOnly.length >= 3 ? artistOnly : combined,
-    ).take(20).toList();
+      sortByPopularity: true,
+    ).take(25).toList();
 
     final genres = topTracks
         .expand((t) => t.genres)
@@ -583,27 +785,82 @@ class MusicApiService {
         .toList();
 
     final thumb = (wiki?['thumbnail'] as Map<String, dynamic>?)?['source']?.toString();
-    final artworkUrl = (thumb != null && thumb.isNotEmpty)
-        ? thumb
-        : (deezerImg.isNotEmpty
-            ? deezerImg
-            : topTracks.map((t) => t.artworkUrl).where((u) => u.isNotEmpty).firstOrNull ?? '');
+    final nativeArt = nativeProfile?.artworkUrl ?? '';
+    final artworkUrl = nativeArt.isNotEmpty
+        ? nativeArt
+        : (thumb != null && thumb.isNotEmpty)
+            ? thumb
+            : (deezerImg.isNotEmpty
+                ? deezerImg
+                : topTracks.map((t) => t.artworkUrl).where((u) => u.isNotEmpty).firstOrNull ?? '');
     if (artworkUrl.isNotEmpty) {
       _artistImageCache[normArtist] = artworkUrl;
     }
 
-    final bio = wiki?['extract']?.toString() ??
-        (topTracks.isNotEmpty
-            ? '$clean has ${topTracks.length} tracks available across ${genres.isNotEmpty ? genres.join(', ') : 'live music streams'}.'
-            : 'Artist details and tracks for $clean.');
+    final monthlyAudience = nativeProfile?.monthlyAudience ?? '';
+    final nativeBio = nativeProfile?.bio ?? '';
+    final bio = nativeBio.isNotEmpty
+        ? nativeBio
+        : wiki?['extract']?.toString() ??
+            (topTracks.isNotEmpty
+                ? '$clean has ${topTracks.length} tracks available across ${genres.isNotEmpty ? genres.join(', ') : 'live music streams'}.'
+                : 'Artist details and tracks for $clean.');
+
+    var albums = nativeProfile?.albums ?? const <RemotePlaylistSummary>[];
+    var singles = nativeProfile?.singles ?? const <RemotePlaylistSummary>[];
+    if (albums.isEmpty && topTracks.isNotEmpty) {
+      final seenAlbums = <String>{};
+      final derivedAlbums = <RemotePlaylistSummary>[];
+      final derivedSingles = <RemotePlaylistSummary>[];
+      for (final t in topTracks) {
+        final albumTitle = t.album.trim();
+        final normAlb = normalizeText(albumTitle);
+        if (albumTitle.isEmpty ||
+            normAlb == 'youtube music' ||
+            normAlb == 'audius' ||
+            normAlb == 'single' ||
+            !seenAlbums.add(normAlb)) {
+          continue;
+        }
+        final yearText = t.releaseYear != null ? '${t.releaseYear}' : '';
+        final item = RemotePlaylistSummary(
+          id: 'alb-${t.id}',
+          title: albumTitle,
+          subtitle: normAlb.contains('single') || normalizeText(t.title) == normAlb
+              ? (yearText.isNotEmpty ? 'Single • $yearText' : 'Single')
+              : yearText,
+          artworkUrl: t.artworkUrl,
+          youtubeVideoId: t.youtubeVideoId ?? '',
+          itemType: (t.youtubeVideoId?.isNotEmpty ?? false) ? 'track' : 'playlist',
+          explicit: t.explicit,
+        );
+        if (normAlb.contains('single') || normalizeText(t.title) == normAlb) {
+          derivedSingles.add(item);
+        } else {
+          derivedAlbums.add(item);
+        }
+      }
+      if (albums.isEmpty) albums = derivedAlbums.take(10).toList(growable: false);
+      if (singles.isEmpty) singles = derivedSingles.take(10).toList(growable: false);
+    }
 
     return ArtistProfileInfo(
-      name: clean,
-      subtitle: wiki?['description']?.toString() ?? genres.firstOrNull ?? 'Recording Artist',
+      name: nativeProfile?.name.isNotEmpty == true ? nativeProfile!.name : clean,
+      subtitle: monthlyAudience.isNotEmpty
+          ? monthlyAudience
+          : (wiki?['description']?.toString() ?? genres.firstOrNull ?? 'Recording Artist'),
       bio: bio,
       artworkUrl: artworkUrl,
       genres: genres,
       topTracks: topTracks,
+      monthlyAudience: monthlyAudience,
+      albums: albums,
+      singles: singles,
+      playlists: nativeProfile?.playlists ?? const [],
+      relatedArtists: nativeProfile?.relatedArtists ?? const [],
+      albumsMoreBrowseId: nativeProfile?.albumsMoreBrowseId ?? '',
+      singlesMoreBrowseId: nativeProfile?.singlesMoreBrowseId ?? '',
+      playlistsMoreBrowseId: nativeProfile?.playlistsMoreBrowseId ?? '',
     );
   }
 

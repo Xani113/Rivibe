@@ -199,6 +199,7 @@ class OverlayNotifier extends Notifier<OverlayState> {
   void openCategory(ExploreCategory category) {
     state = state.copyWith(
       clearTrackMenu: true,
+      clearArtistInfo: true,
       activeCategory: category,
     );
   }
@@ -210,6 +211,7 @@ class OverlayNotifier extends Notifier<OverlayState> {
   void openRemotePlaylist(RemotePlaylistSummary playlist) {
     state = state.copyWith(
       clearTrackMenu: true,
+      clearArtistInfo: true,
       activeRemotePlaylist: playlist,
     );
   }

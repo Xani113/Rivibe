@@ -232,6 +232,8 @@ public final class RiVibeFlutterAudioBridge
     public void onMethodCall(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
         switch (call.method) {
             case "searchCatalog" -> handleSearchCatalog(call, result);
+            case "getSearchSuggestions" -> handleGetSearchSuggestions(call, result);
+            case "fetchArtistProfile" -> handleFetchArtistProfile(call, result);
             case "getRecommendations" -> handleGetRecommendations(call, result);
             case "playTrack" -> handlePlayTrack(call, result);
             case "setUpcomingQueue" -> handleSetUpcomingQueue(call, result);
@@ -292,6 +294,54 @@ public final class RiVibeFlutterAudioBridge
                         "Native YouTube Music search failed: " + ex.getMessage(),
                         null
                 ));
+            }
+        });
+    }
+
+    private void handleGetSearchSuggestions(MethodCall call, MethodChannel.Result result) {
+        String query = call.argument("query");
+        if (query == null || query.trim().isEmpty()) {
+            Map<String, Object> empty = new HashMap<>();
+            empty.put("suggestions", new ArrayList<>());
+            result.success(empty);
+            return;
+        }
+        networkExecutor.execute(() -> {
+            try {
+                JSONArray suggestions = NativeStreamRegistry.getInstance()
+                        .getInnertubeClient()
+                        .fetchSearchSuggestions(query);
+                List<String> list = new ArrayList<>();
+                for (int i = 0; i < suggestions.length(); i++) {
+                    String s = suggestions.optString(i, "").trim();
+                    if (!s.isEmpty()) list.add(s);
+                }
+                Map<String, Object> res = new HashMap<>();
+                res.put("suggestions", list);
+                mainHandler.post(() -> result.success(res));
+            } catch (Exception ex) {
+                Map<String, Object> empty = new HashMap<>();
+                empty.put("suggestions", new ArrayList<>());
+                mainHandler.post(() -> result.success(empty));
+            }
+        });
+    }
+
+    private void handleFetchArtistProfile(MethodCall call, MethodChannel.Result result) {
+        String artistName = strArg(call, "artistName", "");
+        if (artistName.isEmpty()) {
+            result.success(null);
+            return;
+        }
+        networkExecutor.execute(() -> {
+            try {
+                JSONObject profile = NativeStreamRegistry.getInstance()
+                        .getInnertubeClient()
+                        .fetchArtistProfileDetails(artistName);
+                Map<String, Object> mapped = profile != null ? jsonObjectToMap(profile) : null;
+                mainHandler.post(() -> result.success(mapped));
+            } catch (Exception ex) {
+                mainHandler.post(() -> result.success(null));
             }
         });
     }

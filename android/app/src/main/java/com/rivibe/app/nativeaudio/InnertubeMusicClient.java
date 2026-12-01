@@ -30,6 +30,7 @@ public final class InnertubeMusicClient {
 
     private static final MediaType JSON_MEDIA_TYPE = MediaType.get("application/json; charset=utf-8");
     private static final String FILTER_SONG_PARAM = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
+    private static final String FILTER_ARTIST_PARAM = "EgWKAQIgAWoKEAkQBRAKEAMQBA%3D%3D";
     private static final long FAILED_CLIENT_BACKOFF_MS = 10 * 60 * 1000L;
     private static final Pattern VISITOR_DATA_PATTERN = Pattern.compile("\"(Cg[ts][^\"]{6,})\"");
 
@@ -141,23 +142,106 @@ public final class InnertubeMusicClient {
         if (clean.isEmpty()) return new JSONArray();
         ensureVisitorData();
 
+        int targetLimit = Math.max(1, limit);
+        JSONObject broadBody = new JSONObject()
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                .put("query", clean);
+        JSONObject broadRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, broadBody);
+        JSONArray broadParsed = broadRes != null
+                ? InnertubeJsonParser.parseSearchSongs(broadRes, targetLimit)
+                : new JSONArray();
+
         JSONObject body = new JSONObject()
                 .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
                 .put("query", clean)
                 .put("params", FILTER_SONG_PARAM);
+        JSONObject res = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, body);
+        JSONArray songParsed = res != null
+                ? InnertubeJsonParser.parseSearchSongs(res, targetLimit)
+                : new JSONArray();
 
-        JSONObject res = postInnertube("search", YouTubeClientConfig.WEB_REMIX, body);
-        JSONArray parsed = InnertubeJsonParser.parseSearchSongs(res, Math.max(1, limit));
+        JSONArray merged = new JSONArray();
+        Set<String> seenIds = new HashSet<>();
+        for (JSONArray list : new JSONArray[] { broadParsed, songParsed }) {
+            for (int i = 0; i < list.length() && merged.length() < targetLimit; i++) {
+                JSONObject item = list.optJSONObject(i);
+                if (item == null) continue;
+                String vid = item.optString("youtubeVideoId", "");
+                if (!vid.isEmpty() && seenIds.add(vid)) {
+                    merged.put(item);
+                }
+            }
+        }
+        return merged;
+    }
 
-        if (parsed.length() == 0) {
-            // Fallback without strict song filter for broad queries
+    public JSONArray fetchSearchSuggestions(String query) throws IOException, JSONException {
+        String clean = query == null ? "" : query.trim();
+        if (clean.isEmpty()) return new JSONArray();
+        ensureVisitorData();
+
+        JSONObject body = new JSONObject()
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                .put("input", clean);
+        JSONObject res = safePostInnertube("music/get_search_suggestions", YouTubeClientConfig.WEB_REMIX, body);
+        return InnertubeJsonParser.parseSearchSuggestions(res);
+    }
+
+    public JSONObject fetchArtistProfileDetails(String artistName) throws IOException, JSONException {
+        String clean = artistName == null ? "" : artistName.trim();
+        if (clean.isEmpty()) return null;
+        ensureVisitorData();
+
+        JSONObject artistSearchBody = new JSONObject()
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                .put("query", clean)
+                .put("params", FILTER_ARTIST_PARAM);
+        JSONObject artistSearchRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, artistSearchBody);
+        String browseId = InnertubeJsonParser.extractArtistBrowseId(artistSearchRes, clean);
+        if (browseId.isEmpty()) {
             JSONObject broadBody = new JSONObject()
                     .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
                     .put("query", clean);
-            JSONObject broadRes = postInnertube("search", YouTubeClientConfig.WEB_REMIX, broadBody);
-            parsed = InnertubeJsonParser.parseSearchSongs(broadRes, Math.max(1, limit));
+            JSONObject broadRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, broadBody);
+            browseId = InnertubeJsonParser.extractArtistBrowseId(broadRes, clean);
         }
+        if (browseId.isEmpty()) return null;
 
+        JSONObject browseBody = new JSONObject()
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                .put("browseId", browseId);
+        JSONObject browseRes = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, browseBody);
+        if (browseRes == null) return null;
+
+        JSONObject parsed = InnertubeJsonParser.parseArtistBrowse(browseRes, clean);
+        String topSongsBrowseId = parsed.optString("topSongsBrowseId", "");
+        JSONArray topTracks = parsed.optJSONArray("topTracks");
+        if (!topSongsBrowseId.isEmpty() && (topTracks == null || topTracks.length() < 15)) {
+            JSONObject moreSongsBody = new JSONObject()
+                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                    .put("browseId", topSongsBrowseId);
+            JSONObject moreSongsRes = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, moreSongsBody);
+            if (moreSongsRes != null) {
+                JSONArray moreTracks = InnertubeJsonParser.parseSearchSongs(moreSongsRes, 30);
+                JSONArray combined = new JSONArray();
+                Set<String> seen = new HashSet<>();
+                if (topTracks != null) {
+                    for (int i = 0; i < topTracks.length(); i++) {
+                        JSONObject t = topTracks.optJSONObject(i);
+                        if (t != null && seen.add(t.optString("youtubeVideoId", ""))) {
+                            combined.put(t);
+                        }
+                    }
+                }
+                for (int i = 0; i < moreTracks.length() && combined.length() < 30; i++) {
+                    JSONObject t = moreTracks.optJSONObject(i);
+                    if (t != null && seen.add(t.optString("youtubeVideoId", ""))) {
+                        combined.put(t);
+                    }
+                }
+                parsed.put("topTracks", combined);
+            }
+        }
         return parsed;
     }
 
