@@ -40,13 +40,6 @@ List<String> splitArtistNames(String artist) {
   return trimmed.isEmpty ? const [] : [trimmed];
 }
 
-String getTimeGreeting([DateTime? now]) {
-  final hour = (now ?? DateTime.now()).hour;
-  if (hour < 12) return 'Good Morning';
-  if (hour < 17) return 'Good Afternoon';
-  return 'Good Evening';
-}
-
 String normalizeText(String value) => value.trim().toLowerCase();
 
 String normalizeArtworkUrl(String? rawUrl, [String? youtubeVideoId]) {

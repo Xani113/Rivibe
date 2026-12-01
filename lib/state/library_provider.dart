@@ -801,18 +801,6 @@ class LibraryNotifier extends Notifier<LibraryState> {
     } catch (_) {}
   }
 
-  Future<void> pinTrackForOffline(Track track) async {
-    final playCount = state.tasteProfile.playCounts[track.id] ?? 1;
-    final maxMb = ref.read(settingsProvider).maxOfflineCacheMb;
-    await ref.read(nativeAudioBridgeProvider).cacheTrackForOffline(
-          track,
-          playCount: playCount,
-          maxCacheMb: maxMb,
-          pinned: true,
-        );
-    await refreshOfflineCache();
-  }
-
   Future<void> toggleCachedPin(String trackId, bool pinned) async {
     await ref.read(nativeAudioBridgeProvider).setCachedTrackPinned(trackId, pinned);
     await refreshOfflineCache();

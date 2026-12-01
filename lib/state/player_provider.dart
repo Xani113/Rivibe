@@ -980,7 +980,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
       durationSec: track.durationSec,
       playedAtMs: DateTime.now().millisecondsSinceEpoch,
       listenedSec: listenedSec,
-      sourceType: track.audioUrl != null ? 'local' : 'stream',
+      sourceType: (track.source == MusicProviderId.local ||
+              (track.audioUrl?.startsWith('file:') ?? false) ||
+              (track.audioUrl?.startsWith('content:') ?? false))
+          ? 'local'
+          : 'stream',
     );
     await _history.insert(entry);
     if (_disposed) return;

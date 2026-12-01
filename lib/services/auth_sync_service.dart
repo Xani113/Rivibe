@@ -2,7 +2,6 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../models/music_models.dart';
 import 'account_db.dart';
-import 'seed_catalog.dart';
 
 class AuthSyncService {
   AuthSyncService(this._db, [http.Client? client]) : _client = client ?? http.Client();
@@ -124,7 +123,7 @@ class AuthSyncService {
               'dislikedTrackIds': tasteProfile.dislikedTrackIds.take(200).toList(),
               'recentTrackIds': tasteProfile.recentTrackIds.take(60).toList(),
               'seedArtists': tasteProfile.seedArtists.take(30).toList(),
-              'preferredMood': 'all',
+              'preferredMood': tasteProfile.preferredMood.id,
               'playlists': cloudPlaylists,
             }),
           )
@@ -284,6 +283,7 @@ class AuthSyncService {
       seedArtists: ((rawSnap?['seedArtists'] as List?) ?? const [])
           .map((e) => e.toString())
           .toList(growable: false),
+      preferredMood: MoodId.fromId(rawSnap?['preferredMood']?.toString()),
     );
 
     return AccountSnapshot(
@@ -292,7 +292,7 @@ class AuthSyncService {
         likedPlaylist,
         ...customPlaylists.where((p) => p.id != 'pl-liked'),
       ],
-      tracks: tracks.isNotEmpty ? tracks : defaultPlaylists.expand((_) => const <Track>[]).toList(),
+      tracks: tracks,
       updatedAtMs: DateTime.now().millisecondsSinceEpoch,
     );
   }

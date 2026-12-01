@@ -44,15 +44,22 @@ class MusicApiService {
   };
 
   Future<dynamic> _fetchJson(String url, {Duration timeout = const Duration(seconds: 6)}) async {
+    final now = DateTime.now();
     final hit = _cache[url];
-    if (hit != null && hit.expiresAt.isAfter(DateTime.now())) {
+    if (hit != null && hit.expiresAt.isAfter(now)) {
       return hit.data;
     }
     try {
       final res = await _client.get(Uri.parse(url)).timeout(timeout);
       if (res.statusCode < 200 || res.statusCode >= 300) return null;
       final decoded = jsonDecode(res.body);
-      _cache[url] = (expiresAt: DateTime.now().add(const Duration(minutes: 5)), data: decoded);
+      if (_cache.length >= 120) {
+        _cache.removeWhere((_, entry) => !entry.expiresAt.isAfter(now));
+        while (_cache.length >= 120) {
+          _cache.remove(_cache.keys.first);
+        }
+      }
+      _cache[url] = (expiresAt: now.add(const Duration(minutes: 5)), data: decoded);
       return decoded;
     } catch (_) {
       return null;
@@ -501,6 +508,23 @@ class MusicApiService {
     return pic;
   }
 
+  Future<Map<String, dynamic>?> _fetchMusicianWiki(
+    String cleanName, {
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
+    final wikiUrls = [
+      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent('$cleanName (musician)')}',
+      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent('$cleanName (singer)')}',
+      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent(cleanName)}',
+    ];
+    final (w1, w2, w3) = await (
+      _fetchJson(wikiUrls[0], timeout: timeout),
+      _fetchJson(wikiUrls[1], timeout: timeout),
+      _fetchJson(wikiUrls[2], timeout: timeout),
+    ).wait;
+    return [w1, w2, w3].where(_isLikelyMusicianWiki).firstOrNull as Map<String, dynamic>?;
+  }
+
   Future<String> fetchArtistImageUrl(String artistName) async {
     final clean = artistName.trim();
     final norm = normalizeText(clean);
@@ -510,20 +534,11 @@ class MusicApiService {
     final cached = _artistImageCache[norm];
     if (cached != null) return cached;
 
-    final deezerFuture = _fetchDeezerArtistImage(clean);
-    final wikiUrls = [
-      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent('$clean (musician)')}',
-      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent('$clean (singer)')}',
-      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent(clean)}',
-    ];
-    final (deezerImg, w1, w2, w3) = await (
-      deezerFuture,
-      _fetchJson(wikiUrls[0], timeout: const Duration(seconds: 4)),
-      _fetchJson(wikiUrls[1], timeout: const Duration(seconds: 4)),
-      _fetchJson(wikiUrls[2], timeout: const Duration(seconds: 4)),
+    final (deezerImg, wiki) = await (
+      _fetchDeezerArtistImage(clean),
+      _fetchMusicianWiki(clean, timeout: const Duration(seconds: 4)),
     ).wait;
 
-    final wiki = [w1, w2, w3].where(_isLikelyMusicianWiki).firstOrNull as Map<String, dynamic>?;
     final wikiThumb = (wiki?['thumbnail'] as Map<String, dynamic>?)?['source']?.toString() ?? '';
     final resolved = wikiThumb.startsWith('http')
         ? wikiThumb
@@ -540,18 +555,10 @@ class MusicApiService {
     List<Track> catalogFallback = const [],
   }) async {
     final clean = artistName.trim();
-    final wikiUrls = [
-      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent('$clean (musician)')}',
-      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent('$clean (singer)')}',
-      'https://en.wikipedia.org/api/rest_v1/page/summary/${Uri.encodeComponent(clean)}',
-    ];
-
-    final (searched, deezerImg, w1, w2, w3) = await (
+    final (searched, deezerImg, wiki) = await (
       searchAllMusic(clean),
       _fetchDeezerArtistImage(clean),
-      _fetchJson(wikiUrls[0], timeout: const Duration(seconds: 5)),
-      _fetchJson(wikiUrls[1], timeout: const Duration(seconds: 5)),
-      _fetchJson(wikiUrls[2], timeout: const Duration(seconds: 5)),
+      _fetchMusicianWiki(clean, timeout: const Duration(seconds: 5)),
     ).wait;
 
     final normArtist = normalizeText(clean);
@@ -568,7 +575,6 @@ class MusicApiService {
       artistOnly.length >= 3 ? artistOnly : combined,
     ).take(20).toList();
 
-    final wiki = [w1, w2, w3].where(_isLikelyMusicianWiki).firstOrNull as Map<String, dynamic>?;
     final genres = topTracks
         .expand((t) => t.genres)
         .where((g) => g.isNotEmpty && normalizeText(g) != 'youtube music')
@@ -620,7 +626,8 @@ class MusicApiService {
   }
 
   Future<LyricsResult> fetchLyrics(String artist, String title) async {
-    final cleanTitle = title.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
+    final stripped = title.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
+    final cleanTitle = stripped.isNotEmpty ? stripped : title.trim();
     final lrcUrl =
         'https://lrclib.net/api/get?artist_name=${Uri.encodeQueryComponent(artist)}&track_name=${Uri.encodeQueryComponent(cleanTitle)}';
     final lrc = await _fetchJson(lrcUrl, timeout: const Duration(seconds: 6));

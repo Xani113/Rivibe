@@ -51,17 +51,3 @@ export const SyncLibrarySchema = z.object({
   preferredMood: z.string().max(40).default('all'),
   playlists: z.array(CloudPlaylistSyncSchema).max(100).optional(),
 });
-
-export const CreatePlaylistSchema = z.object({
-  name: z.string().trim().min(1).max(120),
-  description: z.string().trim().max(400).default(''),
-  coverUrl: z.string().max(1000).default(''),
-  initialTrack: TrackSchema.optional(),
-});
-
-export const UpdatePlaylistSchema = z.object({
-  name: z.string().trim().min(1).max(120).optional(),
-  description: z.string().trim().max(400).optional(),
-  addTrack: TrackSchema.optional(),
-  removeTrackId: z.string().max(200).optional(),
-});

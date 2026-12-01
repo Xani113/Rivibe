@@ -14,13 +14,9 @@ export async function GET(req: NextRequest) {
       ok: true,
       service: 'rivibe-nextjs-backend',
       capabilities: {
-        youtubeFullSongs: Boolean(process.env.YOUTUBE_API_KEY),
-        lastfm: Boolean(process.env.LASTFM_API_KEY),
-        tastedive: Boolean(process.env.TASTEDIVE_API_KEY),
-        jamendo: Boolean(process.env.JAMENDO_CLIENT_ID),
-        audius: true,
-        deezerProxy: true,
-        itunes: true,
+        auth: true,
+        librarySync: true,
+        sqlite: true,
       },
     }),
   );

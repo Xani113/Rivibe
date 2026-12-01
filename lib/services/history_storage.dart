@@ -86,6 +86,7 @@ class HistoryStorage {
   static const _dbName = 'rivibe_history.db';
   static const _version = 1;
   Database? _db;
+  Completer<Database?>? _openCompleter;
   bool _useMemoryOnly;
   final List<PlayHistoryEntry> _memoryEntries = [];
   int _nextMemoryId = 1;
@@ -94,10 +95,13 @@ class HistoryStorage {
   Future<Database?> _getDbOrFallback() async {
     if (_useMemoryOnly) return null;
     if (_db != null) return _db;
+    if (_openCompleter != null) return _openCompleter!.future;
+    final completer = Completer<Database?>();
+    _openCompleter = completer;
     try {
       final dir = await getApplicationDocumentsDirectory();
       final path = p.join(dir.path, _dbName);
-      _db = await openDatabase(
+      final db = await openDatabase(
         path,
         version: _version,
         onCreate: (db, v) => db.execute('''
@@ -114,10 +118,14 @@ class HistoryStorage {
           )
         '''),
       );
-      return _db;
+      _db = db;
+      completer.complete(db);
+      return db;
     } catch (_) {
       // Fall back to in-memory storage in unit/widget test environments without platform plugins.
       _useMemoryOnly = true;
+      _openCompleter = null;
+      completer.complete(null);
       return null;
     }
   }
@@ -213,7 +221,11 @@ class HistoryStorage {
           durationSec: t.durationSec,
           playedAtMs: baseMs - ((i + 1) * 60000),
           listenedSec: t.durationSec > 0 ? t.durationSec : 180,
-          sourceType: t.audioUrl != null && t.audioUrl!.isNotEmpty ? 'local' : 'stream',
+          sourceType: (t.source == MusicProviderId.local ||
+                  (t.audioUrl?.startsWith('file:') ?? false) ||
+                  (t.audioUrl?.startsWith('content:') ?? false))
+              ? 'local'
+              : 'stream',
         ),
       );
     }

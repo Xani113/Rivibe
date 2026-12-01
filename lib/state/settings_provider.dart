@@ -84,9 +84,6 @@ class SettingsNotifier extends Notifier<PlayerSettings> {
   void setPitchSemitones(int semitones) =>
       _applyUpdate(state.copyWith(pitchSemitones: semitones));
 
-  void resetAudioTuning() =>
-      _applyUpdate(state.copyWith(playbackSpeed: 1.0, pitchSemitones: 0));
-
   void setDynamicAlbumTint(bool enabled) =>
       _applyUpdate(state.copyWith(dynamicAlbumTint: enabled));
 

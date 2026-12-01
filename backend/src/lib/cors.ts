@@ -24,7 +24,7 @@ export function applyCorsHeaders(req: NextRequest, res: NextResponse): NextRespo
     res.headers.set('Access-Control-Allow-Credentials', 'true');
     res.headers.set(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, x-youtube-api-key, x-lastfm-api-key, x-tastedive-api-key, x-jamendo-client-id',
+      'Content-Type, Authorization',
     );
     res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   }

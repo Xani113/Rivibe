@@ -57,7 +57,7 @@ export async function POST(req: NextRequest) {
 
   createCloudPlaylist(db, user.id, {
     name: 'Cloud Favorites',
-    description: 'Synced across Chrome PWA, Desktop & Mobile',
+    description: 'Synced across your devices',
   });
 
   const token = await signSessionToken({

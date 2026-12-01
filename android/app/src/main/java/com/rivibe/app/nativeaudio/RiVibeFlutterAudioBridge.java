@@ -231,10 +231,8 @@ public final class RiVibeFlutterAudioBridge
     @Override
     public void onMethodCall(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
         switch (call.method) {
-            case "getCapabilities" -> handleGetCapabilities(result);
             case "searchCatalog" -> handleSearchCatalog(call, result);
             case "getRecommendations" -> handleGetRecommendations(call, result);
-            case "resolveStream" -> handleResolveStream(call, result);
             case "playTrack" -> handlePlayTrack(call, result);
             case "setUpcomingQueue" -> handleSetUpcomingQueue(call, result);
             case "setRepeatMode" -> handleSetRepeatMode(call, result);
@@ -267,15 +265,6 @@ public final class RiVibeFlutterAudioBridge
             case "downloadAndInstallApk" -> handleDownloadAndInstallApk(call, result);
             default -> result.notImplemented();
         }
-    }
-
-    private void handleGetCapabilities(MethodChannel.Result result) {
-        Map<String, Object> res = new HashMap<>();
-        res.put("nativeAvailable", true);
-        res.put("engine", "media3-exoplayer+innertube");
-        res.put("innertube", true);
-        res.put("media3", true);
-        result.success(res);
     }
 
     private void handleSearchCatalog(MethodCall call, MethodChannel.Result result) {
@@ -327,40 +316,6 @@ public final class RiVibeFlutterAudioBridge
                 mainHandler.post(() -> result.error(
                         "RECOMMEND_ERROR",
                         "Native recommendations failed: " + ex.getMessage(),
-                        null
-                ));
-            }
-        });
-    }
-
-    private void handleResolveStream(MethodCall call, MethodChannel.Result result) {
-        String videoId = strArg(call, "videoId", "");
-        String rawQuality = call.argument("quality");
-        String quality = (rawQuality != null && !rawQuality.trim().isEmpty())
-                ? rawQuality.trim()
-                : NativeStreamRegistry.getInstance().getAudioConfig().audioQuality;
-        if (videoId.isEmpty()) {
-            result.error("INVALID_ARGS", "videoId is required", null);
-            return;
-        }
-
-        networkExecutor.execute(() -> {
-            try {
-                InnertubeMusicClient.ResolvedStream resolved = NativeStreamRegistry.getInstance()
-                        .getInnertubeClient()
-                        .resolveAudioStream(videoId, quality);
-                Map<String, Object> res = new HashMap<>();
-                res.put("streamUrl", resolved.streamUrl);
-                res.put("mimeType", resolved.mimeType);
-                res.put("bitrate", resolved.bitrate);
-                res.put("durationSec", resolved.durationSec);
-                res.put("clientName", resolved.clientName);
-                res.put("expiresAtMs", resolved.expiresAtMs);
-                mainHandler.post(() -> result.success(res));
-            } catch (Exception ex) {
-                mainHandler.post(() -> result.error(
-                        "STREAM_ERROR",
-                        ex.getMessage() != null ? ex.getMessage() : "Stream resolution failed",
                         null
                 ));
             }

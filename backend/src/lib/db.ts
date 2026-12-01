@@ -246,26 +246,6 @@ export function addTrackToCloudPlaylist(
   return true;
 }
 
-export function removeTrackFromCloudPlaylist(
-  db: DatabaseSync,
-  userId: string,
-  playlistId: string,
-  trackId: string,
-): boolean {
-  const owner = db
-    .prepare('SELECT id FROM playlists WHERE id = ? AND user_id = ?')
-    .get(playlistId, userId) as { id: string } | undefined;
-  if (!owner) return false;
-
-  db.prepare('DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?').run(playlistId, trackId);
-  return true;
-}
-
-export function deleteCloudPlaylist(db: DatabaseSync, userId: string, playlistId: string): boolean {
-  const res = db.prepare('DELETE FROM playlists WHERE id = ? AND user_id = ?').run(playlistId, userId);
-  return Number(res.changes) > 0;
-}
-
 export function replaceUserCustomPlaylists(
   db: DatabaseSync,
   userId: string,

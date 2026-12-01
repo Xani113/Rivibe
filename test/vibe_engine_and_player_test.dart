@@ -10,6 +10,7 @@ import 'package:rivibe/engine/vibe_engine.dart';
 import 'package:rivibe/models/music_models.dart';
 import 'package:rivibe/services/account_db.dart';
 import 'package:rivibe/services/app_update_service.dart';
+import 'package:rivibe/services/auth_sync_service.dart';
 import 'package:rivibe/services/history_storage.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
@@ -1553,6 +1554,87 @@ void main() {
       expect(sortedArtists.first.name, 'Taylor Swift');
       expect(sortedArtists.first.tracks.length, 2);
       expect(sortedArtists.first.popularityScore, greaterThan(sortedArtists.last.popularityScore));
+    });
+
+    test('HistoryStorage classifies HTTPS Audius streams as stream rather than local & AuthSync preserves preferredMood',
+        () async {
+      final hist = HistoryStorage.inMemory();
+      final httpsStreamTrack = _makeTrack(
+        'aud-stream',
+        title: 'Streamed Track',
+        artist: 'Audius Artist',
+      );
+      const localTrack = Track(
+        id: 'loc-1',
+        title: 'Offline File',
+        artist: 'Device Artist',
+        album: 'Downloads',
+        artworkUrl: '',
+        audioUrl: 'file:///storage/emulated/0/Music/track.mp3',
+        streamType: StreamType.full,
+        durationSec: 190,
+        genres: ['Acoustic'],
+        moods: ['chill'],
+        source: MusicProviderId.local,
+      );
+
+      final migrated = await hist.migrateFromRecentTracks([httpsStreamTrack, localTrack]);
+      expect(migrated, isTrue);
+      final entries = await hist.fetchAll();
+      final byId = {for (final e in entries) e.trackId: e};
+      expect(byId['aud-stream']?.sourceType, 'stream');
+      expect(byId['loc-1']?.sourceType, 'local');
+
+      Map<String, dynamic>? pushedBody;
+      final mockClient = MockClient((req) async {
+        if (req.method == 'PUT' && req.url.path.endsWith('/api/library')) {
+          pushedBody = jsonDecode(req.body) as Map<String, dynamic>;
+          return http.Response(jsonEncode({'ok': true}), 200);
+        }
+        if (req.method == 'GET' && req.url.path.endsWith('/api/library')) {
+          return http.Response(
+            jsonEncode({
+              'snapshot': {
+                'displayName': 'Manoj',
+                'genreWeights': <String, num>{},
+                'artistWeights': <String, num>{},
+                'moodWeights': <String, num>{},
+                'likedTracks': <dynamic>[],
+                'dislikedTrackIds': <dynamic>[],
+                'recentTrackIds': <dynamic>[],
+                'seedArtists': <dynamic>[],
+                'preferredMood': 'late-night',
+              },
+              'playlists': <dynamic>[],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+
+      final sync = AuthSyncService(AccountDb.inMemory(), mockClient);
+      const account = UserAccount(
+        id: 'u-1',
+        email: 'manoj@rivibe.app',
+        displayName: 'Manoj',
+        createdAtMs: 1,
+        remoteToken: 'tok-123',
+      );
+      await sync.saveSnapshot(
+        account: account,
+        tasteProfile: const TasteProfile(preferredMood: MoodId.lateNight),
+        playlists: defaultPlaylists,
+        catalogTracks: const [],
+        backendUrl: 'https://rivibe.example.com',
+      );
+      expect(pushedBody?['preferredMood'], 'late-night');
+
+      final loaded = await sync.loadSnapshot(
+        account: account,
+        backendUrl: 'https://rivibe.example.com',
+      );
+      expect(loaded?.tasteProfile.preferredMood, MoodId.lateNight);
     });
   });
 }
