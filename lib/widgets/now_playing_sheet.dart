@@ -22,7 +22,9 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
     with TickerProviderStateMixin {
   final ValueNotifier<double> _dragYNotifier = ValueNotifier<double>(0);
   final ValueNotifier<double> _dragXNotifier = ValueNotifier<double>(0);
-  double _snapStartX = 0;
+  double _swipeStartX = 0;
+  double _swipeTargetX = 0;
+  VoidCallback? _pendingSwipeCommit;
   bool _isDraggingY = false;
   bool _isDraggingX = false;
   bool _isDraggingDrawer = false;
@@ -38,31 +40,77 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
     duration: const Duration(milliseconds: 280),
     value: ref.read(overlayProvider).nowPlayingExpanded ? 1.0 : 0.0,
   );
-  late final AnimationController _snapController = AnimationController(
+  late final AnimationController _swipeController = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 180),
-  )..addListener(() {
-      final t = Curves.easeOutCubic.transform(_snapController.value);
-      _dragXNotifier.value = _snapStartX * (1.0 - t);
+    duration: const Duration(milliseconds: 145),
+  )
+    ..addListener(() {
+      final t = Curves.easeOutCubic.transform(_swipeController.value);
+      _dragXNotifier.value = _swipeStartX + (_swipeTargetX - _swipeStartX) * t;
+    })
+    ..addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        final commit = _pendingSwipeCommit;
+        _pendingSwipeCommit = null;
+        if (commit != null) {
+          commit();
+          _dragXNotifier.value = 0;
+        }
+      }
     });
 
   final ScrollController _queueScrollController = ScrollController();
   final ScrollController _lyricsScrollController = ScrollController();
 
-  void _animateSwipeReset() {
-    _snapStartX = _dragXNotifier.value;
-    if (_snapStartX.abs() < 0.5) {
-      _dragXNotifier.value = 0;
+  void _animateSwipeTo(double targetX, {VoidCallback? onComplete}) {
+    _pendingSwipeCommit = onComplete;
+    _swipeStartX = _dragXNotifier.value;
+    _swipeTargetX = targetX;
+    if ((_swipeTargetX - _swipeStartX).abs() < 0.5) {
+      final commit = _pendingSwipeCommit;
+      _pendingSwipeCommit = null;
+      commit?.call();
+      _dragXNotifier.value = commit != null ? 0 : targetX;
       return;
     }
-    _snapController.forward(from: 0);
+    _swipeController.forward(from: 0);
+  }
+
+  Widget _buildDissolvedCover(Track coverTrack) {
+    return RepaintBoundary(
+      child: ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (rect) => const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          stops: [0.0, 0.08, 0.20, 0.34, 0.56, 0.72, 0.87, 1.0],
+          colors: [
+            Color(0x00FFFFFF),
+            Color(0x2EFFFFFF),
+            Color(0x9EFFFFFF),
+            Color(0xFFFFFFFF),
+            Color(0xFFFFFFFF),
+            Color(0xB3FFFFFF),
+            Color(0x38FFFFFF),
+            Color(0x00FFFFFF),
+          ],
+        ).createShader(rect),
+        child: ArtworkImage(
+          src: coverTrack.artworkUrl,
+          youtubeVideoId: coverTrack.youtubeVideoId,
+          fit: BoxFit.cover,
+          keepPreviousImage: true,
+          maxCacheDimension: 720,
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
     _dragYNotifier.dispose();
     _dragXNotifier.dispose();
-    _snapController.dispose();
+    _swipeController.dispose();
     _drawerController.dispose();
     _queueScrollController.dispose();
     _lyricsScrollController.dispose();
@@ -355,16 +403,28 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
     );
     final playerSlice = ref.watch(
       playerProvider.select(
-        (s) => (
-          currentTrack: s.currentTrack,
-          activeTint: s.activeTint,
-          isPlaying: s.isPlaying,
-          shuffle: s.shuffle,
-          repeatMode: s.repeatMode,
-          infiniteRadio: s.infiniteRadio,
-          sleepTimerMode: s.sleepTimerMode,
-          queueLength: s.queue.length,
-        ),
+        (s) {
+          final q = s.queue;
+          final idx = s.queueIndex;
+          final prevTrack = q.length > 1
+              ? q[idx > 0 ? idx - 1 : q.length - 1]
+              : null;
+          final nextTrack = q.length > 1
+              ? q[(idx + 1) % q.length]
+              : null;
+          return (
+            currentTrack: s.currentTrack,
+            prevAdjacentTrack: prevTrack,
+            nextAdjacentTrack: nextTrack,
+            activeTint: s.activeTint,
+            isPlaying: s.isPlaying,
+            shuffle: s.shuffle,
+            repeatMode: s.repeatMode,
+            infiniteRadio: s.infiniteRadio,
+            sleepTimerMode: s.sleepTimerMode,
+            queueLength: q.length,
+          );
+        },
       ),
     );
     final track = playerSlice.currentTrack;
@@ -383,9 +443,18 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
     final activeTab = overlaySlice.nowPlayingTab;
     final dynamicTint = ref.watch(settingsProvider.select((s) => s.dynamicAlbumTint));
     final tint = dynamicTint ? playerSlice.activeTint : obsidianDefaultTint;
+    final screenW = MediaQuery.sizeOf(context).width;
     final screenH = MediaQuery.sizeOf(context).height;
     final safeTop = MediaQuery.viewPaddingOf(context).top;
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final slideSpan = (screenW * 0.72).clamp(240.0, 360.0);
+    final currentCover = _buildDissolvedCover(track);
+    final prevCover = playerSlice.prevAdjacentTrack != null
+        ? _buildDissolvedCover(playerSlice.prevAdjacentTrack!)
+        : null;
+    final nextCover = playerSlice.nextAdjacentTrack != null
+        ? _buildDissolvedCover(playerSlice.nextAdjacentTrack!)
+        : null;
 
     return RepaintBoundary(
       child: IgnorePointer(
@@ -434,55 +503,49 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                       ),
                     ),
 
-                    // Seamless Full-Bleed Hero Artwork With Multi-Stop Top & Bottom Shade Dissolve
+                    // Seamless Spotify-Style Artwork Carousel (Fade + Slide Incoming Cover)
                     Positioned(
                       top: safeTop * 0.35,
                       left: 0,
                       right: 0,
                       bottom: 248 + safeBottom,
-                      child: RepaintBoundary(
-                        child: ValueListenableBuilder<double>(
-                          valueListenable: _dragXNotifier,
-                          builder: (context, dragX, child) {
-                            final scale = 1.0 - (dragX.abs() / 2400.0).clamp(0.0, 0.08);
-                            final fade = (1.0 - dragX.abs() / 460.0).clamp(0.55, 1.0);
-                            return Opacity(
-                              opacity: fade,
-                              child: Transform.translate(
-                                offset: Offset(dragX * 0.42, 0),
-                                child: Transform.scale(
-                                  scale: scale,
-                                  child: child,
+                      child: ValueListenableBuilder<double>(
+                        valueListenable: _dragXNotifier,
+                        builder: (context, dragX, _) {
+                          final progress = (dragX.abs() / slideSpan).clamp(0.0, 1.0);
+                          final activeOpacity = (1.0 - progress).clamp(0.0, 1.0);
+                          final activeScale = 1.0 - progress * 0.06;
+                          final incomingCover = dragX < 0 ? nextCover : (dragX > 0 ? prevCover : null);
+                          final incomingDx = dragX < 0 ? dragX + slideSpan : dragX - slideSpan;
+                          final incomingScale = 0.94 + progress * 0.06;
+
+                          return Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (incomingCover != null && progress > 0.005)
+                                Opacity(
+                                  opacity: progress,
+                                  child: Transform.translate(
+                                    offset: Offset(incomingDx, 0),
+                                    child: Transform.scale(
+                                      scale: incomingScale,
+                                      child: incomingCover,
+                                    ),
+                                  ),
+                                ),
+                              Opacity(
+                                opacity: activeOpacity,
+                                child: Transform.translate(
+                                  offset: Offset(dragX, 0),
+                                  child: Transform.scale(
+                                    scale: activeScale,
+                                    child: currentCover,
+                                  ),
                                 ),
                               ),
-                            );
-                          },
-                          child: ShaderMask(
-                            blendMode: BlendMode.dstIn,
-                            shaderCallback: (rect) => const LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              stops: [0.0, 0.08, 0.20, 0.34, 0.56, 0.72, 0.87, 1.0],
-                              colors: [
-                                Color(0x00FFFFFF),
-                                Color(0x2EFFFFFF),
-                                Color(0x9EFFFFFF),
-                                Color(0xFFFFFFFF),
-                                Color(0xFFFFFFFF),
-                                Color(0xB3FFFFFF),
-                                Color(0x38FFFFFF),
-                                Color(0x00FFFFFF),
-                              ],
-                            ).createShader(rect),
-                            child: ArtworkImage(
-                              src: track.artworkUrl,
-                              youtubeVideoId: track.youtubeVideoId,
-                              fit: BoxFit.cover,
-                              keepPreviousImage: true,
-                              maxCacheDimension: 720,
-                            ),
-                          ),
-                        ),
+                            ],
+                          );
+                        },
                       ),
                     ),
 
@@ -544,7 +607,13 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                       onHorizontalDragStart: expanded
                           ? null
                           : (_) {
-                              _snapController.stop();
+                              _swipeController.stop();
+                              final commit = _pendingSwipeCommit;
+                              _pendingSwipeCommit = null;
+                              if (commit != null) {
+                                commit();
+                                _dragXNotifier.value = 0;
+                              }
                               _isDraggingX = true;
                             },
                       onHorizontalDragUpdate: expanded
@@ -552,7 +621,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                           : (d) {
                               if (!_isDraggingX) return;
                               _dragXNotifier.value =
-                                  (_dragXNotifier.value + d.delta.dx).clamp(-220.0, 220.0);
+                                  (_dragXNotifier.value + d.delta.dx).clamp(-slideSpan, slideSpan);
                             },
                       onHorizontalDragEnd: expanded
                           ? null
@@ -560,16 +629,25 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                               _isDraggingX = false;
                               final v = d.primaryVelocity ?? 0;
                               final deltaX = _dragXNotifier.value;
-                              _animateSwipeReset();
-                              if (v < -180 || deltaX < -48) {
-                                playerNotifier.prevTrack();
-                              } else if (v > 180 || deltaX > 48) {
-                                playerNotifier.nextTrack(userSkipped: true);
+                              if (v < -180 || deltaX < -52) {
+                                // Swipe Left -> Next track sliding in from right
+                                _animateSwipeTo(
+                                  -slideSpan,
+                                  onComplete: () => playerNotifier.nextTrack(userSkipped: true),
+                                );
+                              } else if (v > 180 || deltaX > 52) {
+                                // Swipe Right -> Previous track sliding in from left
+                                _animateSwipeTo(
+                                  slideSpan,
+                                  onComplete: () => playerNotifier.prevTrack(forcePrevious: true),
+                                );
+                              } else {
+                                _animateSwipeTo(0);
                               }
                             },
                       onHorizontalDragCancel: () {
                         _isDraggingX = false;
-                        _animateSwipeReset();
+                        _animateSwipeTo(0);
                       },
                       child: Column(
                         children: [

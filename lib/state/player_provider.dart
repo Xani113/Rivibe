@@ -1015,8 +1015,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
     );
   }
 
-  Future<void> prevTrack() async {
-    if (state.currentTime > 3) {
+  Future<void> prevTrack({bool forcePrevious = false}) async {
+    if (!forcePrevious && state.currentTime > 3) {
       seekTo(0);
       return;
     }

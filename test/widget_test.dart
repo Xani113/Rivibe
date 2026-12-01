@@ -1306,7 +1306,7 @@ void main() {
     expect(container.read(overlayProvider).activeCategory, isNull);
   });
 
-  testWidgets('NowPlaying horizontal swipe plays previous on swipe left and next on swipe right',
+  testWidgets('NowPlaying Spotify-style swipe plays next on swipe left and previous on swipe right',
       (tester) async {
     final bridge = _WidgetFakeBridge();
     addTearDown(bridge.controller.close);
@@ -1334,16 +1334,20 @@ void main() {
     final gestureArea = find.byKey(const ValueKey('now-playing-gesture-area'));
     expect(gestureArea, findsOneWidget);
 
-    // Swipe right -> next song
-    await tester.fling(gestureArea, const Offset(180, 0), 900);
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 180));
-    expect(container.read(playerProvider).currentTrack?.id, tracks[1].id);
-
-    // Swipe left -> previous song
+    // Swipe left -> next song
     await tester.fling(gestureArea, const Offset(-180, 0), 900);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 180));
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(container.read(playerProvider).currentTrack?.id, tracks[1].id);
+
+    // Simulate > 3s elapsed playback to ensure swipe right still returns to previous song directly
+    container.read(playerProvider.notifier).seekTo(12);
+    await tester.pump();
+
+    // Swipe right -> previous song
+    await tester.fling(gestureArea, const Offset(180, 0), 900);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
     expect(container.read(playerProvider).currentTrack?.id, tracks[0].id);
 
     container.read(playerProvider.notifier).clearToast();
