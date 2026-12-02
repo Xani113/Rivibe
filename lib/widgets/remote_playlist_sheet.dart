@@ -158,7 +158,7 @@ class _RemotePlaylistSheetState extends ConsumerState<RemotePlaylistSheet> {
                     onPressed: () => playerNotifier.playTrack(
                       tracks.first,
                       contextTracks: tracks,
-                      appendSimilar: true,
+                      playlistId: widget.summary.id,
                     ),
                     style: FilledButton.styleFrom(backgroundColor: RiVibeColors.accent),
                     icon: const Icon(Icons.play_arrow_rounded, size: 18),
@@ -171,7 +171,7 @@ class _RemotePlaylistSheetState extends ConsumerState<RemotePlaylistSheet> {
                       playerNotifier.playTrack(
                         shuffled.first,
                         contextTracks: shuffled,
-                        appendSimilar: true,
+                        playlistId: widget.summary.id,
                       );
                     },
                     icon: const Icon(Icons.shuffle_rounded, size: 16),
@@ -209,7 +209,7 @@ class _RemotePlaylistSheetState extends ConsumerState<RemotePlaylistSheet> {
                             onPlay: () => playerNotifier.playTrack(
                               track,
                               contextTracks: tracks,
-                              appendSimilar: true,
+                              playlistId: widget.summary.id,
                             ),
                             onAddToQueue: () => playerNotifier.addToQueue(track),
                             onToggleLike: () => libraryNotifier.toggleLike(track),

@@ -156,7 +156,6 @@ class _CategoryBrowseSheetState extends ConsumerState<CategoryBrowseSheet> {
                             : () => playerNotifier.playTrack(
                                   tracks.first,
                                   contextTracks: tracks,
-                                  appendSimilar: true,
                                 ),
                         style: FilledButton.styleFrom(
                           backgroundColor: RiVibeColors.accent,
@@ -175,7 +174,6 @@ class _CategoryBrowseSheetState extends ConsumerState<CategoryBrowseSheet> {
                                 playerNotifier.playTrack(
                                   shuffled.first,
                                   contextTracks: shuffled,
-                                  appendSimilar: true,
                                 );
                               },
                         style: OutlinedButton.styleFrom(
@@ -304,7 +302,6 @@ class _CategoryBrowseSheetState extends ConsumerState<CategoryBrowseSheet> {
                                 onPlay: () => playerNotifier.playTrack(
                                   track,
                                   contextTracks: tracks,
-                                  appendSimilar: true,
                                 ),
                                 onAddToQueue: () => playerNotifier.addToQueue(track),
                                 onToggleLike: () => libraryNotifier.toggleLike(track),

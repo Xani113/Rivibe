@@ -269,7 +269,6 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                                     onPressed: () => playerNotifier.playTrack(
                                       topTracks.first,
                                       contextTracks: topTracks,
-                                      appendSimilar: true,
                                     ),
                                     style: FilledButton.styleFrom(
                                       backgroundColor: RiVibeColors.accent,
@@ -324,7 +323,6 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
                               onPlay: () => playerNotifier.playTrack(
                                 e.value,
                                 contextTracks: topTracks,
-                                appendSimilar: true,
                               ),
                               onAddToQueue: () => playerNotifier.addToQueue(e.value),
                               onToggleLike: () => libraryNotifier.toggleLike(e.value),
@@ -496,7 +494,7 @@ class _ArtistInfoModalState extends ConsumerState<ArtistInfoModal> {
           .where((t) => t.youtubeVideoId == item.youtubeVideoId)
           .firstOrNull;
       if (matched != null) {
-        playerNotifier.playTrack(matched, contextTracks: artistTopTracks, appendSimilar: true);
+        playerNotifier.playTrack(matched, contextTracks: artistTopTracks);
         return;
       }
     }

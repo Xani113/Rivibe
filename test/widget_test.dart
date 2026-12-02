@@ -28,6 +28,7 @@ import 'package:rivibe/widgets/jam_host_sheet.dart';
 import 'package:rivibe/widgets/lyric_share_sheet.dart';
 import 'package:rivibe/widgets/player_bar.dart';
 import 'package:rivibe/widgets/playlist_cover.dart';
+import 'package:rivibe/widgets/remote_playlist_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _WidgetFakeBridge implements NativeAudioBridge {
@@ -1924,6 +1925,139 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('History Song'), findsNothing);
   });
+
+  testWidgets('RemotePlaylistSheet Play All and track tap queue all tracks of the playlist',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    const playlistTracks = [
+      Track(
+        id: 'pl-r1',
+        title: 'Aarzu',
+        artist: 'Noor',
+        album: 'Peace',
+        artworkUrl: '',
+        youtubeVideoId: 'yt-r1',
+        streamType: StreamType.youtube,
+        durationSec: 195,
+        genres: ['Indie'],
+        moods: ['chill'],
+        source: MusicProviderId.youtube,
+      ),
+      Track(
+        id: 'pl-r2',
+        title: 'Udi Udi',
+        artist: 'Aneesh',
+        album: 'Peace',
+        artworkUrl: '',
+        youtubeVideoId: 'yt-r2',
+        streamType: StreamType.youtube,
+        durationSec: 210,
+        genres: ['Indie'],
+        moods: ['chill'],
+        source: MusicProviderId.youtube,
+      ),
+      Track(
+        id: 'pl-r3',
+        title: 'Taare',
+        artist: 'Farak',
+        album: 'Peace',
+        artworkUrl: '',
+        youtubeVideoId: 'yt-r3',
+        streamType: StreamType.youtube,
+        durationSec: 205,
+        genres: ['Indie'],
+        moods: ['chill'],
+        source: MusicProviderId.youtube,
+      ),
+    ];
+
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final storage = StorageService(prefs);
+    await storage.saveQueueState(_widgetCatalog(), 0);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          storageServiceProvider.overrideWithValue(storage),
+          nativeAudioBridgeProvider.overrideWithValue(bridge),
+          musicApiServiceProvider.overrideWithValue(
+            _FixedPlaylistFakeApi(
+              bridge,
+              detail: const RemotePlaylistDetail(
+                title: 'Peace',
+                subtitle: 'Syrax3691',
+                artworkUrl: '',
+                tracks: playlistTracks,
+              ),
+            ),
+          ),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+          accountDbProvider.overrideWithValue(AccountDb.inMemory()),
+        ],
+        child: const RiVibeApp(),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 350));
+    final container = ProviderScope.containerOf(tester.element(find.byType(RiVibeApp)));
+
+    container.read(overlayProvider.notifier).openRemotePlaylist(
+          const RemotePlaylistSummary(
+            id: 'VLPL_peace',
+            title: 'Peace',
+            subtitle: 'Syrax3691',
+            browseId: 'VLPL_peace',
+            playlistId: 'PL_peace',
+          ),
+        );
+    await tester.pumpAndSettle();
+
+    final sheetFinder = find.byType(RemotePlaylistSheet);
+    expect(find.descendant(of: sheetFinder, matching: find.text('Peace')), findsOneWidget);
+    expect(find.descendant(of: sheetFinder, matching: find.text('Aarzu')), findsOneWidget);
+    expect(find.descendant(of: sheetFinder, matching: find.text('Udi Udi')), findsOneWidget);
+    expect(find.descendant(of: sheetFinder, matching: find.text('Taare')), findsOneWidget);
+
+    // 1. Pressing Play All queues ALL songs of the playlist in order
+    await tester.tap(find.descendant(of: sheetFinder, matching: find.text('Play All')));
+    await tester.pumpAndSettle();
+    var pState = container.read(playerProvider);
+    expect(pState.currentTrack?.id, 'pl-r1');
+    expect(pState.queue.map((t) => t.id).toList(), ['pl-r1', 'pl-r2', 'pl-r3']);
+    expect(pState.queueIndex, 0);
+
+    // 2. Tapping a specific song inside the playlist starts at that song with full playlist queue
+    await tester.tap(find.descendant(of: sheetFinder, matching: find.text('Taare')));
+    await tester.pumpAndSettle();
+    pState = container.read(playerProvider);
+    expect(pState.currentTrack?.id, 'pl-r3');
+    expect(pState.queue.map((t) => t.id).toList(), ['pl-r1', 'pl-r2', 'pl-r3']);
+    expect(pState.queueIndex, 2);
+
+    // 3. Pressing Shuffle queues all playlist songs starting with the shuffled track
+    await tester.tap(find.descendant(of: sheetFinder, matching: find.text('Shuffle')));
+    await tester.pumpAndSettle();
+    pState = container.read(playerProvider);
+    expect(pState.queue.length, 3);
+    expect(pState.queue.map((t) => t.id).toSet(), {'pl-r1', 'pl-r2', 'pl-r3'});
+    expect(pState.queueIndex, 0);
+
+    await tester.pump(const Duration(seconds: 5));
+  });
+}
+
+class _FixedPlaylistFakeApi extends _WidgetFakeApi {
+  _FixedPlaylistFakeApi(super.bridge, {required this.detail});
+  final RemotePlaylistDetail detail;
+
+  @override
+  Future<RemotePlaylistDetail> fetchPlaylistTracks({
+    required RemotePlaylistSummary summary,
+    List<Track> catalogFallback = const [],
+    int limit = 300,
+  }) async =>
+      detail;
 }
 
 class _RichArtistFakeApi extends _WidgetFakeApi {
