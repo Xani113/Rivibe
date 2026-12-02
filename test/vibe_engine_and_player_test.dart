@@ -2565,6 +2565,55 @@ void main() {
         api: accuracyApi,
       );
       expect(reversedImport.tracks.single.id, 'orig-1');
+
+      // Playlist embeds full Track objects & never loses 109 tracks even after 300+ catalog floods + restart
+      SharedPreferences.setMockInitialValues({});
+      final persistPrefs = await SharedPreferences.getInstance();
+      final pBridge1 = _UnitFakeBridge();
+      addTearDown(pBridge1.controller.close);
+      final c1 = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(persistPrefs)),
+          nativeAudioBridgeProvider.overrideWithValue(pBridge1),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(pBridge1)),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+        ],
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final bigTracks = [
+        for (var i = 1; i <= 109; i++)
+          _makeTrack('keep-$i', title: 'Keep Song $i', artist: 'Artist $i'),
+      ];
+      final lib1 = c1.read(libraryProvider.notifier);
+      final created = lib1.createPlaylistWithTracks('109 Survivor', bigTracks);
+      // Flood catalog with 350 unrelated tracks that would previously evict playlist items
+      lib1.registerTracks([
+        for (var i = 1; i <= 350; i++)
+          _makeTrack('flood-$i', title: 'Flood $i', artist: 'Other $i'),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 950));
+      c1.dispose();
+
+      final pBridge2 = _UnitFakeBridge();
+      addTearDown(pBridge2.controller.close);
+      final c2 = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(persistPrefs)),
+          nativeAudioBridgeProvider.overrideWithValue(pBridge2),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(pBridge2)),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+        ],
+      );
+      addTearDown(c2.dispose);
+      await Future<void>.delayed(Duration.zero);
+
+      final reloadedPl = c2.read(libraryProvider).playlists.firstWhere((p) => p.id == created.id);
+      expect(reloadedPl.trackIds.length, 109);
+      expect(reloadedPl.tracks.length, 109);
+      for (final id in reloadedPl.trackIds) {
+        expect(c2.read(libraryProvider).catalog.any((t) => t.id == id), isTrue);
+      }
     });
   });
 }

@@ -64,8 +64,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final likedIds = libSlice.likedIds;
     final pageCount = (quickPicks.length / 4).ceil();
 
-    return CustomScrollView(
-      scrollCacheExtent: const ScrollCacheExtent.pixels(320),
+    return RefreshIndicator(
+      color: RiVibeColors.accentBright,
+      backgroundColor: RiVibeColors.bgElevated,
+      onRefresh: () => libraryNotifier.loadDiscovery(
+        libSlice.activeMood,
+        forceRefresh: true,
+      ),
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        scrollCacheExtent: const ScrollCacheExtent.pixels(320),
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
@@ -316,6 +324,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         else
           const SliverToBoxAdapter(child: SizedBox(height: 122)),
       ],
+      ),
     );
   }
 }

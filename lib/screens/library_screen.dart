@@ -9,6 +9,7 @@ import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../state/settings_provider.dart';
 import '../widgets/artwork_image.dart';
+import '../widgets/confirm_dialog.dart';
 import '../widgets/playlist_cover.dart';
 import '../widgets/track_row.dart';
 
@@ -83,48 +84,71 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             .firstOrNull;
 
     if (activePlaylist != null) {
-      final trackById = {for (final t in libSlice.catalog) t.id: t};
-      final tracks = activePlaylist.trackIds
-          .map((id) => trackById[id])
-          .whereType<Track>()
-          .toList(growable: false);
-      return CustomScrollView(
-        scrollCacheExtent: const ScrollCacheExtent.pixels(300),
-        slivers: [
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-            sliver: SliverList(
-              delegate: SliverChildListDelegate([
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    onPressed: () => overlayNotifier.selectPlaylist(null),
-                    icon:
-                        const Icon(Icons.arrow_back_rounded, size: 17),
-                    label: const Text('Back to Library',
-                        style: TextStyle(fontSize: 12.5)),
+      final catalogById = {for (final t in libSlice.catalog) t.id: t};
+      final embeddedById = {for (final t in activePlaylist.tracks) t.id: t};
+      final tracks = <Track>[];
+      final seenIds = <String>{};
+      for (final id in activePlaylist.trackIds) {
+        final t = catalogById[id] ?? embeddedById[id];
+        if (t != null && seenIds.add(id)) {
+          tracks.add(t);
+        }
+      }
+      for (final t in activePlaylist.tracks) {
+        if (seenIds.add(t.id)) {
+          tracks.add(t);
+        }
+      }
+      return RefreshIndicator(
+        color: RiVibeColors.accentBright,
+        backgroundColor: RiVibeColors.bgElevated,
+        onRefresh: libraryNotifier.refreshLibraryView,
+        child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          scrollCacheExtent: const ScrollCacheExtent.pixels(300),
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+              sliver: SliverList(
+                delegate: SliverChildListDelegate([
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => overlayNotifier.selectPlaylist(null),
+                      icon: const Icon(Icons.arrow_back_rounded, size: 17),
+                      label: const Text('Back to Library', style: TextStyle(fontSize: 12.5)),
+                    ),
                   ),
-                ),
-                _PlaylistHeader(
-                  playlist: activePlaylist,
-                  tracks: tracks,
-                  onPlayAll: () => playerNotifier.playTrack(
-                    tracks.first,
-                    contextTracks: tracks,
+                  _PlaylistHeader(
+                    playlist: activePlaylist,
+                    tracks: tracks,
+                    onPlayAll: () {
+                      if (tracks.isEmpty) return;
+                      playerNotifier.playTrack(
+                        tracks.first,
+                        contextTracks: tracks,
+                      );
+                    },
+                    onQueueAll: () {
+                      for (final t in tracks) {
+                        playerNotifier.addToQueue(t);
+                      }
+                    },
+                    onDelete: activePlaylist.isSystem
+                        ? null
+                        : () async {
+                            final confirmed = await showDeleteConfirmDialog(
+                              context,
+                              title: 'Delete playlist?',
+                              message:
+                                  'Delete "${activePlaylist.name}" from your library?',
+                              confirmLabel: 'Delete',
+                            );
+                            if (!confirmed) return;
+                            libraryNotifier.deletePlaylist(activePlaylist.id);
+                            overlayNotifier.selectPlaylist(null);
+                          },
                   ),
-                  onQueueAll: () {
-                    for (final t in tracks) {
-                      playerNotifier.addToQueue(t);
-                    }
-                  },
-                  onDelete: activePlaylist.isSystem
-                      ? null
-                      : () {
-                          libraryNotifier
-                              .deletePlaylist(activePlaylist.id);
-                          overlayNotifier.selectPlaylist(null);
-                        },
-                ),
                 if (tracks.isEmpty) ...[
                   const SizedBox(height: 14),
                   Container(
@@ -186,6 +210,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             SliverToBoxAdapter(
                 child: SizedBox(height: bottomPad)),
         ],
+        ),
       );
     }
 
@@ -206,8 +231,21 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     // ── Main library view ──
     return Stack(
       children: [
-        CustomScrollView(
-          scrollCacheExtent: const ScrollCacheExtent.pixels(300),
+        RefreshIndicator(
+          color: RiVibeColors.accentBright,
+          backgroundColor: RiVibeColors.bgElevated,
+          onRefresh: () {
+            if (subTab == 'local') {
+              return libraryNotifier.refreshLocalMusic();
+            }
+            if (subTab == 'cached') {
+              return libraryNotifier.refreshOfflineCache();
+            }
+            return libraryNotifier.refreshLibraryView();
+          },
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            scrollCacheExtent: const ScrollCacheExtent.pixels(300),
           slivers: [
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
@@ -491,7 +529,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 ),
                                 const Spacer(),
                                 TextButton.icon(
-                                  onPressed: libraryNotifier.clearOfflineCache,
+                                  onPressed: () async {
+                                    final confirmed = await showDeleteConfirmDialog(
+                                      context,
+                                      title: 'Clear offline cache?',
+                                      message: 'Remove all offline cached songs from this device?',
+                                      confirmLabel: 'Clear All',
+                                    );
+                                    if (confirmed) {
+                                      await libraryNotifier.clearOfflineCache();
+                                    }
+                                  },
                                   icon: const Icon(
                                     Icons.delete_outline_rounded,
                                     size: 16,
@@ -826,6 +874,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             else
               SliverToBoxAdapter(child: SizedBox(height: bottomPad)),
           ],
+          ),
         ),
       ],
     );
@@ -902,24 +951,29 @@ class _PlaylistHeader extends StatelessWidget {
           const SizedBox(height: 14),
           Row(
             children: [
-              if (tracks.isNotEmpty) ...[
-                FilledButton.icon(
-                  onPressed: onPlayAll,
-                  style: FilledButton.styleFrom(
-                      backgroundColor: RiVibeColors.accent),
-                  icon: const Icon(Icons.play_arrow_rounded, size: 17),
-                  label: const Text('Play All',
-                      style: TextStyle(fontSize: 12)),
-                ),
-                const SizedBox(width: 8),
-                OutlinedButton.icon(
-                  onPressed: onQueueAll,
-                  icon: const Icon(Icons.playlist_add_rounded, size: 17),
-                  label: const Text('Queue All',
-                      style: TextStyle(fontSize: 12)),
-                ),
-              ],
-              const Spacer(),
+              Expanded(
+                child: tracks.isEmpty
+                    ? const SizedBox.shrink()
+                    : Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: onPlayAll,
+                            style: FilledButton.styleFrom(
+                              backgroundColor: RiVibeColors.accent,
+                            ),
+                            icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                            label: const Text('Play All', style: TextStyle(fontSize: 12)),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: onQueueAll,
+                            icon: const Icon(Icons.playlist_add_rounded, size: 17),
+                            label: const Text('Queue All', style: TextStyle(fontSize: 12)),
+                          ),
+                        ],
+                      ),
+              ),
               if (onDelete != null)
                 IconButton(
                   tooltip: 'Delete playlist',

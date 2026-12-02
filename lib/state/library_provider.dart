@@ -237,8 +237,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
 
     final taste = _storage.loadTasteProfile();
     final vault = _storage.loadApiVault();
-    final playlists = _storage.loadPlaylists();
-    final catalog = _storage.loadSavedTracks();
+    final rawPlaylists = _storage.loadPlaylists();
+    final rawCatalog = _storage.loadSavedTracks();
+    final hydrated = _hydratePlaylistsAndCatalog(rawPlaylists, rawCatalog);
+    final playlists = hydrated.playlists;
+    final catalog = hydrated.catalog;
     final recentSearches = _storage.loadRecentSearches();
     final hideExplicit = _hideExplicit;
 
@@ -285,10 +288,65 @@ class LibraryNotifier extends Notifier<LibraryState> {
     );
   }
 
+  List<Track> _prioritizeProtectedTracks(List<Track> tracks) {
+    final protectedIds = <String>{
+      ...state.tasteProfile.likedTrackIds,
+      ...state.tasteProfile.recentTrackIds,
+      for (final pl in state.playlists) ...pl.trackIds,
+    };
+    if (protectedIds.isEmpty) return tracks;
+    final protected = <Track>[];
+    final rest = <Track>[];
+    for (final t in tracks) {
+      if (protectedIds.contains(t.id)) {
+        protected.add(t);
+      } else {
+        rest.add(t);
+      }
+    }
+    return [...protected, ...rest];
+  }
+
+  ({List<Playlist> playlists, List<Track> catalog}) _hydratePlaylistsAndCatalog(
+    List<Playlist> rawPlaylists,
+    List<Track> rawCatalog,
+  ) {
+    final embeddedTracks = <Track>[
+      for (final pl in rawPlaylists) ...pl.tracks,
+    ];
+    final catalog = embeddedTracks.isEmpty
+        ? rawCatalog
+        : _mergeTracks(rawCatalog, embeddedTracks).merged;
+    final byId = {for (final t in catalog) t.id: t};
+
+    final hydratedPlaylists = rawPlaylists.map((pl) {
+      final embeddedById = {for (final t in pl.tracks) t.id: t};
+      final resolved = <Track>[];
+      final seen = <String>{};
+      for (final id in pl.trackIds) {
+        final found = byId[id] ?? embeddedById[id];
+        if (found != null && seen.add(id)) {
+          resolved.add(found);
+        }
+      }
+      for (final t in pl.tracks) {
+        if (seen.add(t.id)) {
+          resolved.add(t);
+        }
+      }
+      if (resolved.length == pl.tracks.length && pl.tracks.isNotEmpty) {
+        return pl;
+      }
+      return pl.copyWith(tracks: resolved);
+    }).toList(growable: false);
+
+    return (playlists: hydratedPlaylists, catalog: catalog);
+  }
+
   void _scheduleTracksSave(List<Track> tracks) {
     _catalogSaveDebounce?.cancel();
     _catalogSaveDebounce = Timer(const Duration(milliseconds: 900), () {
-      unawaited(_storage.saveTracksCache(tracks));
+      unawaited(_storage.saveTracksCache(_prioritizeProtectedTracks(tracks)));
     });
   }
 
@@ -368,8 +426,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
   void reloadFromStorage() {
     final taste = _storage.loadTasteProfile();
     final vault = _storage.loadApiVault();
-    final playlists = _storage.loadPlaylists();
-    final catalog = _storage.loadSavedTracks();
+    final rawPlaylists = _storage.loadPlaylists();
+    final rawCatalog = _storage.loadSavedTracks();
+    final hydrated = _hydratePlaylistsAndCatalog(rawPlaylists, rawCatalog);
+    final playlists = hydrated.playlists;
+    final catalog = hydrated.catalog;
     final recentSearches = _storage.loadRecentSearches();
     final hideExplicit = _hideExplicit;
     final trackById = {for (final t in catalog) t.id: t};
@@ -412,10 +473,10 @@ class LibraryNotifier extends Notifier<LibraryState> {
     _scheduleTracksSave(merged);
   }
 
-  Future<void> loadDiscovery(MoodId mood) async {
+  Future<void> loadDiscovery(MoodId mood, {bool forceRefresh = false}) async {
     if (_disposed) return;
     final hasCachedLive = state.catalog.any((t) => t.source != MusicProviderId.seed);
-    if (!hasCachedLive && !state.isLoadingCatalog) {
+    if ((!hasCachedLive || forceRefresh) && !state.isLoadingCatalog) {
       state = state.copyWith(isLoadingCatalog: true);
     }
     final tracks = await _api.fetchDiscoveryTracks(mood);
@@ -424,7 +485,15 @@ class LibraryNotifier extends Notifier<LibraryState> {
     if (state.isLoadingCatalog) {
       state = state.copyWith(isLoadingCatalog: false);
     }
-    unawaited(refreshExploreAndHomeShelves());
+    await refreshExploreAndHomeShelves();
+  }
+
+  Future<void> refreshLibraryView() async {
+    reloadFromStorage();
+    await Future.wait([
+      refreshOfflineCache(),
+      ref.read(authProvider.notifier).syncNow(),
+    ]);
   }
 
   Future<void> refreshExploreAndHomeShelves() async {
@@ -940,6 +1009,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
       description: description.trim().isEmpty ? 'Created in RiVibe' : description.trim(),
       coverUrl: initialTrack?.artworkUrl ?? state.catalog.firstOrNull?.artworkUrl ?? '',
       trackIds: initialTrack != null ? [initialTrack.id] : const [],
+      tracks: initialTrack != null ? [initialTrack] : const [],
       createdAt: DateTime.now().millisecondsSinceEpoch,
     );
     final next = [...state.playlists, created];
@@ -957,10 +1027,14 @@ class LibraryNotifier extends Notifier<LibraryState> {
     if (tracks.isNotEmpty) registerTracks(tracks);
     final seen = <String>{};
     final ids = <String>[];
+    final cleanTracks = <Track>[];
     for (final t in tracks) {
-      if (seen.add(t.id)) ids.add(t.id);
+      if (t.id.isNotEmpty && seen.add(t.id)) {
+        ids.add(t.id);
+        cleanTracks.add(t);
+      }
     }
-    final cover = tracks.firstWhere((t) => t.artworkUrl.isNotEmpty, orElse: () => const Track(
+    final cover = cleanTracks.firstWhere((t) => t.artworkUrl.isNotEmpty, orElse: () => const Track(
       id: '',
       title: '',
       artist: '',
@@ -978,11 +1052,13 @@ class LibraryNotifier extends Notifier<LibraryState> {
       description: description.trim().isEmpty ? 'Created in RiVibe' : description.trim(),
       coverUrl: cover,
       trackIds: ids,
+      tracks: cleanTracks,
       createdAt: DateTime.now().millisecondsSinceEpoch,
     );
     final next = [...state.playlists, created];
     state = state.copyWith(playlists: next);
     unawaited(_storage.savePlaylists(next));
+    unawaited(_storage.saveTracksCache(_prioritizeProtectedTracks(state.catalog)));
     ref.read(authProvider.notifier).scheduleSyncFromLibrary();
     return created;
   }
@@ -1000,20 +1076,28 @@ class LibraryNotifier extends Notifier<LibraryState> {
     registerTracks([track]);
     final next = state.playlists.map((pl) {
       if (pl.id != playlistId || pl.trackIds.contains(track.id)) return pl;
+      final nextTracks = pl.tracks.any((t) => t.id == track.id)
+          ? pl.tracks
+          : [...pl.tracks, track];
       return pl.copyWith(
         coverUrl: pl.coverUrl.isNotEmpty ? pl.coverUrl : track.artworkUrl,
         trackIds: [...pl.trackIds, track.id],
+        tracks: nextTracks,
       );
     }).toList();
     state = state.copyWith(playlists: next);
     unawaited(_storage.savePlaylists(next));
+    unawaited(_storage.saveTracksCache(_prioritizeProtectedTracks(state.catalog)));
     ref.read(authProvider.notifier).scheduleSyncFromLibrary();
   }
 
   void removeTrackFromPlaylist(String playlistId, String trackId) {
     final next = state.playlists.map((pl) {
       if (pl.id != playlistId) return pl;
-      return pl.copyWith(trackIds: pl.trackIds.where((id) => id != trackId).toList());
+      return pl.copyWith(
+        trackIds: pl.trackIds.where((id) => id != trackId).toList(),
+        tracks: pl.tracks.where((t) => t.id != trackId).toList(),
+      );
     }).toList();
     state = state.copyWith(playlists: next);
     unawaited(_storage.savePlaylists(next));
@@ -1086,21 +1170,29 @@ class LibraryNotifier extends Notifier<LibraryState> {
       isSystem: true,
     );
 
-    final mergedPlaylists = [likedPlaylist, ...byId.values];
+    final mergedRawPlaylists = [likedPlaylist, ...byId.values];
+    final hydrated = _hydratePlaylistsAndCatalog(mergedRawPlaylists, state.catalog);
+    final mergedPlaylists = hydrated.playlists;
+    final updatedCatalog = hydrated.catalog;
+    final hydratedById = {for (final t in updatedCatalog) t.id: t};
     state = state.copyWith(
       tasteProfile: mergedTaste,
       playlists: mergedPlaylists,
+      catalog: updatedCatalog,
       homeTracks: _computeHomeTracks(
-        state.catalog,
+        updatedCatalog,
         mergedTaste,
         state.activeMood,
         hideExplicit: _hideExplicit,
       ),
-      likedTracks: _computeIdsToTracks(mergedLikedIds, trackById),
-      recentTracks: _computeIdsToTracks(mergedTaste.recentTrackIds, trackById),
+      likedTracks: _computeIdsToTracks(mergedLikedIds, hydratedById),
+      recentTracks: _computeIdsToTracks(mergedTaste.recentTrackIds, hydratedById),
     );
     unawaited(_storage.saveTasteProfile(mergedTaste));
     unawaited(_storage.savePlaylists(mergedPlaylists));
+    if (updatedCatalog.length != state.catalog.length) {
+      _scheduleTracksSave(updatedCatalog);
+    }
   }
 
   void resetForSignedOutSession() {

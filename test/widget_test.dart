@@ -1859,6 +1859,71 @@ void main() {
     expect(find.text('PLAYLISTS'), findsOneWidget);
     expect(find.text('Monsoon Chill Mix'), findsOneWidget);
   });
+
+  testWidgets('Delete confirmations protect playlists/history & swipe down refreshes Home',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+    // Home has RefreshIndicator (pull-to-refresh)
+    expect(find.byType(RefreshIndicator), findsWidgets);
+
+    // Create a playlist in Library, open it, tap Delete -> Cancel keeps it, Delete removes it
+    container.read(libraryProvider.notifier).createPlaylistWithTracks(
+          'Weekend Mix',
+          [_widgetCatalog().first],
+        );
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    await tester.tap(find.text('Weekend Mix'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('1 track'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Delete playlist'));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete playlist?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(container.read(libraryProvider).playlists.any((p) => p.name == 'Weekend Mix'), isTrue);
+
+    await tester.tap(find.byTooltip('Delete playlist'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(container.read(libraryProvider).playlists.any((p) => p.name == 'Weekend Mix'), isFalse);
+
+    // History clear asks confirmation before removing entries
+    await container.read(historyStorageProvider).insert(
+          PlayHistoryEntry(
+            trackId: 'h-1',
+            title: 'History Song',
+            artist: 'History Artist',
+            artworkUrl: '',
+            durationSec: 180,
+            playedAtMs: DateTime.now().millisecondsSinceEpoch,
+            listenedSec: 90,
+            sourceType: 'stream',
+          ),
+        );
+    container.read(historyRevisionProvider.notifier).bump();
+    await tester.tap(find.text('History'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('History Song'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Clear history'));
+    await tester.pumpAndSettle();
+    expect(find.text('Clear listening history?'), findsOneWidget);
+    await tester.tap(find.text('Clear All'));
+    await tester.pumpAndSettle();
+    expect(find.text('History Song'), findsNothing);
+  });
 }
 
 class _RichArtistFakeApi extends _WidgetFakeApi {

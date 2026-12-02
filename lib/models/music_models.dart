@@ -357,6 +357,7 @@ class Playlist {
     required this.description,
     required this.coverUrl,
     required this.trackIds,
+    this.tracks = const [],
     required this.createdAt,
     this.isSystem = false,
   });
@@ -366,6 +367,7 @@ class Playlist {
   final String description;
   final String coverUrl;
   final List<String> trackIds;
+  final List<Track> tracks;
   final int createdAt;
   final bool isSystem;
 
@@ -379,6 +381,7 @@ class Playlist {
     String? description,
     String? coverUrl,
     List<String>? trackIds,
+    List<Track>? tracks,
     int? createdAt,
     bool? isSystem,
   }) {
@@ -388,6 +391,7 @@ class Playlist {
       description: description ?? this.description,
       coverUrl: coverUrl ?? this.coverUrl,
       trackIds: trackIds ?? this.trackIds,
+      tracks: tracks ?? this.tracks,
       createdAt: createdAt ?? this.createdAt,
       isSystem: isSystem ?? this.isSystem,
     );
@@ -399,19 +403,41 @@ class Playlist {
     'description': description,
     'coverUrl': coverUrl,
     'trackIds': trackIds,
+    if (tracks.isNotEmpty) 'tracks': tracks.map((t) => t.toJson()).toList(),
     'createdAt': createdAt,
     'isSystem': isSystem,
   };
 
   factory Playlist.fromJson(Map<String, dynamic> json) {
+    final parsedTracks = <Track>[];
+    final rawTracks = json['tracks'];
+    if (rawTracks is List) {
+      for (final item in rawTracks) {
+        if (item is Map<String, dynamic>) {
+          final track = Track.fromJson(item);
+          if (track.id.isNotEmpty) parsedTracks.add(track);
+        } else if (item is Map) {
+          final track = Track.fromJson(Map<String, dynamic>.from(item));
+          if (track.id.isNotEmpty) parsedTracks.add(track);
+        }
+      }
+    }
+
+    final rawIds = (json['trackIds'] as List<dynamic>? ?? const [])
+        .map((e) => e.toString())
+        .where((id) => id.isNotEmpty)
+        .toList();
+    final effectiveIds = rawIds.isNotEmpty
+        ? rawIds
+        : parsedTracks.map((t) => t.id).toList();
+
     return Playlist(
       id: (json['id'] ?? '').toString(),
       name: (json['name'] ?? 'Untitled Playlist').toString(),
       description: (json['description'] ?? '').toString(),
       coverUrl: (json['coverUrl'] ?? '').toString(),
-      trackIds: (json['trackIds'] as List<dynamic>? ?? const [])
-          .map((e) => e.toString())
-          .toList(),
+      trackIds: effectiveIds,
+      tracks: parsedTracks,
       createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
       isSystem: json['isSystem'] == true,
     );

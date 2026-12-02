@@ -60,8 +60,16 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final bottomPad = 126.0 + keyboardInset;
 
-    return CustomScrollView(
-      scrollCacheExtent: const ScrollCacheExtent.pixels(300),
+    return RefreshIndicator(
+      color: RiVibeColors.accentBright,
+      backgroundColor: RiVibeColors.bgElevated,
+      onRefresh: () async {
+        ref.read(historyRevisionProvider.notifier).bump();
+        await ref.read(historyEntriesProvider.future);
+      },
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        scrollCacheExtent: const ScrollCacheExtent.pixels(300),
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
@@ -91,6 +99,7 @@ class _StatsScreenState extends ConsumerState<StatsScreen> {
         ),
         _StatsSliver(range: _statRange, bottomPad: bottomPad),
       ],
+      ),
     );
   }
 }

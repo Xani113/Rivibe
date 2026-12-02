@@ -8,6 +8,7 @@ import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../widgets/artwork_image.dart';
+import '../widgets/confirm_dialog.dart';
 
 enum _TimeGroup { today, yesterday, thisWeek, thisMonth, older }
 
@@ -105,8 +106,16 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
     final bottomPad = 126.0 + keyboardInset;
 
-    return CustomScrollView(
-      scrollCacheExtent: const ScrollCacheExtent.pixels(300),
+    return RefreshIndicator(
+      color: RiVibeColors.accentBright,
+      backgroundColor: RiVibeColors.bgElevated,
+      onRefresh: () async {
+        ref.read(historyRevisionProvider.notifier).bump();
+        await ref.read(historyEntriesProvider.future);
+      },
+      child: CustomScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        scrollCacheExtent: const ScrollCacheExtent.pixels(300),
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
@@ -178,6 +187,13 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                   IconButton(
                     tooltip: 'Clear history',
                     onPressed: () async {
+                      final confirmed = await showDeleteConfirmDialog(
+                        context,
+                        title: 'Clear listening history?',
+                        message: 'This will remove all listening history entries from this device.',
+                        confirmLabel: 'Clear All',
+                      );
+                      if (!confirmed) return;
                       await ref.read(historyStorageProvider).clear();
                       ref.read(historyRevisionProvider.notifier).bump();
                     },
@@ -199,6 +215,7 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
           bottomPad: bottomPad,
         ),
       ],
+      ),
     );
   }
 }
@@ -303,6 +320,13 @@ class _HistorySliver extends ConsumerWidget {
                   TrackMenuTarget(track: track),
                 ),
                 onDelete: () async {
+                  final confirmed = await showDeleteConfirmDialog(
+                    ctx,
+                    title: 'Remove from history?',
+                    message: 'Remove "${e.title}" from your listening history?',
+                    confirmLabel: 'Remove',
+                  );
+                  if (!confirmed) return;
                   await ref.read(historyStorageProvider).deleteEntry(e);
                   ref.read(historyRevisionProvider.notifier).bump();
                 },

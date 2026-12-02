@@ -160,7 +160,7 @@ class StorageService {
     try {
       await _prefs.setString(
         _keyTracks,
-        jsonEncode(tracks.take(200).map((t) => t.toJson()).toList()),
+        jsonEncode(tracks.take(1200).map((t) => t.toJson()).toList()),
       );
     } catch (_) {}
   }
@@ -226,7 +226,7 @@ class StorageService {
   }) {
     final savedTracks = loadSavedTracks()
         .where((t) => t.source != MusicProviderId.seed)
-        .take(200)
+        .take(1000)
         .map((t) => t.toJson())
         .toList();
 
