@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/dominant_color.dart';
 import '../core/format_utils.dart';
+import '../core/lyric_romanizer.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart';
 import '../state/library_provider.dart';
@@ -9,6 +10,8 @@ import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../state/settings_provider.dart';
 import 'artwork_image.dart';
+import 'jam_host_sheet.dart';
+import 'lyric_share_sheet.dart';
 import 'queue_list.dart';
 
 class NowPlayingSheet extends ConsumerStatefulWidget {
@@ -143,7 +146,12 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
           );
           final audioTuning = modalRef.watch(
             settingsProvider.select(
-              (s) => (speed: s.playbackSpeed, pitch: s.pitchSemitones),
+              (s) => (
+                speed: s.playbackSpeed,
+                pitch: s.pitchSemitones,
+                preset: s.activePreset,
+                pinnedPreset: s.trackAudioPresets[track.id],
+              ),
             ),
           );
           final settingsNotifier = modalRef.read(settingsProvider.notifier);
@@ -212,6 +220,68 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                       onChanged: playerNotifier.setInfiniteRadio,
                     ),
                     const Divider(color: RiVibeColors.borderSubtle),
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Row(
+                        children: [
+                          Icon(Icons.auto_fix_high_rounded, size: 15, color: RiVibeColors.accentBright),
+                          SizedBox(width: 6),
+                          Text(
+                            'AUDIO FX PRESET',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.0,
+                              color: RiVibeColors.textMuted,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: AudioEffectPreset.values.map((preset) {
+                        final effectivePreset = audioTuning.pinnedPreset ?? audioTuning.preset;
+                        final selected = effectivePreset == preset;
+                        return ChoiceChip(
+                          label: Text(preset.label, style: const TextStyle(fontSize: 11.5)),
+                          selected: selected,
+                          selectedColor: RiVibeColors.accent,
+                          onSelected: (_) {
+                            settingsNotifier.applyAudioPreset(preset);
+                            if (audioTuning.pinnedPreset != null) {
+                              settingsNotifier.setTrackAudioPreset(track.id, preset);
+                            }
+                          },
+                        );
+                      }).toList(growable: false),
+                    ),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                        onPressed: () {
+                          final isPinned = audioTuning.pinnedPreset != null;
+                          settingsNotifier.setTrackAudioPreset(
+                            track.id,
+                            isPinned ? null : audioTuning.preset,
+                          );
+                        },
+                        icon: Icon(
+                          audioTuning.pinnedPreset != null ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                          size: 15,
+                          color: RiVibeColors.accentBright,
+                        ),
+                        label: Text(
+                          audioTuning.pinnedPreset != null
+                              ? 'Pinned "${audioTuning.pinnedPreset!.label}" to this song'
+                              : 'Pin preset specifically for this song',
+                          style: const TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary),
+                        ),
+                      ),
+                    ),
                     const Padding(
                       padding: EdgeInsets.only(bottom: 8),
                       child: Row(
@@ -366,6 +436,16 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                       onTap: () {
                         Navigator.pop(ctx);
                         overlayNotifier.openArtistInfo(track.artist, track);
+                      },
+                    ),
+                    ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.group_add_rounded, color: RiVibeColors.accentBright),
+                      title: const Text('Host Shared Jam Queue', style: TextStyle(fontSize: 13)),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        showJamHostSheet(context);
                       },
                     ),
                   ],
@@ -550,7 +630,9 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                   children: [
                     // Ambient Synced Surface Backdrop Behind Artwork & Controls
                     Positioned.fill(
-                      child: DecoratedBox(
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 650),
+                        curve: Curves.easeOut,
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
                             begin: Alignment.topCenter,
@@ -558,7 +640,11 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                             stops: const [0.0, 0.34, 0.70, 1.0],
                             colors: [
                               tint.deepSurface,
-                              Color.lerp(tint.deepSurface, tint.glowColor, 0.16) ??
+                              Color.lerp(
+                                    tint.deepSurface,
+                                    tint.glowColor,
+                                    (playerSlice.isPlaying && dynamicTint) ? 0.28 : 0.14,
+                                  ) ??
                                   tint.deepSurface,
                               tint.deepSurface,
                               tint.deepSurface,
@@ -1483,7 +1569,7 @@ class _NowPlayingSeekSection extends ConsumerWidget {
   }
 }
 
-class _LyricsBody extends ConsumerWidget {
+class _LyricsBody extends ConsumerStatefulWidget {
   const _LyricsBody({
     super.key,
     required this.scrollController,
@@ -1492,12 +1578,21 @@ class _LyricsBody extends ConsumerWidget {
   final ScrollController scrollController;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_LyricsBody> createState() => _LyricsBodyState();
+}
+
+class _LyricsBodyState extends ConsumerState<_LyricsBody> {
+  bool _romanize = false;
+
+  @override
+  Widget build(BuildContext context) {
     final slice = ref.watch(
       playerProvider.select(
         (s) => (
           lyrics: s.lyrics,
           isLoading: s.isLoadingLyrics,
+          track: s.currentTrack,
+          accentColor: s.activeTint.accentColor,
         ),
       ),
     );
@@ -1552,7 +1647,47 @@ class _LyricsBody extends ConsumerWidget {
       );
     }
     final synced = lyrics?.syncedLines;
+    final plainText = lyrics?.lyrics;
+    final plainLines = (plainText ?? '')
+        .split('\n')
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList(growable: false);
+    final shareLines = (synced != null && synced.isNotEmpty)
+        ? synced.map((l) => l.text).toList(growable: false)
+        : plainLines;
+    final hasNonLatin = shareLines.any(LyricRomanizer.hasNonLatinScript);
     final fontScale = lyricsSettings.fontScale;
+
+    Widget buildHeaderBar(int defaultShareIdx) {
+      if (shareLines.isEmpty || slice.track == null) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
+        child: Row(
+          children: [
+            if (hasNonLatin)
+              FilterChip(
+                label: const Text('Romanize', style: TextStyle(fontSize: 11.5)),
+                selected: _romanize,
+                onSelected: (v) => setState(() => _romanize = v),
+              ),
+            const Spacer(),
+            ActionChip(
+              avatar: const Icon(Icons.ios_share_rounded, size: 15),
+              label: const Text('Share Card', style: TextStyle(fontSize: 11.5)),
+              onPressed: () => showLyricShareSheet(
+                context,
+                track: slice.track!,
+                lines: shareLines,
+                initialIndex: defaultShareIdx,
+                accentColor: slice.accentColor,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     if (synced != null && synced.isNotEmpty) {
       final isOpen = ref.watch(
         overlayProvider.select((s) => s.nowPlayingOpen && s.nowPlayingExpanded),
@@ -1569,47 +1704,139 @@ class _LyricsBody extends ConsumerWidget {
           break;
         }
       }
-      return ListView.builder(
-        controller: scrollController,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        itemCount: synced.length,
-        itemBuilder: (_, idx) {
-          final line = synced[idx];
-          final active = idx == activeIdx;
-          return InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => onSeek(line.timeSec),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: active ? RiVibeColors.accent.withValues(alpha: 0.16) : Colors.transparent,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                line.text,
-                style: TextStyle(
-                  fontSize: (active ? 16.0 : 14.0) * fontScale,
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                  color: active ? const Color(0xFFC4B5FD) : const Color(0x85F4F5F7),
-                ),
-              ),
+      return Column(
+        children: [
+          buildHeaderBar(activeIdx >= 0 ? activeIdx : 0),
+          Expanded(
+            child: ListView.builder(
+              controller: widget.scrollController,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              itemCount: synced.length,
+              itemBuilder: (_, idx) {
+                final line = synced[idx];
+                final active = idx == activeIdx;
+                final showRoman = _romanize && LyricRomanizer.hasNonLatinScript(line.text);
+                return InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: () => onSeek(line.timeSec),
+                  onLongPress: slice.track == null
+                      ? null
+                      : () => showLyricShareSheet(
+                            context,
+                            track: slice.track!,
+                            lines: shareLines,
+                            initialIndex: idx,
+                            accentColor: slice.accentColor,
+                          ),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: active ? RiVibeColors.accent.withValues(alpha: 0.16) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          line.text,
+                          style: TextStyle(
+                            fontSize: (active ? 16.0 : 14.0) * fontScale,
+                            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                            color: active ? const Color(0xFFC4B5FD) : const Color(0x85F4F5F7),
+                          ),
+                        ),
+                        if (showRoman)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              LyricRomanizer.romanize(line.text),
+                              style: TextStyle(
+                                fontSize: 11.5 * fontScale,
+                                fontStyle: FontStyle.italic,
+                                color: active
+                                    ? const Color(0xD8E2D9FD)
+                                    : const Color(0x6AF4F5F7),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              },
             ),
-          );
-        },
+          ),
+        ],
       );
     }
 
-    return ListView(
-      controller: scrollController,
-      padding: const EdgeInsets.all(20),
+    if (plainLines.isEmpty) {
+      return ListView(
+        controller: widget.scrollController,
+        padding: const EdgeInsets.all(20),
+        children: [
+          Text(
+            plainText ?? 'Lyrics are not available for this track right now.',
+            style: TextStyle(
+              fontSize: 14.0 * fontScale,
+              height: 1.65,
+              color: const Color(0xD6F4F5F7),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Column(
       children: [
-        Text(
-          lyrics?.lyrics ?? 'Lyrics are not available for this track right now.',
-          style: TextStyle(
-            fontSize: 14.0 * fontScale,
-            height: 1.65,
-            color: const Color(0xD6F4F5F7),
+        buildHeaderBar(0),
+        Expanded(
+          child: ListView.builder(
+            controller: widget.scrollController,
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+            itemCount: plainLines.length,
+            itemBuilder: (_, idx) {
+              final line = plainLines[idx];
+              final showRoman = _romanize && LyricRomanizer.hasNonLatinScript(line);
+              return InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onLongPress: slice.track == null
+                    ? null
+                    : () => showLyricShareSheet(
+                          context,
+                          track: slice.track!,
+                          lines: shareLines,
+                          initialIndex: idx,
+                          accentColor: slice.accentColor,
+                        ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        line,
+                        style: TextStyle(
+                          fontSize: 14.0 * fontScale,
+                          height: 1.55,
+                          color: const Color(0xD6F4F5F7),
+                        ),
+                      ),
+                      if (showRoman)
+                        Text(
+                          LyricRomanizer.romanize(line),
+                          style: TextStyle(
+                            fontSize: 11.5 * fontScale,
+                            fontStyle: FontStyle.italic,
+                            color: const Color(0x8AF4F5F7),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ),
       ],

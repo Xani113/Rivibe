@@ -495,6 +495,71 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onChanged: (v) => settingsNotifier.setPitchSemitones(v.round()),
             ),
             const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SwitchSettingRow(
+              title: 'Smart Tempo Crossfade',
+              subtitle: 'Adjust overlap duration dynamically from track tempo & energy',
+              value: settings.smartCrossfade,
+              onChanged: settingsNotifier.setSmartCrossfade,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SliderSettingRow(
+              title: 'Hardware Bass Boost',
+              subtitle: 'Attached directly to active Android AudioSession',
+              valueText: '${(settings.bassBoostStrength / 10).round()}%',
+              min: 0,
+              max: 1000,
+              divisions: 20,
+              value: settings.bassBoostStrength.toDouble(),
+              trailingResetLabel: settings.bassBoostStrength > 0 ? 'Off' : null,
+              onReset: () => settingsNotifier.setBassBoostStrength(0),
+              onChanged: (v) => settingsNotifier.setBassBoostStrength(v.round()),
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SwitchSettingRow(
+              title: 'Per-Device Audio Profiles',
+              subtitle: 'Auto-switch saved FX for Bluetooth, Wired & Speaker (${ref.watch(playerProvider.select((s) => s.activeAudioRoute.label))} active)',
+              value: settings.autoSwitchDeviceProfile,
+              onChanged: settingsNotifier.setAutoSwitchDeviceProfile,
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: AudioOutputRoute.values.map((route) {
+                    final saved = settings.deviceProfiles.containsKey(route.name);
+                    return ActionChip(
+                      label: Text(
+                        saved ? 'Save to ${route.label} ✓' : 'Save current for ${route.label}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      backgroundColor: saved
+                          ? RiVibeColors.accent.withValues(alpha: 0.2)
+                          : RiVibeColors.bgElevated,
+                      side: BorderSide(
+                        color: saved ? RiVibeColors.accentBright : RiVibeColors.borderSubtle,
+                      ),
+                      onPressed: () {
+                        settingsNotifier.saveDeviceProfile(
+                          route,
+                          DeviceAudioProfile(
+                            preset: settings.activePreset,
+                            crossfadeSec: settings.crossfadeSec,
+                            loudnessNormalization: settings.loudnessNormalization,
+                            bassBoostStrength: settings.bassBoostStrength,
+                            reverbPreset: settings.reverbPreset,
+                          ),
+                        );
+                        playerNotifier.showToast('Saved current FX to ${route.label} profile');
+                      },
+                    );
+                  }).toList(growable: false),
+                ),
+              ),
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
             ListTile(
               dense: true,
               contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
@@ -546,6 +611,34 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               value: settings.hideExplicit,
               onChanged: settingsNotifier.setHideExplicit,
             ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SwitchSettingRow(
+              title: 'Studio Audio Enforcer',
+              subtitle: 'Filter out 8D, slowed, live & reaction uploads in Radio & Home',
+              value: settings.studioAudioOnly,
+              onChanged: settingsNotifier.setStudioAudioOnly,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SliderSettingRow(
+              title: 'Autoplay Energy Drift',
+              subtitle: settings.autoplayEnergyBias < -0.15
+                  ? 'Drifting calmer / chill'
+                  : settings.autoplayEnergyBias > 0.15
+                      ? 'Drifting higher energy'
+                      : 'Faithful to active seed',
+              valueText: settings.autoplayEnergyBias == 0
+                  ? 'Seed'
+                  : '${settings.autoplayEnergyBias > 0 ? '+' : ''}${settings.autoplayEnergyBias.toStringAsFixed(1)}',
+              min: -1.0,
+              max: 1.0,
+              divisions: 10,
+              value: settings.autoplayEnergyBias,
+              trailingResetLabel: settings.autoplayEnergyBias.abs() > 0.05 ? 'Reset' : null,
+              onReset: () => settingsNotifier.setAutoplayEnergyBias(0.0),
+              onChanged: settingsNotifier.setAutoplayEnergyBias,
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _BlockedRulesTile(),
           ],
         ),
         const SizedBox(height: 18),
@@ -1062,6 +1155,224 @@ class _SliderSettingRow extends StatelessWidget {
               onChanged: onChanged,
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BlockedRulesTile extends ConsumerWidget {
+  const _BlockedRulesTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final taste = ref.watch(libraryProvider.select((s) => s.tasteProfile));
+    final artistCount = taste.blockedArtists.length;
+    final kwCount = taste.blockedKeywords.length;
+    final total = artistCount + kwCount;
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: RiVibeColors.bgElevated,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+        ),
+        builder: (_) => const _BlockedRulesSheet(),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Blocked Artists & Keywords',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    total == 0
+                        ? 'Filter out specific artists or title keywords from Home & Radio'
+                        : '$artistCount artist${artistCount == 1 ? '' : 's'} • $kwCount keyword${kwCount == 1 ? '' : 's'} hidden',
+                    style: const TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            if (total > 0) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: RiVibeColors.accent.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  '$total',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: RiVibeColors.accentBright,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+            ],
+            const Icon(Icons.chevron_right_rounded, color: RiVibeColors.textMuted),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BlockedRulesSheet extends ConsumerStatefulWidget {
+  const _BlockedRulesSheet();
+
+  @override
+  ConsumerState<_BlockedRulesSheet> createState() => _BlockedRulesSheetState();
+}
+
+class _BlockedRulesSheetState extends ConsumerState<_BlockedRulesSheet> {
+  final TextEditingController _keywordCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _keywordCtrl.dispose();
+    super.dispose();
+  }
+
+  void _addKeyword([String? preset]) {
+    final text = (preset ?? _keywordCtrl.text).trim();
+    if (text.isEmpty) return;
+    ref.read(libraryProvider.notifier).addBlockedKeyword(text);
+    if (preset == null) _keywordCtrl.clear();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final taste = ref.watch(libraryProvider.select((s) => s.tasteProfile));
+    final libNotifier = ref.read(libraryProvider.notifier);
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(18, 16, 18, bottomInset + 22),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Blocked Artists & Keywords',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close_rounded, size: 20),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _keywordCtrl,
+                  style: const TextStyle(fontSize: 13.5),
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _addKeyword(),
+                  decoration: InputDecoration(
+                    hintText: 'Add keyword to hide (e.g. Slowed, 8D, Remix)',
+                    isDense: true,
+                    filled: true,
+                    fillColor: RiVibeColors.bgElevated,
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: RiVibeColors.accent),
+                onPressed: _addKeyword,
+                child: const Text('Add'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final preset in const ['Slowed', '8D Audio', 'Cover', 'Sped Up', 'Remix'])
+                ActionChip(
+                  label: Text('+ $preset', style: const TextStyle(fontSize: 11.5)),
+                  onPressed: () => _addKeyword(preset),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (taste.blockedArtists.isNotEmpty) ...[
+            const Text(
+              'BLOCKED ARTISTS',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.9,
+                color: RiVibeColors.textMuted,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final artist in taste.blockedArtists)
+                  InputChip(
+                    label: Text(artist, style: const TextStyle(fontSize: 12)),
+                    onDeleted: () => libNotifier.unblockArtist(artist),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (taste.blockedKeywords.isNotEmpty) ...[
+            const Text(
+              'BLOCKED KEYWORDS',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.9,
+                color: RiVibeColors.textMuted,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final kw in taste.blockedKeywords)
+                  InputChip(
+                    label: Text(kw, style: const TextStyle(fontSize: 12)),
+                    onDeleted: () => libNotifier.removeBlockedKeyword(kw),
+                  ),
+              ],
+            ),
+          ] else if (taste.blockedArtists.isEmpty) ...[
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                'No artists or keywords blocked yet. You can also choose "Never Suggest Artist" from any song menu.',
+                style: TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
+              ),
+            ),
+          ],
         ],
       ),
     );

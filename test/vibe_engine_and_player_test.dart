@@ -6,14 +6,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:rivibe/core/format_utils.dart';
+import 'package:rivibe/core/lyric_romanizer.dart';
 import 'package:rivibe/engine/vibe_engine.dart';
 import 'package:rivibe/models/music_models.dart';
 import 'package:rivibe/services/account_db.dart';
 import 'package:rivibe/services/app_update_service.dart';
 import 'package:rivibe/services/auth_sync_service.dart';
 import 'package:rivibe/services/history_storage.dart';
+import 'package:rivibe/services/jam_service.dart';
+import 'package:rivibe/services/local_track_matcher.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
+import 'package:rivibe/services/playlist_importer.dart';
 import 'package:rivibe/services/seed_catalog.dart';
 import 'package:rivibe/services/semantic_search_engine.dart';
 import 'package:rivibe/services/storage_service.dart';
@@ -29,6 +33,7 @@ class _UnitFakeBridge implements NativeAudioBridge {
       StreamController<NativeAudioEvent>.broadcast();
 
   final List<double> seekPositions = [];
+  final List<Track> playedTracks = [];
   int pauseCount = 0;
   int resumeCount = 0;
   RepeatMode? lastRepeatMode;
@@ -62,6 +67,7 @@ class _UnitFakeBridge implements NativeAudioBridge {
 
   @override
   Future<NativePlaybackSnapshot?> playTrack(Track track) async {
+    playedTracks.add(track);
     return NativePlaybackSnapshot(
       trackId: track.id,
       isPlaying: true,
@@ -116,6 +122,8 @@ class _UnitFakeBridge implements NativeAudioBridge {
     required double playbackSpeed,
     required double pitch,
     required String contentCountry,
+    int bassBoostStrength = 0,
+    int reverbPreset = 0,
   }) async {
     engineConfigs.add({
       'crossfadeSec': crossfadeSec,
@@ -126,8 +134,15 @@ class _UnitFakeBridge implements NativeAudioBridge {
       'playbackSpeed': playbackSpeed,
       'pitch': pitch,
       'contentCountry': contentCountry,
+      'bassBoostStrength': bassBoostStrength,
+      'reverbPreset': reverbPreset,
     });
   }
+
+  AudioOutputRoute currentAudioRoute = AudioOutputRoute.speaker;
+
+  @override
+  Future<AudioOutputRoute> getAudioRoute() async => currentAudioRoute;
 
   @override
   Future<bool> openSystemEqualizer() async {
@@ -279,6 +294,15 @@ class _UnitFakeBridge implements NativeAudioBridge {
 
   @override
   Future<String> downloadAndInstallApk(String downloadUrl) async => 'installer_launched';
+
+  final List<({String filePath, String text})> sharedImages = [];
+  bool shareImageResult = true;
+
+  @override
+  Future<bool> shareImageFile({required String filePath, String text = ''}) async {
+    sharedImages.add((filePath: filePath, text: text));
+    return shareImageResult;
+  }
 }
 
 class _UnitFakeApi extends MusicApiService {
@@ -1936,6 +1960,380 @@ void main() {
         expect(upcomingIds.indexOf('auto-indie-1'), lessThan(upcomingIds.indexOf('auto-edm-2')));
       }
       expect(afterSkipState.queue.any((t) => t.id == 'explicit-1'), isTrue);
+    });
+
+    test('Phase 1: Audio presets, Bluetooth route switching, and track intro/outro trim auto-advance',
+        () async {
+      final phase1Bridge = _UnitFakeBridge();
+      addTearDown(phase1Bridge.controller.close);
+      final api = _UnitFakeApi(phase1Bridge);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final pContainer = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(phase1Bridge),
+          musicApiServiceProvider.overrideWithValue(api),
+        ],
+      );
+      addTearDown(pContainer.dispose);
+
+      final settingsNotifier = pContainer.read(settingsProvider.notifier);
+      settingsNotifier.saveDeviceProfile(
+        AudioOutputRoute.bluetooth,
+        const DeviceAudioProfile(
+          preset: AudioEffectPreset.slowedReverb,
+          crossfadeSec: 6,
+          loudnessNormalization: true,
+          bassBoostStrength: 420,
+          reverbPreset: 4,
+        ),
+      );
+
+      final t1 = _makeTrack('trim-1', title: 'Skit Track', artist: 'Artist One', durationSec: 180);
+      final t2 = _makeTrack('trim-2', title: 'Next Cut', artist: 'Artist One', durationSec: 180);
+      settingsNotifier.setTrackTrim('trim-1', const TrackTrimRange(startSec: 12.0, endSec: 60.0));
+
+      final player = pContainer.read(playerProvider.notifier);
+      await player.playTrack(t1, contextTracks: [t1, t2]);
+
+      // Start trim should have seeked immediately to 12.0s
+      expect(phase1Bridge.seekPositions, contains(12.0));
+
+      // Emitting Bluetooth route change switches native engine profile automatically
+      phase1Bridge.controller.add(const AudioRouteChangedEvent(AudioOutputRoute.bluetooth));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(pContainer.read(playerProvider).activeAudioRoute, AudioOutputRoute.bluetooth);
+      expect(phase1Bridge.engineConfigs.last['bassBoostStrength'], 420);
+      expect(phase1Bridge.engineConfigs.last['reverbPreset'], 4);
+      expect(phase1Bridge.engineConfigs.last['playbackSpeed'], closeTo(0.85, 0.01));
+
+      // Hitting trim.endSec triggers automatic advance to trim-2
+      phase1Bridge.controller.add(
+        PlaybackStateEvent(
+          const NativePlaybackSnapshot(
+            trackId: 'trim-1',
+            isPlaying: true,
+            currentTime: 61.0,
+            duration: 180.0,
+            isBuffering: false,
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(pContainer.read(playerProvider).currentTrack?.id, 'trim-2');
+    });
+
+    test('Phase 2: Blocklist filtering, Studio Audio Enforcer, energy drift, and match explanations',
+        () async {
+      const studioTrack = Track(
+        id: 'p2-studio',
+        title: 'Midnight Echoes',
+        artist: 'Prateek Kuhad',
+        album: 'Studio Album',
+        artworkUrl: '',
+        audioUrl: 'https://example.invalid/studio.mp3',
+        streamType: StreamType.full,
+        durationSec: 210,
+        genres: ['Indie'],
+        moods: ['chill'],
+        source: MusicProviderId.audius,
+      );
+      const energeticStudioTrack = Track(
+        id: 'p2-energy',
+        title: 'Electric Pulse',
+        artist: 'The Weeknd',
+        album: 'After Hours',
+        artworkUrl: '',
+        audioUrl: 'https://example.invalid/energy.mp3',
+        streamType: StreamType.full,
+        durationSec: 200,
+        genres: ['EDM', 'Dance'],
+        moods: ['workout'],
+        source: MusicProviderId.audius,
+      );
+      const fanUploadTrack = Track(
+        id: 'p2-slowed',
+        title: 'Midnight Echoes (Slowed + Reverb 8D Cover)',
+        artist: 'Bedroom Flipz',
+        album: 'Reuploads',
+        artworkUrl: '',
+        audioUrl: 'https://example.invalid/slowed.mp3',
+        streamType: StreamType.full,
+        durationSec: 245,
+        genres: ['Indie'],
+        moods: ['chill'],
+        source: MusicProviderId.audius,
+      );
+
+      expect(isStudioAudioTrack(studioTrack), isTrue);
+      expect(isStudioAudioTrack(fanUploadTrack), isFalse);
+
+      const blockedTaste = TasteProfile(
+        blockedArtists: ['Bedroom Flipz'],
+        blockedKeywords: ['slowed'],
+      );
+      expect(isTrackBlocked(fanUploadTrack, blockedTaste), isTrue);
+      expect(isTrackBlocked(studioTrack, blockedTaste), isFalse);
+
+      // Studio-only rankRecommendations filters out fan uploads
+      final studioOnlyRanked = rankRecommendations(
+        [fanUploadTrack, studioTrack, energeticStudioTrack],
+        const TasteProfile(),
+        studioAudioOnly: true,
+        limit: 10,
+      );
+      expect(studioOnlyRanked.map((s) => s.track.id), isNot(contains('p2-slowed')));
+
+      // Positive energy bias promotes energeticStudioTrack over calm studioTrack
+      final highEnergyRanked = rankRecommendations(
+        [studioTrack, energeticStudioTrack],
+        const TasteProfile(),
+        energyBias: 0.9,
+        limit: 10,
+      );
+      expect(highEnergyRanked.first.track.id, 'p2-energy');
+
+      final reasons = explainTrackMatch(
+        studioTrack,
+        const TasteProfile(
+          genreWeights: {'indie': 4.0},
+          artistWeights: {'prateek kuhad': 4.0},
+        ),
+        seedTrack: const Track(
+          id: 'p2-seed',
+          title: 'Kasoor',
+          artist: 'Prateek Kuhad',
+          album: 'Kasoor',
+          artworkUrl: '',
+          audioUrl: 'https://example.invalid/seed.mp3',
+          streamType: StreamType.full,
+          durationSec: 198,
+          genres: ['Indie'],
+          moods: ['chill'],
+          source: MusicProviderId.audius,
+        ),
+      );
+      expect(reasons, isNotEmpty);
+
+      // LibraryNotifier blockArtist / addBlockedKeyword persist & prune home tracks
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final p2Bridge = _UnitFakeBridge();
+      addTearDown(p2Bridge.controller.close);
+      final p2Container = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(p2Bridge),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(p2Bridge)),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+        ],
+      );
+      addTearDown(p2Container.dispose);
+
+      final libNotifier = p2Container.read(libraryProvider.notifier);
+      libNotifier.registerTracks([studioTrack, fanUploadTrack, energeticStudioTrack]);
+      libNotifier.blockArtist('The Weeknd');
+      libNotifier.addBlockedKeyword('8D Cover');
+      final tasteAfter = p2Container.read(libraryProvider).tasteProfile;
+      expect(tasteAfter.blockedArtists, contains('The Weeknd'));
+      expect(tasteAfter.blockedKeywords, contains('8D Cover'));
+      expect(
+        p2Container.read(libraryProvider).homeTracks.any((t) => t.id == 'p2-energy'),
+        isFalse,
+      );
+    });
+
+    test('Phase 3: LyricRomanizer transliterates Devanagari, Gurmukhi, Hangul & Kana', () {
+      expect(LyricRomanizer.hasNonLatinScript('Hello World'), isFalse);
+      expect(LyricRomanizer.hasNonLatinScript('दिल की बात'), isTrue);
+
+      final hindi = LyricRomanizer.romanize('दिल की बात');
+      expect(hindi.toLowerCase(), contains('dil'));
+      expect(hindi.toLowerCase(), contains('baat'));
+
+      final punjabi = LyricRomanizer.romanize('ਸਤ ਸ੍ਰੀ ਅਕਾਲ');
+      expect(punjabi.toLowerCase(), contains('sat'));
+
+      final korean = LyricRomanizer.romanize('사랑해');
+      expect(korean.toLowerCase(), contains('saranghae'));
+
+      final japanese = LyricRomanizer.romanize('さくら きょう');
+      expect(japanese.toLowerCase(), contains('sakura'));
+      expect(japanese.toLowerCase(), contains('kyou'));
+    });
+
+    test('Phase 4: LocalTrackMatcher prefers local copy & PlaylistImporter parses URL/text',
+        () async {
+      const online = Track(
+        id: 'audius-abc1234',
+        title: 'Kesariya (Official Video)',
+        artist: 'Arijit Singh, Pritam',
+        album: 'Brahmastra',
+        artworkUrl: '',
+        audioUrl: 'https://example.invalid/kesariya.mp3',
+        streamType: StreamType.full,
+        durationSec: 268,
+        genres: ['Bollywood'],
+        moods: ['chill'],
+        source: MusicProviderId.audius,
+      );
+      const localFlac = Track(
+        id: 'local-99',
+        title: 'Kesariya',
+        artist: 'Arijit Singh',
+        album: 'Local Library',
+        artworkUrl: '',
+        audioUrl: 'file:///storage/emulated/0/Music/kesariya.flac',
+        streamType: StreamType.full,
+        durationSec: 266,
+        genres: ['Local'],
+        moods: ['all'],
+        source: MusicProviderId.local,
+      );
+
+      final matched = LocalTrackMatcher.findBestLocalMatch(online, [localFlac]);
+      expect(matched?.id, 'local-99');
+
+      expect(
+        PlaylistImporter.extractYouTubePlaylistId(
+          'https://music.youtube.com/playlist?list=PL1234567890ABCD',
+        ),
+        'PL1234567890ABCD',
+      );
+      final parsed = PlaylistImporter.parseTracklistLines(
+        '1. Kesariya - Arijit Singh\n- Blinding Lights — The Weeknd\n1. Kesariya - Arijit Singh\n',
+      );
+      expect(parsed, ['Kesariya Arijit Singh', 'Blinding Lights The Weeknd']);
+
+      final p4Bridge = _UnitFakeBridge();
+      addTearDown(p4Bridge.controller.close);
+      p4Bridge.localPermission = true;
+      p4Bridge.scannedLocalTracks = [localFlac];
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final p4Container = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(p4Bridge),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(p4Bridge)),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+        ],
+      );
+      addTearDown(p4Container.dispose);
+      await Future<void>.delayed(Duration.zero);
+
+      await p4Container.read(libraryProvider.notifier).refreshLocalMusic();
+      await p4Container.read(playerProvider.notifier).playTrack(online, contextTracks: [online]);
+      expect(p4Bridge.playedTracks.last.source, MusicProviderId.local);
+      expect(p4Bridge.playedTracks.last.id, 'local-99');
+
+      final imported = await PlaylistImporter.importFromInput(
+        'Shaayar - Seedhe Maut\nBlinding Lights - The Weeknd',
+        customName: 'Roadtrip Import',
+        api: _UnitFakeApi(p4Bridge),
+      );
+      expect(imported.suggestedTitle, 'Roadtrip Import');
+      expect(imported.tracks, isNotEmpty);
+    });
+
+    test('Phase 5: JamNotifier starts host session, ingests guest requests & syncs host queue',
+        () async {
+      final p5Bridge = _UnitFakeBridge();
+      addTearDown(p5Bridge.controller.close);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = StorageService(prefs);
+      await storage.saveApiVault(const ApiVault(backendUrl: 'https://jam.rivibe.test'));
+
+      var patchCalled = false;
+      var deleteCalled = false;
+      final mockClient = MockClient((req) async {
+        if (req.method == 'POST' && req.url.path == '/api/jam') {
+          return http.Response(
+            jsonEncode({
+              'code': 'RV7K2P',
+              'hostSecret': 'secret-host-12345',
+              'sharePath': '/jam/RV7K2P',
+            }),
+            201,
+          );
+        }
+        if (req.method == 'GET' && req.url.path == '/api/jam/RV7K2P') {
+          return http.Response(
+            jsonEncode({
+              'session': {
+                'code': 'RV7K2P',
+                'hostName': 'Manik',
+                'currentTrack': null,
+                'queue': [],
+                'contributions': [
+                  {
+                    'id': 'contrib-1',
+                    'guestName': 'Kabir',
+                    'addedAt': 1700000000000,
+                    'track': {
+                      'id': 'jam-guest-1',
+                      'title': 'Midnight City',
+                      'artist': 'M83',
+                      'album': 'Hurry Up',
+                      'artworkUrl': '',
+                      'audioUrl': null,
+                      'streamType': 'none',
+                      'durationSec': 243,
+                      'genres': ['Synthpop'],
+                      'moods': ['late-night'],
+                      'source': 'seed',
+                    },
+                  }
+                ],
+                'updatedAt': 1700000000000,
+              }
+            }),
+            200,
+          );
+        }
+        if (req.method == 'PATCH' && req.url.path == '/api/jam/RV7K2P') {
+          patchCalled = true;
+          final body = jsonDecode(req.body) as Map<String, dynamic>;
+          expect(body['consumedContributionIds'], ['contrib-1']);
+          return http.Response(jsonEncode({'session': {'code': 'RV7K2P'}}), 200);
+        }
+        if (req.method == 'DELETE' && req.url.path == '/api/jam/RV7K2P') {
+          deleteCalled = true;
+          return http.Response(jsonEncode({'ok': true}), 200);
+        }
+        return http.Response('Not found', 404);
+      });
+
+      final p5Container = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(storage),
+          nativeAudioBridgeProvider.overrideWithValue(p5Bridge),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(p5Bridge)),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+          jamServiceProvider.overrideWithValue(JamService(client: mockClient)),
+        ],
+      );
+      addTearDown(p5Container.dispose);
+      await Future<void>.delayed(Duration.zero);
+
+      final jam = p5Container.read(jamProvider.notifier);
+      final started = await jam.startJam(hostName: 'Manik');
+      expect(started, isTrue);
+      expect(p5Container.read(jamProvider).code, 'RV7K2P');
+
+      await jam.syncNow();
+      expect(patchCalled, isTrue);
+      expect(p5Container.read(jamProvider).guestTracksAdded, 1);
+      expect(
+        p5Container.read(playerProvider).queue.any((t) => t.id == 'jam-guest-1'),
+        isTrue,
+      );
+
+      await jam.endJam();
+      expect(deleteCalled, isTrue);
+      expect(p5Container.read(jamProvider).isActive, isFalse);
     });
   });
 }

@@ -14,6 +14,8 @@ public final class AudioQualityConfig {
     public static final int BITRATE_LOW = 70_000;
     public static final int MAX_CROSSFADE_SEC = 12;
     public static final int MAX_LOUDNESS_GAIN_MB = 600;
+    public static final int MAX_BASS_BOOST_STRENGTH = 1000;
+    public static final int MAX_REVERB_PRESET = 6;
 
     private AudioQualityConfig() {}
 
@@ -96,6 +98,14 @@ public final class AudioQualityConfig {
         return Math.max(0, Math.min(MAX_LOUDNESS_GAIN_MB, mb));
     }
 
+    public static int clampBassBoostStrength(int strength) {
+        return Math.max(0, Math.min(MAX_BASS_BOOST_STRENGTH, strength));
+    }
+
+    public static int clampReverbPreset(int preset) {
+        return Math.max(0, Math.min(MAX_REVERB_PRESET, preset));
+    }
+
     public static final class AudioEngineConfig {
         public final int crossfadeSec;
         public final boolean gapless;
@@ -105,6 +115,8 @@ public final class AudioQualityConfig {
         public final float playbackSpeed;
         public final float pitchRatio;
         public final String contentCountry;
+        public final int bassBoostStrength;
+        public final int reverbPreset;
 
         public AudioEngineConfig(
                 int crossfadeSec,
@@ -116,6 +128,32 @@ public final class AudioQualityConfig {
                 float pitchRatio,
                 String contentCountry
         ) {
+            this(
+                    crossfadeSec,
+                    gapless,
+                    skipSilence,
+                    loudnessNormalization,
+                    audioQuality,
+                    playbackSpeed,
+                    pitchRatio,
+                    contentCountry,
+                    0,
+                    0
+            );
+        }
+
+        public AudioEngineConfig(
+                int crossfadeSec,
+                boolean gapless,
+                boolean skipSilence,
+                boolean loudnessNormalization,
+                String audioQuality,
+                float playbackSpeed,
+                float pitchRatio,
+                String contentCountry,
+                int bassBoostStrength,
+                int reverbPreset
+        ) {
             this.crossfadeSec = clampCrossfadeSec(crossfadeSec);
             this.gapless = gapless;
             this.skipSilence = skipSilence;
@@ -124,10 +162,12 @@ public final class AudioQualityConfig {
             this.playbackSpeed = clampSpeed(playbackSpeed);
             this.pitchRatio = clampPitchRatio(pitchRatio);
             this.contentCountry = normalizeStoredCountry(contentCountry);
+            this.bassBoostStrength = clampBassBoostStrength(bassBoostStrength);
+            this.reverbPreset = clampReverbPreset(reverbPreset);
         }
 
         public static AudioEngineConfig defaults() {
-            return new AudioEngineConfig(0, true, false, false, "AUTO", 1.0f, 1.0f, "");
+            return new AudioEngineConfig(0, true, false, false, "AUTO", 1.0f, 1.0f, "", 0, 0);
         }
 
         @Override
@@ -141,6 +181,8 @@ public final class AudioQualityConfig {
                     && loudnessNormalization == that.loudnessNormalization
                     && Float.compare(that.playbackSpeed, playbackSpeed) == 0
                     && Float.compare(that.pitchRatio, pitchRatio) == 0
+                    && bassBoostStrength == that.bassBoostStrength
+                    && reverbPreset == that.reverbPreset
                     && Objects.equals(audioQuality, that.audioQuality)
                     && Objects.equals(contentCountry, that.contentCountry);
         }
@@ -155,7 +197,9 @@ public final class AudioQualityConfig {
                     audioQuality,
                     playbackSpeed,
                     pitchRatio,
-                    contentCountry
+                    contentCountry,
+                    bassBoostStrength,
+                    reverbPreset
             );
         }
     }

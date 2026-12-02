@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { CloudPlaylist, CloudTasteSnapshot, CloudTrack, UserPublic } from './types';
 import type { IndexedPlaylist, IndexedTrack, InvertedPosting } from './search/schema';
@@ -116,6 +116,16 @@ export function createDb(dbPath?: string): DatabaseSync {
       history_ids_json TEXT NOT NULL,
       explicit_queue_ids_json TEXT NOT NULL,
       recommended_ids_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS jam_sessions (
+      code TEXT PRIMARY KEY,
+      host_name TEXT NOT NULL,
+      host_secret TEXT NOT NULL,
+      current_track_json TEXT,
+      queue_json TEXT NOT NULL,
+      contributions_json TEXT NOT NULL DEFAULT '[]',
       updated_at INTEGER NOT NULL
     );
 
@@ -607,4 +617,232 @@ export function loadAutoplaySession(db: DatabaseSync, sessionId: string): Autopl
   } catch {
     return null;
   }
+}
+
+export interface JamContribution {
+  id: string;
+  guestName: string;
+  track: CloudTrack;
+  addedAt: number;
+}
+
+export interface JamSessionPublic {
+  code: string;
+  hostName: string;
+  currentTrack: CloudTrack | null;
+  queue: CloudTrack[];
+  contributions: JamContribution[];
+  updatedAt: number;
+}
+
+export interface JamSessionCreated {
+  code: string;
+  hostSecret: string;
+  session: JamSessionPublic;
+}
+
+const JAM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function generateJamCode(): string {
+  let code = '';
+  for (let i = 0; i < 6; i++) {
+    code += JAM_CODE_ALPHABET[randomInt(0, JAM_CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+function secretsMatch(expected: string, candidate: string): boolean {
+  const a = Buffer.from(expected, 'utf8');
+  const b = Buffer.from(candidate, 'utf8');
+  if (a.length === 0 || a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+function mapJamRow(row: Record<string, unknown>): JamSessionPublic | null {
+  try {
+    const currentTrack = row.current_track_json
+      ? (JSON.parse(String(row.current_track_json)) as CloudTrack)
+      : null;
+    const queue = JSON.parse(String(row.queue_json ?? '[]')) as CloudTrack[];
+    const contributions = JSON.parse(String(row.contributions_json ?? '[]')) as JamContribution[];
+    return {
+      code: String(row.code),
+      hostName: String(row.host_name),
+      currentTrack,
+      queue,
+      contributions,
+      updatedAt: Number(row.updated_at ?? Date.now()),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function createJamSession(
+  db: DatabaseSync,
+  input: {
+    hostName: string;
+    currentTrack: CloudTrack | null;
+    queue: CloudTrack[];
+  },
+): JamSessionCreated {
+  let code = generateJamCode();
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const existing = db.prepare('SELECT 1 FROM jam_sessions WHERE code = ?').get(code);
+    if (!existing) break;
+    code = generateJamCode();
+  }
+
+  const hostSecret = randomUUID();
+  const updatedAt = Date.now();
+  const hostName = input.hostName.trim().slice(0, 60) || 'RiVibe Host';
+  const trimmedQueue = input.queue.slice(0, 80);
+
+  db.prepare(`
+    INSERT INTO jam_sessions (code, host_name, host_secret, current_track_json, queue_json, contributions_json, updated_at)
+    VALUES (?, ?, ?, ?, ?, '[]', ?)
+  `).run(
+    code,
+    hostName,
+    hostSecret,
+    input.currentTrack ? JSON.stringify(input.currentTrack) : null,
+    JSON.stringify(trimmedQueue),
+    updatedAt,
+  );
+
+  return {
+    code,
+    hostSecret,
+    session: {
+      code,
+      hostName,
+      currentTrack: input.currentTrack,
+      queue: trimmedQueue,
+      contributions: [],
+      updatedAt,
+    },
+  };
+}
+
+export function getJamSession(db: DatabaseSync, code: string): JamSessionPublic | null {
+  const normalized = code.trim().toUpperCase();
+  if (!normalized) return null;
+  const row = db
+    .prepare(
+      `SELECT code, host_name, current_track_json, queue_json, contributions_json, updated_at
+       FROM jam_sessions WHERE code = ?`,
+    )
+    .get(normalized) as Record<string, unknown> | undefined;
+  return row ? mapJamRow(row) : null;
+}
+
+export function updateJamHostState(
+  db: DatabaseSync,
+  code: string,
+  hostSecret: string,
+  input: {
+    currentTrack: CloudTrack | null;
+    queue: CloudTrack[];
+    consumedContributionIds?: string[];
+  },
+): { ok: true; session: JamSessionPublic } | { ok: false; status: 403 | 404 } {
+  const normalized = code.trim().toUpperCase();
+  const row = db
+    .prepare(
+      `SELECT code, host_name, host_secret, current_track_json, queue_json, contributions_json, updated_at
+       FROM jam_sessions WHERE code = ?`,
+    )
+    .get(normalized) as Record<string, unknown> | undefined;
+  if (!row) return { ok: false, status: 404 };
+  if (!secretsMatch(String(row.host_secret), hostSecret)) {
+    return { ok: false, status: 403 };
+  }
+
+  const parsed = mapJamRow(row);
+  if (!parsed) return { ok: false, status: 404 };
+
+  const consumed = new Set(input.consumedContributionIds ?? []);
+  const remainingContributions = parsed.contributions.filter((c) => !consumed.has(c.id));
+  const trimmedQueue = input.queue.slice(0, 80);
+  const updatedAt = Date.now();
+
+  db.prepare(`
+    UPDATE jam_sessions
+    SET current_track_json = ?, queue_json = ?, contributions_json = ?, updated_at = ?
+    WHERE code = ?
+  `).run(
+    input.currentTrack ? JSON.stringify(input.currentTrack) : null,
+    JSON.stringify(trimmedQueue),
+    JSON.stringify(remainingContributions),
+    updatedAt,
+    normalized,
+  );
+
+  return {
+    ok: true,
+    session: {
+      code: parsed.code,
+      hostName: parsed.hostName,
+      currentTrack: input.currentTrack,
+      queue: trimmedQueue,
+      contributions: remainingContributions,
+      updatedAt,
+    },
+  };
+}
+
+export function addJamContribution(
+  db: DatabaseSync,
+  code: string,
+  input: { guestName: string; track: CloudTrack },
+): { contribution: JamContribution; session: JamSessionPublic } | null {
+  const normalized = code.trim().toUpperCase();
+  const existing = getJamSession(db, normalized);
+  if (!existing) return null;
+
+  const alreadyQueued = existing.contributions.find((c) => c.track.id === input.track.id);
+  if (alreadyQueued) {
+    return { contribution: alreadyQueued, session: existing };
+  }
+
+  const contribution: JamContribution = {
+    id: randomUUID(),
+    guestName: input.guestName.trim().slice(0, 40) || 'Guest',
+    track: input.track,
+    addedAt: Date.now(),
+  };
+
+  const nextContributions = [...existing.contributions, contribution].slice(-50);
+  const updatedAt = Date.now();
+  db.prepare('UPDATE jam_sessions SET contributions_json = ?, updated_at = ? WHERE code = ?').run(
+    JSON.stringify(nextContributions),
+    updatedAt,
+    normalized,
+  );
+
+  return {
+    contribution,
+    session: {
+      ...existing,
+      contributions: nextContributions,
+      updatedAt,
+    },
+  };
+}
+
+export function deleteJamSession(
+  db: DatabaseSync,
+  code: string,
+  hostSecret: string,
+): { ok: true } | { ok: false; status: 403 | 404 } {
+  const normalized = code.trim().toUpperCase();
+  const row = db
+    .prepare('SELECT host_secret FROM jam_sessions WHERE code = ?')
+    .get(normalized) as { host_secret: string } | undefined;
+  if (!row) return { ok: false, status: 404 };
+  if (!secretsMatch(row.host_secret, hostSecret)) {
+    return { ok: false, status: 403 };
+  }
+  db.prepare('DELETE FROM jam_sessions WHERE code = ?').run(normalized);
+  return { ok: true };
 }

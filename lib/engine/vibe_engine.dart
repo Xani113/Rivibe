@@ -76,12 +76,84 @@ TasteProfile applyInteractionToTaste(
   );
 }
 
+final RegExp _nonStudioDerivativeRe = RegExp(
+  r'\b(8d audio|8d|slowed|reverb|nightcore|sped up|karaoke|reaction|cover by|live from|live at)\b',
+  caseSensitive: false,
+);
+
+/// Returns true if [track] was explicitly blocked by ID, artist name, or blocked keyword.
+bool isTrackBlocked(Track track, TasteProfile profile) {
+  if (profile.blockedTrackIds.contains(track.id)) return true;
+  if (profile.blockedArtists.isNotEmpty) {
+    final blockedArtistSet = profile.blockedArtists.map(normalizeText).toSet();
+    final fullArtist = normalizeText(track.artist);
+    if (blockedArtistSet.contains(fullArtist)) return true;
+    for (final part in splitArtistNames(track.artist)) {
+      if (blockedArtistSet.contains(normalizeText(part))) return true;
+    }
+  }
+  if (profile.blockedKeywords.isNotEmpty) {
+    final haystack = normalizeText('${track.title} ${track.artist} ${track.album}');
+    for (final kw in profile.blockedKeywords) {
+      final normKw = normalizeText(kw);
+      if (normKw.isNotEmpty && haystack.contains(normKw)) return true;
+    }
+  }
+  return false;
+}
+
+/// Returns true unless the track appears to be a non-studio cover, 8D edit, or slowed fan upload.
+bool isStudioAudioTrack(Track track) {
+  return !_nonStudioDerivativeRe.hasMatch('${track.title} ${track.album}');
+}
+
+/// Explains in human-readable bullets why a track appears in queue/discovery.
+List<String> explainTrackMatch(
+  Track track,
+  TasteProfile profile, {
+  Track? seedTrack,
+  bool isAutoplay = false,
+  double energyBias = 0.0,
+}) {
+  final reasons = <String>[];
+  if (!isAutoplay && seedTrack != null && seedTrack.id == track.id) {
+    reasons.add('Current session seed track');
+  } else {
+    reasons.add(isAutoplay ? 'Autoplay recommendation from active taste' : 'Explicitly queued track');
+  }
+  if (seedTrack != null && seedTrack.id != track.id) {
+    final scored = scoreTrack(
+      track,
+      profile,
+      profile.preferredMood,
+      seedTrack: seedTrack,
+      energyBias: energyBias,
+    );
+    reasons.addAll(scored.reasons);
+    reasons.add('Hybrid affinity score ${scored.matchPercent}%');
+  } else {
+    final plays = profile.playCounts[track.id] ?? 0;
+    if (plays > 0) reasons.add('Replayed $plays ${plays == 1 ? "time" : "times"}');
+    if (track.genres.isNotEmpty) reasons.add('Genres: ${track.genres.take(2).join(', ')}');
+  }
+  return reasons.toSet().take(4).toList(growable: false);
+}
+
 ScoredTrack scoreTrack(
   Track track,
   TasteProfile profile,
   MoodId moodFilter, {
   Track? seedTrack,
+  double energyBias = 0.0,
 }) {
+  if (isTrackBlocked(track, profile)) {
+    return ScoredTrack(
+      track: track,
+      score: -100,
+      matchPercent: 0,
+      reasons: const ['Blocked by user rule'],
+    );
+  }
   if (profile.dislikedTrackIds.contains(track.id)) {
     return ScoredTrack(
       track: track,
@@ -164,6 +236,24 @@ ScoredTrack scoreTrack(
     score += 0.45;
   }
 
+  if (energyBias.abs() > 0.05) {
+    final tagText = normalizeText('${track.genres.join(' ')} ${track.moods.join(' ')}');
+    final isHighEnergy = tagText.contains('workout') ||
+        tagText.contains('edm') ||
+        tagText.contains('dance') ||
+        tagText.contains('party') ||
+        tagText.contains('rock') ||
+        tagText.contains('hip-hop');
+    final isChill = tagText.contains('chill') ||
+        tagText.contains('lofi') ||
+        tagText.contains('sleep') ||
+        tagText.contains('ambient') ||
+        tagText.contains('acoustic') ||
+        tagText.contains('focus');
+    if (isHighEnergy) score += energyBias * 2.2;
+    if (isChill) score -= energyBias * 2.2;
+  }
+
   final normalizedPercent = (54 + score * 4.8).round().clamp(52, 99);
 
   return ScoredTrack(
@@ -234,6 +324,8 @@ List<ScoredTrack> rankRecommendations(
   Track? seedTrack,
   Set<String> excludeIds = const {},
   bool requireSeedSimilarity = false,
+  bool studioAudioOnly = false,
+  double energyBias = 0.0,
 }) {
   final effectiveMood = moodFilter ?? profile.preferredMood;
   final deduped = <String, Track>{};
@@ -241,6 +333,8 @@ List<ScoredTrack> rankRecommendations(
   for (final track in candidates) {
     if (excludeIds.contains(track.id)) continue;
     if (profile.dislikedTrackIds.contains(track.id)) continue;
+    if (isTrackBlocked(track, profile)) continue;
+    if (studioAudioOnly && !isStudioAudioTrack(track)) continue;
     if (requireSeedSimilarity &&
         seedTrack != null &&
         !isTrackSimilarToSeed(track, seedTrack)) {
@@ -256,7 +350,15 @@ List<ScoredTrack> rankRecommendations(
   }
 
   final scored = deduped.values
-      .map((t) => scoreTrack(t, profile, effectiveMood, seedTrack: seedTrack))
+      .map(
+        (t) => scoreTrack(
+          t,
+          profile,
+          effectiveMood,
+          seedTrack: seedTrack,
+          energyBias: energyBias,
+        ),
+      )
       .toList()
     ..sort((a, b) => b.score.compareTo(a.score));
 
@@ -281,6 +383,8 @@ List<Track> buildTrackRadioQueue(
   TasteProfile profile, {
   int limit = 42,
   bool requireSeedSimilarity = true,
+  bool studioAudioOnly = false,
+  double energyBias = 0.0,
 }) {
   final ranked = rankRecommendations(
     catalog,
@@ -290,6 +394,8 @@ List<Track> buildTrackRadioQueue(
     seedTrack: seedTrack,
     excludeIds: {seedTrack.id},
     requireSeedSimilarity: requireSeedSimilarity,
+    studioAudioOnly: studioAudioOnly,
+    energyBias: energyBias,
   );
   return [seedTrack, ...ranked.map((s) => s.track)];
 }

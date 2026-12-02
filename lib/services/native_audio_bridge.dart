@@ -38,6 +38,11 @@ final class MediaPreviousEvent extends NativeAudioEvent {
   const MediaPreviousEvent();
 }
 
+final class AudioRouteChangedEvent extends NativeAudioEvent {
+  const AudioRouteChangedEvent(this.route);
+  final AudioOutputRoute route;
+}
+
 abstract class NativeAudioBridge {
   bool get isNativeAvailable;
   Stream<NativeAudioEvent> get events;
@@ -68,7 +73,10 @@ abstract class NativeAudioBridge {
     required double playbackSpeed,
     required double pitch,
     required String contentCountry,
+    int bassBoostStrength = 0,
+    int reverbPreset = 0,
   });
+  Future<AudioOutputRoute> getAudioRoute();
   Future<bool> openSystemEqualizer();
   Future<void> clearStreamCache();
   Future<bool> exportBackupFile({required String jsonPayload, required String fileName});
@@ -103,6 +111,7 @@ abstract class NativeAudioBridge {
   Future<void> clearOfflineAudioCache();
   Future<Map<String, dynamic>> getAppBuildInfo();
   Future<String> downloadAndInstallApk(String downloadUrl);
+  Future<bool> shareImageFile({required String filePath, String text = ''});
 }
 
 Set<String> _inferMoods(String seed) {
@@ -191,6 +200,9 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
               ),
             'mediaNext' => const MediaNextEvent(),
             'mediaPrevious' => const MediaPreviousEvent(),
+            'audioRoute' => AudioRouteChangedEvent(
+                AudioOutputRoute.fromName(raw['route']?.toString()),
+              ),
             _ => null,
           };
         })
@@ -355,6 +367,8 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
     required double playbackSpeed,
     required double pitch,
     required String contentCountry,
+    int bassBoostStrength = 0,
+    int reverbPreset = 0,
   }) async {
     try {
       await _channel.invokeMethod<void>('configureAudioEngine', {
@@ -366,8 +380,20 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
         'playbackSpeed': playbackSpeed,
         'pitch': pitch,
         'contentCountry': contentCountry,
+        'bassBoostStrength': bassBoostStrength,
+        'reverbPreset': reverbPreset,
       });
     } catch (_) {}
+  }
+
+  @override
+  Future<AudioOutputRoute> getAudioRoute() async {
+    try {
+      final raw = await _channel.invokeMethod<String>('getAudioRoute');
+      return AudioOutputRoute.fromName(raw);
+    } catch (_) {
+      return AudioOutputRoute.speaker;
+    }
   }
 
   @override
@@ -708,5 +734,18 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
       {'downloadUrl': downloadUrl},
     );
     return status ?? 'unknown';
+  }
+
+  @override
+  Future<bool> shareImageFile({required String filePath, String text = ''}) async {
+    try {
+      return await _channel.invokeMethod<bool>('shareImageFile', {
+        'filePath': filePath,
+        'text': text,
+      }) ==
+          true;
+    } catch (_) {
+      return false;
+    }
   }
 }

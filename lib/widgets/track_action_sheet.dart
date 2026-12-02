@@ -2,9 +2,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/format_utils.dart';
 import '../core/theme.dart';
+import '../engine/vibe_engine.dart';
+import '../models/music_models.dart';
 import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
+import '../state/settings_provider.dart';
 import 'artwork_image.dart';
 
 class TrackActionSheet extends ConsumerStatefulWidget {
@@ -17,6 +20,8 @@ class TrackActionSheet extends ConsumerStatefulWidget {
 
 class _TrackActionSheetState extends ConsumerState<TrackActionSheet> {
   bool _showPlaylists = false;
+  bool _showTrimControls = false;
+  bool _showMatchWhy = false;
 
   @override
   Widget build(BuildContext context) {
@@ -212,6 +217,82 @@ class _TrackActionSheetState extends ConsumerState<TrackActionSheet> {
                             },
                           ),
                           _MenuItem(
+                            icon: Icons.content_cut_rounded,
+                            label: 'Trim Intro / Outro',
+                            trailing: Icon(
+                              _showTrimControls
+                                  ? Icons.keyboard_arrow_down_rounded
+                                  : Icons.chevron_right_rounded,
+                              size: 18,
+                              color: RiVibeColors.textSecondary,
+                            ),
+                            onTap: () => setState(() => _showTrimControls = !_showTrimControls),
+                          ),
+                          if (_showTrimControls)
+                            _TrackTrimPanel(
+                              track: track,
+                              onClose: overlayNotifier.closeTrackMenu,
+                            ),
+                          _MenuItem(
+                            icon: Icons.psychology_alt_outlined,
+                            label: 'Why This Track?',
+                            trailing: Icon(
+                              _showMatchWhy
+                                  ? Icons.keyboard_arrow_down_rounded
+                                  : Icons.chevron_right_rounded,
+                              size: 18,
+                              color: RiVibeColors.textSecondary,
+                            ),
+                            onTap: () => setState(() => _showMatchWhy = !_showMatchWhy),
+                          ),
+                          if (_showMatchWhy)
+                            Container(
+                              width: double.infinity,
+                              margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: RiVibeColors.bgElevated,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(color: RiVibeColors.borderSubtle),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: explainTrackMatch(
+                                  track,
+                                  libraryState.tasteProfile,
+                                  seedTrack: playerState.queue.firstOrNull ?? playerState.currentTrack,
+                                  isAutoplay: playerState.autoplayTrackIds.contains(track.id),
+                                  energyBias: ref.read(settingsProvider).autoplayEnergyBias,
+                                ).map(
+                                  (reason) => Padding(
+                                    padding: const EdgeInsets.only(bottom: 3),
+                                    child: Text(
+                                      '• $reason',
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: RiVibeColors.textSecondary,
+                                      ),
+                                    ),
+                                  ),
+                                ).toList(growable: false),
+                              ),
+                            ),
+                          _MenuItem(
+                            icon: Icons.block_rounded,
+                            label: 'Never Suggest ${splitArtistNames(track.artist).firstOrNull ?? track.artist}',
+                            color: RiVibeColors.coral,
+                            onTap: () {
+                              final artistName =
+                                  splitArtistNames(track.artist).firstOrNull ?? track.artist;
+                              libraryNotifier.blockArtist(artistName);
+                              if (inQueue) {
+                                playerNotifier.removeFromQueue(matchedIdx);
+                              }
+                              playerNotifier.showToast('Muted "$artistName" from suggestions');
+                              overlayNotifier.closeTrackMenu();
+                            },
+                          ),
+                          _MenuItem(
                             icon: Icons.create_new_folder_outlined,
                             label: 'Add to Playlist',
                             trailing: Icon(
@@ -273,6 +354,68 @@ class _TrackActionSheetState extends ConsumerState<TrackActionSheet> {
     ),
   ),
 );
+  }
+}
+
+class _TrackTrimPanel extends ConsumerWidget {
+  const _TrackTrimPanel({required this.track, required this.onClose});
+
+  final Track track;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final trim = ref.watch(settingsProvider.select((s) => s.trackTrims[track.id])) ??
+        const TrackTrimRange();
+    final settingsNotifier = ref.read(settingsProvider.notifier);
+    final playerNotifier = ref.read(playerProvider.notifier);
+    final maxDur = (track.durationSec > 10 ? track.durationSec : 180).toDouble();
+    final startVal = trim.startSec.clamp(0.0, maxDur - 5.0);
+    final endVal = trim.endSec > startVal + 2.0 ? trim.endSec.clamp(startVal + 2.0, maxDur) : maxDur;
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: RiVibeColors.bgElevated,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: RiVibeColors.borderSubtle),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text(
+                'Range: ${formatDuration(startVal)} – ${endVal < maxDur - 0.5 ? formatDuration(endVal) : "End"}',
+                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+              const Spacer(),
+              if (trim.isActive)
+                TextButton(
+                  onPressed: () {
+                    settingsNotifier.setTrackTrim(track.id, null);
+                    playerNotifier.showToast('Cleared trim for "${track.title}"');
+                  },
+                  child: const Text('Reset', style: TextStyle(fontSize: 11.5)),
+                ),
+            ],
+          ),
+          RangeSlider(
+            min: 0,
+            max: maxDur,
+            values: RangeValues(startVal, endVal),
+            onChanged: (rv) {
+              final nextEnd = rv.end >= maxDur - 0.5 ? 0.0 : rv.end;
+              settingsNotifier.setTrackTrim(
+                track.id,
+                TrackTrimRange(startSec: rv.start, endSec: nextEnd),
+              );
+            },
+          ),
+        ],
+      ),
+    );
   }
 }
 

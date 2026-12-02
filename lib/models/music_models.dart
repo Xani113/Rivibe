@@ -14,6 +14,140 @@ enum SleepTimerMode { off, m15, m30, m60 }
 
 enum AudioQuality { auto, high, medium, low }
 
+enum AudioOutputRoute {
+  speaker('Speaker'),
+  bluetooth('Bluetooth'),
+  wired('Wired Headset'),
+  car('Car Audio');
+
+  const AudioOutputRoute(this.label);
+  final String label;
+
+  static AudioOutputRoute fromName(String? raw) {
+    final norm = (raw ?? '').trim().toLowerCase();
+    return AudioOutputRoute.values.firstWhere(
+      (r) => r.name == norm,
+      orElse: () => AudioOutputRoute.speaker,
+    );
+  }
+}
+
+enum AudioEffectPreset {
+  original('Original', 1.0, 0, 0, 0),
+  slowedReverb('Slowed + Reverb', 0.85, -2, 220, 4),
+  nightcore('Nightcore', 1.2, 2, 120, 0),
+  deepBass('Deep Bass', 1.0, 0, 680, 1),
+  vocalBoost('Vocal Focus', 1.05, 0, 0, 0);
+
+  const AudioEffectPreset(
+    this.label,
+    this.speed,
+    this.pitchSemitones,
+    this.bassBoostStrength,
+    this.reverbPreset,
+  );
+  final String label;
+  final double speed;
+  final int pitchSemitones;
+  final int bassBoostStrength;
+  final int reverbPreset;
+
+  static AudioEffectPreset fromName(String? raw) {
+    final norm = (raw ?? '').trim().toLowerCase();
+    return AudioEffectPreset.values.firstWhere(
+      (p) => p.name.toLowerCase() == norm,
+      orElse: () => AudioEffectPreset.original,
+    );
+  }
+}
+
+@immutable
+class DeviceAudioProfile {
+  const DeviceAudioProfile({
+    this.preset = AudioEffectPreset.original,
+    this.crossfadeSec = 0,
+    this.loudnessNormalization = false,
+    this.bassBoostStrength = 0,
+    this.reverbPreset = 0,
+  });
+
+  final AudioEffectPreset preset;
+  final int crossfadeSec;
+  final bool loudnessNormalization;
+  final int bassBoostStrength;
+  final int reverbPreset;
+
+  Map<String, dynamic> toJson() => {
+    'preset': preset.name,
+    'crossfadeSec': crossfadeSec,
+    'loudnessNormalization': loudnessNormalization,
+    'bassBoostStrength': bassBoostStrength,
+    'reverbPreset': reverbPreset,
+  };
+
+  factory DeviceAudioProfile.fromJson(Map<String, dynamic> json) {
+    return DeviceAudioProfile(
+      preset: AudioEffectPreset.fromName(json['preset']?.toString()),
+      crossfadeSec: ((json['crossfadeSec'] as num?)?.round() ?? 0).clamp(0, 12),
+      loudnessNormalization: json['loudnessNormalization'] == true,
+      bassBoostStrength: ((json['bassBoostStrength'] as num?)?.round() ?? 0).clamp(0, 1000),
+      reverbPreset: ((json['reverbPreset'] as num?)?.round() ?? 0).clamp(0, 6),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is DeviceAudioProfile &&
+        other.preset == preset &&
+        other.crossfadeSec == crossfadeSec &&
+        other.loudnessNormalization == loudnessNormalization &&
+        other.bassBoostStrength == bassBoostStrength &&
+        other.reverbPreset == reverbPreset;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    preset,
+    crossfadeSec,
+    loudnessNormalization,
+    bassBoostStrength,
+    reverbPreset,
+  );
+}
+
+@immutable
+class TrackTrimRange {
+  const TrackTrimRange({this.startSec = 0.0, this.endSec = 0.0});
+
+  final double startSec;
+  final double endSec;
+
+  bool get isActive => startSec > 0.2 || endSec > startSec + 2.0;
+
+  Map<String, dynamic> toJson() => {
+    'startSec': startSec,
+    'endSec': endSec,
+  };
+
+  factory TrackTrimRange.fromJson(Map<String, dynamic> json) {
+    final start = ((json['startSec'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 3600.0);
+    final end = ((json['endSec'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 3600.0);
+    return TrackTrimRange(startSec: start, endSec: end);
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is TrackTrimRange &&
+        other.startSec == startSec &&
+        other.endSec == endSec;
+  }
+
+  @override
+  int get hashCode => Object.hash(startSec, endSec);
+}
+
 extension AudioQualityX on AudioQuality {
   String get label => switch (this) {
     AudioQuality.auto => 'Auto',
@@ -298,6 +432,9 @@ class TasteProfile {
     this.recentTrackIds = const [],
     this.seedArtists = const [],
     this.preferredMood = MoodId.all,
+    this.blockedTrackIds = const [],
+    this.blockedArtists = const [],
+    this.blockedKeywords = const [],
   });
 
   final int version;
@@ -311,6 +448,9 @@ class TasteProfile {
   final List<String> recentTrackIds;
   final List<String> seedArtists;
   final MoodId preferredMood;
+  final List<String> blockedTrackIds;
+  final List<String> blockedArtists;
+  final List<String> blockedKeywords;
 
   TasteProfile copyWith({
     Map<String, double>? genreWeights,
@@ -322,6 +462,9 @@ class TasteProfile {
     List<String>? recentTrackIds,
     List<String>? seedArtists,
     MoodId? preferredMood,
+    List<String>? blockedTrackIds,
+    List<String>? blockedArtists,
+    List<String>? blockedKeywords,
   }) {
     return TasteProfile(
       version: version,
@@ -335,6 +478,9 @@ class TasteProfile {
       recentTrackIds: recentTrackIds ?? this.recentTrackIds,
       seedArtists: seedArtists ?? this.seedArtists,
       preferredMood: preferredMood ?? this.preferredMood,
+      blockedTrackIds: blockedTrackIds ?? this.blockedTrackIds,
+      blockedArtists: blockedArtists ?? this.blockedArtists,
+      blockedKeywords: blockedKeywords ?? this.blockedKeywords,
     );
   }
 
@@ -350,6 +496,9 @@ class TasteProfile {
     'recentTrackIds': recentTrackIds,
     'seedArtists': seedArtists,
     'preferredMood': preferredMood.id,
+    'blockedTrackIds': blockedTrackIds,
+    'blockedArtists': blockedArtists,
+    'blockedKeywords': blockedKeywords,
   };
 
   factory TasteProfile.fromJson(Map<String, dynamic> json) {
@@ -387,6 +536,15 @@ class TasteProfile {
           .map((e) => e.toString())
           .toList(),
       preferredMood: MoodId.fromId(json['preferredMood']?.toString()),
+      blockedTrackIds: (json['blockedTrackIds'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      blockedArtists: (json['blockedArtists'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      blockedKeywords: (json['blockedKeywords'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
     );
   }
 }
@@ -567,6 +725,18 @@ class PlayerSettings {
     this.autoCacheMinPlays = 2,
     this.maxOfflineCacheMb = 500,
     this.autoplayEnabled = true,
+    this.activePreset = AudioEffectPreset.original,
+    this.bassBoostStrength = 0,
+    this.reverbPreset = 0,
+    this.smartCrossfade = false,
+    this.autoSwitchDeviceProfile = true,
+    this.deviceProfiles = const {},
+    this.trackAudioPresets = const {},
+    this.playlistAudioPresets = const {},
+    this.trackTrims = const {},
+    this.studioAudioOnly = false,
+    this.autoplayEnergyBias = 0.0,
+    this.preferLocalFiles = true,
   });
 
   final int version;
@@ -587,10 +757,29 @@ class PlayerSettings {
   final int autoCacheMinPlays;
   final int maxOfflineCacheMb;
   final bool autoplayEnabled;
+  final AudioEffectPreset activePreset;
+  final int bassBoostStrength;
+  final int reverbPreset;
+  final bool smartCrossfade;
+  final bool autoSwitchDeviceProfile;
+  final Map<String, DeviceAudioProfile> deviceProfiles;
+  final Map<String, AudioEffectPreset> trackAudioPresets;
+  final Map<String, AudioEffectPreset> playlistAudioPresets;
+  final Map<String, TrackTrimRange> trackTrims;
+  final bool studioAudioOnly;
+  final double autoplayEnergyBias;
+  final bool preferLocalFiles;
 
   static int clampAutoCacheMinPlays(int value) => value.clamp(1, 10);
 
   static int clampMaxOfflineCacheMb(int value) => value.clamp(100, 4096);
+
+  static int clampBassBoost(int value) => value.clamp(0, 1000);
+
+  static int clampReverbPreset(int value) => value.clamp(0, 6);
+
+  static double clampEnergyBias(double value) =>
+      value.isFinite ? value.clamp(-1.0, 1.0).toDouble() : 0.0;
 
   double get pitchRatio => math.pow(2.0, pitchSemitones / 12.0).toDouble();
 
@@ -633,6 +822,18 @@ class PlayerSettings {
     int? autoCacheMinPlays,
     int? maxOfflineCacheMb,
     bool? autoplayEnabled,
+    AudioEffectPreset? activePreset,
+    int? bassBoostStrength,
+    int? reverbPreset,
+    bool? smartCrossfade,
+    bool? autoSwitchDeviceProfile,
+    Map<String, DeviceAudioProfile>? deviceProfiles,
+    Map<String, AudioEffectPreset>? trackAudioPresets,
+    Map<String, AudioEffectPreset>? playlistAudioPresets,
+    Map<String, TrackTrimRange>? trackTrims,
+    bool? studioAudioOnly,
+    double? autoplayEnergyBias,
+    bool? preferLocalFiles,
   }) {
     return PlayerSettings(
       version: version,
@@ -668,6 +869,24 @@ class PlayerSettings {
           ? clampMaxOfflineCacheMb(maxOfflineCacheMb)
           : this.maxOfflineCacheMb,
       autoplayEnabled: autoplayEnabled ?? this.autoplayEnabled,
+      activePreset: activePreset ?? this.activePreset,
+      bassBoostStrength: bassBoostStrength != null
+          ? clampBassBoost(bassBoostStrength)
+          : this.bassBoostStrength,
+      reverbPreset: reverbPreset != null
+          ? clampReverbPreset(reverbPreset)
+          : this.reverbPreset,
+      smartCrossfade: smartCrossfade ?? this.smartCrossfade,
+      autoSwitchDeviceProfile: autoSwitchDeviceProfile ?? this.autoSwitchDeviceProfile,
+      deviceProfiles: deviceProfiles ?? this.deviceProfiles,
+      trackAudioPresets: trackAudioPresets ?? this.trackAudioPresets,
+      playlistAudioPresets: playlistAudioPresets ?? this.playlistAudioPresets,
+      trackTrims: trackTrims ?? this.trackTrims,
+      studioAudioOnly: studioAudioOnly ?? this.studioAudioOnly,
+      autoplayEnergyBias: autoplayEnergyBias != null
+          ? clampEnergyBias(autoplayEnergyBias)
+          : this.autoplayEnergyBias,
+      preferLocalFiles: preferLocalFiles ?? this.preferLocalFiles,
     );
   }
 
@@ -690,6 +909,18 @@ class PlayerSettings {
     'autoCacheMinPlays': autoCacheMinPlays,
     'maxOfflineCacheMb': maxOfflineCacheMb,
     'autoplayEnabled': autoplayEnabled,
+    'activePreset': activePreset.name,
+    'bassBoostStrength': bassBoostStrength,
+    'reverbPreset': reverbPreset,
+    'smartCrossfade': smartCrossfade,
+    'autoSwitchDeviceProfile': autoSwitchDeviceProfile,
+    'deviceProfiles': deviceProfiles.map((k, v) => MapEntry(k, v.toJson())),
+    'trackAudioPresets': trackAudioPresets.map((k, v) => MapEntry(k, v.name)),
+    'playlistAudioPresets': playlistAudioPresets.map((k, v) => MapEntry(k, v.name)),
+    'trackTrims': trackTrims.map((k, v) => MapEntry(k, v.toJson())),
+    'studioAudioOnly': studioAudioOnly,
+    'autoplayEnergyBias': autoplayEnergyBias,
+    'preferLocalFiles': preferLocalFiles,
   };
 
   static int _safeIntRound(dynamic raw, int fallback) {
@@ -760,7 +991,55 @@ class PlayerSettings {
       autoplayEnabled: json['autoplayEnabled'] is bool
           ? json['autoplayEnabled'] as bool
           : true,
+      activePreset: AudioEffectPreset.fromName(json['activePreset']?.toString()),
+      bassBoostStrength: clampBassBoost(_safeIntRound(json['bassBoostStrength'], 0)),
+      reverbPreset: clampReverbPreset(_safeIntRound(json['reverbPreset'], 0)),
+      smartCrossfade: json['smartCrossfade'] == true,
+      autoSwitchDeviceProfile: json['autoSwitchDeviceProfile'] is bool
+          ? json['autoSwitchDeviceProfile'] as bool
+          : true,
+      deviceProfiles: _parseDeviceProfiles(json['deviceProfiles']),
+      trackAudioPresets: _parsePresetMap(json['trackAudioPresets']),
+      playlistAudioPresets: _parsePresetMap(json['playlistAudioPresets']),
+      trackTrims: _parseTrackTrims(json['trackTrims']),
+      studioAudioOnly: json['studioAudioOnly'] == true,
+      autoplayEnergyBias: clampEnergyBias(_safeDouble(json['autoplayEnergyBias'], 0.0)),
+      preferLocalFiles: json['preferLocalFiles'] is bool
+          ? json['preferLocalFiles'] as bool
+          : true,
     );
+  }
+
+  static Map<String, DeviceAudioProfile> _parseDeviceProfiles(dynamic raw) {
+    if (raw is! Map) return const {};
+    final out = <String, DeviceAudioProfile>{};
+    raw.forEach((k, v) {
+      if (v is Map) {
+        out[k.toString()] = DeviceAudioProfile.fromJson(Map<String, dynamic>.from(v));
+      }
+    });
+    return out;
+  }
+
+  static Map<String, AudioEffectPreset> _parsePresetMap(dynamic raw) {
+    if (raw is! Map) return const {};
+    final out = <String, AudioEffectPreset>{};
+    raw.forEach((k, v) {
+      out[k.toString()] = AudioEffectPreset.fromName(v?.toString());
+    });
+    return out;
+  }
+
+  static Map<String, TrackTrimRange> _parseTrackTrims(dynamic raw) {
+    if (raw is! Map) return const {};
+    final out = <String, TrackTrimRange>{};
+    raw.forEach((k, v) {
+      if (v is Map) {
+        final trim = TrackTrimRange.fromJson(Map<String, dynamic>.from(v));
+        if (trim.isActive) out[k.toString()] = trim;
+      }
+    });
+    return out;
   }
 
   @override
@@ -784,11 +1063,23 @@ class PlayerSettings {
         other.autoCacheMostPlayed == autoCacheMostPlayed &&
         other.autoCacheMinPlays == autoCacheMinPlays &&
         other.maxOfflineCacheMb == maxOfflineCacheMb &&
-        other.autoplayEnabled == autoplayEnabled;
+        other.autoplayEnabled == autoplayEnabled &&
+        other.activePreset == activePreset &&
+        other.bassBoostStrength == bassBoostStrength &&
+        other.reverbPreset == reverbPreset &&
+        other.smartCrossfade == smartCrossfade &&
+        other.autoSwitchDeviceProfile == autoSwitchDeviceProfile &&
+        mapEquals(other.deviceProfiles, deviceProfiles) &&
+        mapEquals(other.trackAudioPresets, trackAudioPresets) &&
+        mapEquals(other.playlistAudioPresets, playlistAudioPresets) &&
+        mapEquals(other.trackTrims, trackTrims) &&
+        other.studioAudioOnly == studioAudioOnly &&
+        other.autoplayEnergyBias == autoplayEnergyBias &&
+        other.preferLocalFiles == preferLocalFiles;
   }
 
   @override
-  int get hashCode => Object.hash(
+  int get hashCode => Object.hashAll([
     version,
     crossfadeSec,
     gapless,
@@ -807,7 +1098,19 @@ class PlayerSettings {
     autoCacheMinPlays,
     maxOfflineCacheMb,
     autoplayEnabled,
-  );
+    activePreset,
+    bassBoostStrength,
+    reverbPreset,
+    smartCrossfade,
+    autoSwitchDeviceProfile,
+    deviceProfiles.length,
+    trackAudioPresets.length,
+    playlistAudioPresets.length,
+    trackTrims.length,
+    studioAudioOnly,
+    autoplayEnergyBias,
+    preferLocalFiles,
+  ]);
 }
 
 @immutable

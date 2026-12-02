@@ -7,6 +7,7 @@ import '../core/format_utils.dart';
 import '../engine/vibe_engine.dart';
 import '../models/music_models.dart';
 import '../services/history_storage.dart';
+import '../services/local_track_matcher.dart';
 import '../services/music_apis.dart';
 import '../services/native_audio_bridge.dart';
 import '../services/seed_catalog.dart';
@@ -30,6 +31,8 @@ class PlayerState {
     required this.infiniteRadio,
     required this.sleepTimerMode,
     this.autoplayTrackIds = const {},
+    this.activeAudioRoute = AudioOutputRoute.speaker,
+    this.activePlaylistContextId,
     this.playbackNotice,
     this.toastMessage,
     this.lyrics,
@@ -48,6 +51,8 @@ class PlayerState {
   final bool infiniteRadio;
   final SleepTimerMode sleepTimerMode;
   final Set<String> autoplayTrackIds;
+  final AudioOutputRoute activeAudioRoute;
+  final String? activePlaylistContextId;
   final String? playbackNotice;
   final String? toastMessage;
   final LyricsResult? lyrics;
@@ -70,6 +75,9 @@ class PlayerState {
     bool? infiniteRadio,
     SleepTimerMode? sleepTimerMode,
     Set<String>? autoplayTrackIds,
+    AudioOutputRoute? activeAudioRoute,
+    String? activePlaylistContextId,
+    bool clearPlaylistContext = false,
     String? playbackNotice,
     bool clearPlaybackNotice = false,
     String? toastMessage,
@@ -91,6 +99,10 @@ class PlayerState {
       infiniteRadio: infiniteRadio ?? this.infiniteRadio,
       sleepTimerMode: sleepTimerMode ?? this.sleepTimerMode,
       autoplayTrackIds: autoplayTrackIds ?? this.autoplayTrackIds,
+      activeAudioRoute: activeAudioRoute ?? this.activeAudioRoute,
+      activePlaylistContextId: clearPlaylistContext
+          ? null
+          : (activePlaylistContextId ?? this.activePlaylistContextId),
       playbackNotice: clearPlaybackNotice ? null : (playbackNotice ?? this.playbackNotice),
       toastMessage: clearToastMessage ? null : (toastMessage ?? this.toastMessage),
       lyrics: clearLyrics ? null : (lyrics ?? this.lyrics),
@@ -148,6 +160,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
   final Stopwatch _listenStopwatch = Stopwatch();
   double _maxObservedPositionSec = 0.0;
   bool _disposed = false;
+  String? _trimAutoSkippedTrackId;
   late final String _queueSessionId = 'q-${DateTime.now().millisecondsSinceEpoch}';
 
   Track? get _effectiveSeedTrack => _sessionSeedTrack ?? state.queue.firstOrNull ?? state.currentTrack;
@@ -179,6 +192,25 @@ class PlayerNotifier extends Notifier<PlayerState> {
         }
       },
     );
+    ref.listen<PlayerSettings>(
+      settingsProvider,
+      (prev, next) {
+        if (prev?.trackAudioPresets != next.trackAudioPresets ||
+            prev?.playlistAudioPresets != next.playlistAudioPresets ||
+            prev?.smartCrossfade != next.smartCrossfade) {
+          _syncEffectiveAudioConfig(state.currentTrack);
+        }
+      },
+    );
+
+    Future.microtask(() async {
+      if (_disposed) return;
+      final route = await _bridge.getAudioRoute();
+      if (!_disposed && route != state.activeAudioRoute) {
+        state = state.copyWith(activeAudioRoute: route);
+        _syncEffectiveAudioConfig(state.currentTrack);
+      }
+    });
 
     ref.onDispose(() {
       _disposed = true;
@@ -317,7 +349,74 @@ class PlayerNotifier extends Notifier<PlayerState> {
     unawaited(_bridge.setUpcomingQueue(curr.id, upcoming));
   }
 
+  int _computeSmartCrossfade(int baseSec, Track? track) {
+    if (baseSec <= 0 || track == null) return baseSec;
+    final tags = normalizeText('${track.genres.join(' ')} ${track.moods.join(' ')}');
+    var scale = 1.0;
+    if (tags.contains('workout') || tags.contains('edm') || tags.contains('dance') || tags.contains('hip-hop')) {
+      scale = 0.78;
+    } else if (tags.contains('chill') || tags.contains('ambient') || tags.contains('sleep') || tags.contains('lofi')) {
+      scale = 1.2;
+    }
+    return (baseSec * scale).round().clamp(1, 12);
+  }
+
+  void _syncEffectiveAudioConfig(Track? track) {
+    if (_disposed) return;
+    final settings = ref.read(settingsProvider);
+    final routeProfile = settings.autoSwitchDeviceProfile
+        ? settings.deviceProfiles[state.activeAudioRoute.name]
+        : null;
+    final pinnedPreset = (track != null ? settings.trackAudioPresets[track.id] : null) ??
+        (state.activePlaylistContextId != null
+            ? settings.playlistAudioPresets[state.activePlaylistContextId!]
+            : null);
+
+    var speed = settings.playbackSpeed;
+    var pitch = settings.pitchRatio;
+    var bassBoost = routeProfile?.bassBoostStrength ?? settings.bassBoostStrength;
+    var reverb = routeProfile?.reverbPreset ?? settings.reverbPreset;
+    var crossfade = routeProfile?.crossfadeSec ?? settings.crossfadeSec;
+    final loudness = routeProfile?.loudnessNormalization ?? settings.loudnessNormalization;
+
+    if (pinnedPreset != null) {
+      speed = pinnedPreset.speed;
+      pitch = math.pow(2.0, pinnedPreset.pitchSemitones / 12.0).toDouble();
+      bassBoost = pinnedPreset.bassBoostStrength;
+      reverb = pinnedPreset.reverbPreset;
+    } else if (routeProfile != null && routeProfile.preset != AudioEffectPreset.original) {
+      speed = routeProfile.preset.speed;
+      pitch = math.pow(2.0, routeProfile.preset.pitchSemitones / 12.0).toDouble();
+      bassBoost = routeProfile.bassBoostStrength > 0
+          ? routeProfile.bassBoostStrength
+          : routeProfile.preset.bassBoostStrength;
+      reverb = routeProfile.reverbPreset > 0
+          ? routeProfile.reverbPreset
+          : routeProfile.preset.reverbPreset;
+    }
+
+    if (settings.smartCrossfade) {
+      crossfade = _computeSmartCrossfade(crossfade, track);
+    }
+
+    unawaited(
+      _bridge.configureAudioEngine(
+        crossfadeSec: crossfade,
+        gapless: settings.gapless,
+        skipSilence: settings.skipSilence,
+        loudnessNormalization: loudness,
+        audioQuality: settings.audioQuality,
+        playbackSpeed: speed,
+        pitch: pitch,
+        contentCountry: settings.contentCountry,
+        bassBoostStrength: bassBoost,
+        reverbPreset: reverb,
+      ),
+    );
+  }
+
   void _handleNativeEvent(NativeAudioEvent event) {
+    if (_disposed) return;
     switch (event) {
       case PlaybackStateEvent(:final snapshot):
         final active = state.currentTrack;
@@ -334,6 +433,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
           currentTime: nextTime,
           duration: nextDur,
         );
+        final trim = ref.read(settingsProvider).trackTrims[active.id];
+        if (trim != null &&
+            trim.endSec > trim.startSec + 2.0 &&
+            nextTime >= trim.endSec &&
+            _trimAutoSkippedTrackId != active.id) {
+          _trimAutoSkippedTrackId = active.id;
+          unawaited(nextTrack(userSkipped: false));
+        }
       case TrackAutoAdvancedEvent(:final trackId):
         final matchIdx = state.queue.indexWhere((t) => t.id == trackId);
         if (matchIdx >= 0) {
@@ -349,6 +456,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           final nextTrack = state.queue[matchIdx];
           ref.read(libraryProvider.notifier).recordPlay(nextTrack);
           _startListenTracking(nextTrack);
+          _trimAutoSkippedTrackId = null;
           state = state.copyWith(
             currentTrack: nextTrack,
             queueIndex: matchIdx,
@@ -358,6 +466,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           );
           _refreshTint(nextTrack);
           _loadLyricsForTrack(nextTrack);
+          _syncEffectiveAudioConfig(nextTrack);
           _persistQueue();
 
           final remaining = state.queue.length - 1 - matchIdx;
@@ -382,12 +491,23 @@ class PlayerNotifier extends Notifier<PlayerState> {
         unawaited(nextTrack(userSkipped: true));
       case MediaPreviousEvent():
         unawaited(prevTrack());
+      case AudioRouteChangedEvent(:final route):
+        if (state.activeAudioRoute != route) {
+          state = state.copyWith(activeAudioRoute: route);
+          _syncEffectiveAudioConfig(state.currentTrack);
+          final settings = ref.read(settingsProvider);
+          if (settings.autoSwitchDeviceProfile &&
+              settings.deviceProfiles.containsKey(route.name)) {
+            showToast('Applied ${route.label} audio profile');
+          }
+        }
     }
   }
 
   Future<Track> _loadAudioSource(Track track) async {
     _userInitiated = true;
     final reqId = ++_playRequestSeq;
+    _trimAutoSkippedTrackId = null;
 
     final prev = state.currentTrack;
     if (prev != null && prev.id != track.id) {
@@ -404,8 +524,22 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _refreshTint(track);
     _loadLyricsForTrack(track);
     _startListenTracking(track);
+    _syncEffectiveAudioConfig(track);
 
-    final playable = await _api.resolveFullSongTrack(track);
+    final settingsSnapshot = ref.read(settingsProvider);
+    final localTracksSnapshot = ref.read(libraryProvider).localTracks;
+    final matchedLocal = settingsSnapshot.preferLocalFiles
+        ? LocalTrackMatcher.findBestLocalMatch(track, localTracksSnapshot)
+        : null;
+    final playable = matchedLocal != null
+        ? matchedLocal.copyWith(
+            artworkUrl: matchedLocal.artworkUrl.isNotEmpty
+                ? matchedLocal.artworkUrl
+                : track.artworkUrl,
+            genres: track.genres.isNotEmpty ? track.genres : matchedLocal.genres,
+            moods: track.moods.isNotEmpty ? track.moods : matchedLocal.moods,
+          )
+        : await _api.resolveFullSongTrack(track);
     if (reqId != _playRequestSeq) return playable;
 
     ref.read(libraryProvider.notifier).registerTracks([playable]);
@@ -429,6 +563,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
         isPlaying: snap?.isPlaying ?? true,
         duration: nextDur,
       );
+      final trim = ref.read(settingsProvider).trackTrims[playable.id];
+      if (trim != null && trim.startSec > 0.2 && (nextDur <= 0 || trim.startSec < nextDur - 1.0)) {
+        seekTo(trim.startSec);
+      }
       _syncNativeUpcomingQueue();
     } catch (e) {
       if (reqId != _playRequestSeq) return playable;
@@ -459,13 +597,16 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
     try {
       final lib = ref.read(libraryProvider);
-      final hideExplicit = ref.read(settingsProvider).hideExplicit;
+      final settings = ref.read(settingsProvider);
+      final hideExplicit = settings.hideExplicit;
       final allowSeedProvider = seedTrack.source == MusicProviderId.seed;
       final existingIds = state.queue.map((t) => t.id).toSet();
 
       bool isEligible(Track t) =>
           !existingIds.contains(t.id) &&
           (!hideExplicit || !t.explicit) &&
+          !isTrackBlocked(t, lib.tasteProfile) &&
+          (!settings.studioAudioOnly || isStudioAudioTrack(t)) &&
           (allowSeedProvider || t.source != MusicProviderId.seed);
 
       var fresh = await _api.fetchPersonalizedRecommendations(seedTrack, lib.activeMood);
@@ -482,6 +623,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
         final catalogPool = updatedLib.catalog
             .where((t) =>
                 (!hideExplicit || !t.explicit) &&
+                !isTrackBlocked(t, updatedLib.tasteProfile) &&
                 (allowSeedProvider || t.source != MusicProviderId.seed) &&
                 isTrackSimilarToSeed(t, seedTrack))
             .toList();
@@ -493,6 +635,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
           excludeIds: existingIds,
           seedTrack: seedTrack,
           requireSeedSimilarity: true,
+          studioAudioOnly: settings.studioAudioOnly,
+          energyBias: settings.autoplayEnergyBias,
         ).map((s) => s.track).toList();
 
         final seen = candidates.map((t) => t.id).toSet();
@@ -588,11 +732,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
     Track track, {
     List<Track>? contextTracks,
     bool appendSimilar = false,
+    String? playlistId,
   }) async {
     _userInitiated = true;
     _sessionSeedTrack = track;
     final lib = ref.read(libraryProvider);
-    final hideExplicit = ref.read(settingsProvider).hideExplicit;
+    final settings = ref.read(settingsProvider);
+    final hideExplicit = settings.hideExplicit;
     final shouldAppend = appendSimilar || contextTracks == null || contextTracks.length <= 1;
 
     final radioPool = hideExplicit
@@ -602,7 +748,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
         ? [track]
         : (contextTracks != null && contextTracks.isNotEmpty)
             ? contextTracks
-            : buildTrackRadioQueue(track, radioPool, lib.tasteProfile, limit: 40);
+            : buildTrackRadioQueue(
+                track,
+                radioPool,
+                lib.tasteProfile,
+                limit: 40,
+                studioAudioOnly: settings.studioAudioOnly,
+                energyBias: settings.autoplayEnergyBias,
+              );
 
     final foundIdx = baseList.indexWhere((t) => t.id == track.id);
     final rawQueue = foundIdx >= 0 ? baseList : [track, ...baseList];
@@ -628,6 +781,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
       queueIndex: nextIdx,
       currentTrack: track,
       autoplayTrackIds: nextAutoplayIds,
+      activePlaylistContextId: playlistId,
+      clearPlaylistContext: playlistId == null,
     );
     ref.read(libraryProvider.notifier).recordPlay(track);
     unawaited(_storage.saveQueueState(nextQueue, nextIdx));
@@ -846,11 +1001,19 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _unshuffledQueue = null;
     final radioSeq = _playRequestSeq;
     final lib = ref.read(libraryProvider);
-    final hideExplicit = ref.read(settingsProvider).hideExplicit;
+    final radioSettings = ref.read(settingsProvider);
+    final hideExplicit = radioSettings.hideExplicit;
     final initialPool = hideExplicit
         ? lib.catalog.where((t) => !t.explicit || t.id == seedTrack.id).toList()
         : lib.catalog;
-    final initialQ = buildTrackRadioQueue(seedTrack, initialPool, lib.tasteProfile, limit: 40);
+    final initialQ = buildTrackRadioQueue(
+      seedTrack,
+      initialPool,
+      lib.tasteProfile,
+      limit: 40,
+      studioAudioOnly: radioSettings.studioAudioOnly,
+      energyBias: radioSettings.autoplayEnergyBias,
+    );
     state = state.copyWith(
       queue: initialQ,
       queueIndex: 0,
@@ -865,12 +1028,12 @@ class PlayerNotifier extends Notifier<PlayerState> {
     if (radioSeq + 1 < _playRequestSeq || state.currentTrack?.id != seedTrack.id) return;
     ref.read(libraryProvider.notifier).registerTracks(fresh);
     final updatedLib = ref.read(libraryProvider);
-    final updatedHideExplicit = ref.read(settingsProvider).hideExplicit;
+    final updatedSettings = ref.read(settingsProvider);
     final similarCatalog = updatedLib.catalog
         .where((t) => t.id != seedTrack.id && isTrackSimilarToSeed(t, seedTrack))
         .toList();
     final combinedPool = [...fresh, ...similarCatalog];
-    final filteredCombined = updatedHideExplicit
+    final filteredCombined = updatedSettings.hideExplicit
         ? combinedPool.where((t) => !t.explicit || t.id == seedTrack.id).toList()
         : combinedPool;
     final rankedTail = rankRecommendations(
@@ -880,6 +1043,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
       maxPerArtist: 3,
       seedTrack: seedTrack,
       excludeIds: {seedTrack.id},
+      studioAudioOnly: updatedSettings.studioAudioOnly,
+      energyBias: updatedSettings.autoplayEnergyBias,
     ).map((s) => s.track).toList();
     final enriched = [seedTrack, ...rankedTail];
     state = state.copyWith(
@@ -1033,7 +1198,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
         .toList();
 
     final lib = ref.read(libraryProvider);
-    final hideExplicit = ref.read(settingsProvider).hideExplicit;
+    final settings = ref.read(settingsProvider);
+    final hideExplicit = settings.hideExplicit;
     final seed = _effectiveSeedTrack;
     final skippedGenres = skippedTrack.genres.map(normalizeText).toSet();
     final skippedMoods = skippedTrack.moods.map(normalizeText).toSet();
@@ -1048,10 +1214,12 @@ class PlayerNotifier extends Notifier<PlayerState> {
       ...unplayed.where((t) =>
           state.autoplayTrackIds.contains(t.id) &&
           t.id != skippedTrack.id &&
-          (!hideExplicit || !t.explicit)),
+          (!hideExplicit || !t.explicit) &&
+          !isTrackBlocked(t, lib.tasteProfile)),
       ...lib.catalog.where((t) =>
           !excludeIds.contains(t.id) &&
           (!hideExplicit || !t.explicit) &&
+          !isTrackBlocked(t, lib.tasteProfile) &&
           (seed?.source == MusicProviderId.seed || t.source != MusicProviderId.seed)),
     ];
 
@@ -1063,6 +1231,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
       excludeIds: excludeIds,
       seedTrack: seed,
       requireSeedSimilarity: seed != null,
+      studioAudioOnly: settings.studioAudioOnly,
+      energyBias: settings.autoplayEnergyBias,
     );
 
     // Explicitly de-prioritize unplayed recommendations sharing skipped sub-genres/moods

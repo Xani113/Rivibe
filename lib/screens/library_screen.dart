@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart';
+import '../services/playlist_importer.dart';
+import '../state/app_providers.dart';
 import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
@@ -264,14 +266,33 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               fontSize: 12,
                               color: RiVibeColors.textSecondary),
                         ),
-                        OutlinedButton.icon(
-                          onPressed: () => setState(
-                              () => _creating = !_creating),
-                          icon: const Icon(Icons.add_rounded,
-                              size: 16,
-                              color: RiVibeColors.accentBright),
-                          label: const Text('New Playlist',
-                              style: TextStyle(fontSize: 12)),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: () => showModalBottomSheet<void>(
+                                context: context,
+                                isScrollControlled: true,
+                                backgroundColor: RiVibeColors.bgElevated,
+                                shape: const RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+                                ),
+                                builder: (_) => const _ImportPlaylistSheet(),
+                              ),
+                              icon: const Icon(Icons.playlist_add_check_rounded,
+                                  size: 16, color: RiVibeColors.accentBright),
+                              label: const Text('Import', style: TextStyle(fontSize: 12)),
+                            ),
+                            const SizedBox(width: 6),
+                            OutlinedButton.icon(
+                              onPressed: () => setState(() => _creating = !_creating),
+                              icon: const Icon(Icons.add_rounded,
+                                  size: 16,
+                                  color: RiVibeColors.accentBright),
+                              label: const Text('New',
+                                  style: TextStyle(fontSize: 12)),
+                            ),
+                          ],
                         ),
                       ],
                     ),
@@ -970,6 +991,147 @@ class _SubTabChip extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _ImportPlaylistSheet extends ConsumerStatefulWidget {
+  const _ImportPlaylistSheet();
+
+  @override
+  ConsumerState<_ImportPlaylistSheet> createState() => _ImportPlaylistSheetState();
+}
+
+class _ImportPlaylistSheetState extends ConsumerState<_ImportPlaylistSheet> {
+  final TextEditingController _nameCtrl = TextEditingController();
+  final TextEditingController _sourceCtrl = TextEditingController();
+  bool _importing = false;
+  String? _statusMessage;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _sourceCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _runImport() async {
+    final raw = _sourceCtrl.text.trim();
+    if (raw.isEmpty || _importing) return;
+    setState(() {
+      _importing = true;
+      _statusMessage = null;
+    });
+    try {
+      final result = await PlaylistImporter.importFromInput(
+        raw,
+        customName: _nameCtrl.text.trim(),
+        api: ref.read(musicApiServiceProvider),
+      );
+      if (!mounted) return;
+      if (result.tracks.isEmpty) {
+        setState(() {
+          _importing = false;
+          _statusMessage = 'No matching songs found. Paste a YouTube playlist URL or "Title - Artist" lines.';
+        });
+        return;
+      }
+      ref.read(libraryProvider.notifier).createPlaylistWithTracks(
+            result.suggestedTitle,
+            result.tracks,
+            description: 'Imported into RiVibe',
+          );
+      Navigator.of(context).pop();
+      final skippedNote = result.unmatchedLines.isNotEmpty
+          ? ' (${result.unmatchedLines.length} unmatched)'
+          : '';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Imported "${result.suggestedTitle}" with ${result.tracks.length} songs$skippedNote',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _importing = false;
+        _statusMessage = 'Import failed. Check your connection or link format.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(18, 16, 18, bottomInset + 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Import Playlist',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close_rounded, size: 20),
+                onPressed: () => Navigator.of(context).pop(),
+              ),
+            ],
+          ),
+          const Text(
+            'Paste a YouTube / YouTube Music playlist URL or up to 60 lines of "Song - Artist".',
+            style: TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _nameCtrl,
+            style: const TextStyle(fontSize: 13.5),
+            decoration: InputDecoration(
+              hintText: 'Playlist name (optional)',
+              isDense: true,
+              filled: true,
+              fillColor: RiVibeColors.bgCanvas,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _sourceCtrl,
+            maxLines: 5,
+            minLines: 3,
+            style: const TextStyle(fontSize: 13),
+            decoration: InputDecoration(
+              hintText: 'https://music.youtube.com/playlist?list=...\nor:\nBlinding Lights - The Weeknd\nKesariya - Arijit Singh',
+              filled: true,
+              fillColor: RiVibeColors.bgCanvas,
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          if (_statusMessage != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _statusMessage!,
+              style: const TextStyle(fontSize: 12, color: Colors.redAccent),
+            ),
+          ],
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: RiVibeColors.accent),
+              onPressed: _importing ? null : _runImport,
+              icon: const Icon(Icons.download_done_rounded, size: 18),
+              label: Text(_importing ? 'Matching Tracks...' : 'Import into Library'),
+            ),
+          ),
+        ],
       ),
     );
   }

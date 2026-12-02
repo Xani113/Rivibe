@@ -23,6 +23,8 @@ import 'package:rivibe/state/player_provider.dart';
 import 'package:rivibe/state/settings_provider.dart';
 import 'package:rivibe/widgets/artist_info_modal.dart';
 import 'package:rivibe/widgets/artwork_image.dart';
+import 'package:rivibe/widgets/jam_host_sheet.dart';
+import 'package:rivibe/widgets/lyric_share_sheet.dart';
 import 'package:rivibe/widgets/player_bar.dart';
 import 'package:rivibe/widgets/playlist_cover.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -107,6 +109,8 @@ class _WidgetFakeBridge implements NativeAudioBridge {
     required double playbackSpeed,
     required double pitch,
     required String contentCountry,
+    int bassBoostStrength = 0,
+    int reverbPreset = 0,
   }) async {
     engineConfigs.add({
       'crossfadeSec': crossfadeSec,
@@ -117,8 +121,13 @@ class _WidgetFakeBridge implements NativeAudioBridge {
       'playbackSpeed': playbackSpeed,
       'pitch': pitch,
       'contentCountry': contentCountry,
+      'bassBoostStrength': bassBoostStrength,
+      'reverbPreset': reverbPreset,
     });
   }
+
+  @override
+  Future<AudioOutputRoute> getAudioRoute() async => AudioOutputRoute.speaker;
 
   @override
   Future<bool> openSystemEqualizer() async {
@@ -263,6 +272,15 @@ class _WidgetFakeBridge implements NativeAudioBridge {
 
   @override
   Future<String> downloadAndInstallApk(String downloadUrl) async => 'installer_launched';
+
+  final List<({String filePath, String text})> sharedImages = [];
+  bool shareImageResult = true;
+
+  @override
+  Future<bool> shareImageFile({required String filePath, String text = ''}) async {
+    sharedImages.add((filePath: filePath, text: text));
+    return shareImageResult;
+  }
 }
 
 List<Track> _widgetCatalog() => const [
@@ -1676,6 +1694,114 @@ void main() {
     await tester.pump(const Duration(milliseconds: 380));
     expect(container.read(overlayProvider).nowPlayingExpanded, isTrue);
     expect(container.read(overlayProvider).nowPlayingTab, 'queue');
+  });
+
+  testWidgets('Phase 3: LyricShareSheet toggles themes, romanization & opens cleanly', (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(bridge),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: LyricShareSheet(
+              track: _widgetCatalog().first,
+              lines: const [
+                'तेरी मेरी कहानी',
+                'दिल की बात सुनो',
+                'Just a golden sky',
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Share Lyric Card'), findsOneWidget);
+    expect(find.text('Romanize'), findsOneWidget);
+    expect(find.text('Share Card'), findsOneWidget);
+    expect(find.text('RiVibe'), findsOneWidget);
+
+    await tester.tap(find.text('Crimson'));
+    await tester.pump();
+    expect(find.text('Copy Quote'), findsOneWidget);
+  });
+
+  testWidgets('Phase 4: StatsScreen shows Listening DNA & saves Current Era Mix, Library opens Import',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+    await container.read(historyStorageProvider).insert(
+          PlayHistoryEntry(
+            trackId: 'w-1',
+            title: 'Rakhlo Tum Chupaake',
+            artist: 'Arpit Bala',
+            artworkUrl: '',
+            durationSec: 210,
+            playedAtMs: DateTime.now().millisecondsSinceEpoch,
+            listenedSec: 180,
+            sourceType: 'stream',
+          ),
+        );
+    container.read(historyRevisionProvider.notifier).bump();
+
+    // Open Library tab -> Import button opens Import Playlist sheet
+    await tester.tap(find.text('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 220));
+    expect(find.text('Import'), findsOneWidget);
+    await tester.tap(find.text('Import'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(find.text('Import Playlist'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.close_rounded).last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 240));
+
+    // Open Stats tab -> Listening DNA & Save My Current Era Mix creates playlist
+    await tester.tap(find.text('Stats'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 280));
+    expect(find.text('Listening DNA'), findsOneWidget);
+    final beforeCount = container.read(libraryProvider).playlists.length;
+    await tester.tap(find.byKey(const ValueKey('save-era-mix-btn')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 160));
+    expect(container.read(libraryProvider).playlists.length, beforeCount + 1);
+  });
+
+  testWidgets('Phase 5: JamHostSheet shows setup prompt when backendUrl missing', (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(bridge),
+        ],
+        child: const MaterialApp(
+          home: Scaffold(body: JamHostSheet()),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Shared Jam Queue'), findsOneWidget);
+    expect(find.byKey(const ValueKey('start-jam-btn')), findsOneWidget);
   });
 }
 

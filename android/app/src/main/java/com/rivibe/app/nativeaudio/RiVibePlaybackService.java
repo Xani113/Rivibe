@@ -2,7 +2,9 @@ package com.rivibe.app.nativeaudio;
 
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.media.audiofx.BassBoost;
 import android.media.audiofx.LoudnessEnhancer;
+import android.media.audiofx.PresetReverb;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -73,37 +75,72 @@ public final class RiVibePlaybackService extends MediaSessionService {
     private static final class LoudnessSlot {
         @Nullable
         private LoudnessEnhancer enhancer;
+        @Nullable
+        private BassBoost bassBoost;
+        @Nullable
+        private PresetReverb presetReverb;
         private int boundSessionId = C.AUDIO_SESSION_ID_UNSET;
 
-        void apply(int sessionId, boolean enabled) {
+        void apply(int sessionId, @NonNull AudioQualityConfig.AudioEngineConfig cfg) {
+            boolean loudnessEnabled = cfg.loudnessNormalization;
+            int bassBoostStrength = cfg.bassBoostStrength;
+            int reverbPreset = cfg.reverbPreset;
             if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) {
                 release();
                 return;
             }
             if (boundSessionId != sessionId) {
                 release();
-                if (!enabled) {
-                    return;
-                }
+                boundSessionId = sessionId;
+            }
+
+            if (loudnessEnabled && enhancer == null) {
                 try {
                     enhancer = new LoudnessEnhancer(sessionId);
-                    boundSessionId = sessionId;
                 } catch (RuntimeException ignored) {
                     enhancer = null;
-                    boundSessionId = C.AUDIO_SESSION_ID_UNSET;
-                    return;
                 }
             }
             if (enhancer != null) {
                 try {
                     int gainMb = AudioQualityConfig.clampLoudnessGainMb(
-                            enabled ? AudioQualityConfig.MAX_LOUDNESS_GAIN_MB : 0
+                            loudnessEnabled ? AudioQualityConfig.MAX_LOUDNESS_GAIN_MB : 0
                     );
                     enhancer.setTargetGain(gainMb);
-                    enhancer.setEnabled(enabled);
+                    enhancer.setEnabled(loudnessEnabled);
                 } catch (RuntimeException ignored) {
                     // Some OEM HALs fail on effect updates; fail safely without stopping playback.
                 }
+            }
+
+            int clampedBass = AudioQualityConfig.clampBassBoostStrength(bassBoostStrength);
+            if (clampedBass > 0 && bassBoost == null) {
+                try {
+                    bassBoost = new BassBoost(0, sessionId);
+                } catch (RuntimeException ignored) {
+                    bassBoost = null;
+                }
+            }
+            if (bassBoost != null) {
+                try {
+                    bassBoost.setStrength((short) clampedBass);
+                    bassBoost.setEnabled(clampedBass > 0);
+                } catch (RuntimeException ignored) {}
+            }
+
+            int clampedReverb = AudioQualityConfig.clampReverbPreset(reverbPreset);
+            if (clampedReverb > 0 && presetReverb == null) {
+                try {
+                    presetReverb = new PresetReverb(0, sessionId);
+                } catch (RuntimeException ignored) {
+                    presetReverb = null;
+                }
+            }
+            if (presetReverb != null) {
+                try {
+                    presetReverb.setPreset((short) clampedReverb);
+                    presetReverb.setEnabled(clampedReverb > 0);
+                } catch (RuntimeException ignored) {}
             }
         }
 
@@ -117,6 +154,24 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 } catch (RuntimeException ignored) {}
                 enhancer = null;
             }
+            if (bassBoost != null) {
+                try {
+                    bassBoost.setEnabled(false);
+                } catch (RuntimeException ignored) {}
+                try {
+                    bassBoost.release();
+                } catch (RuntimeException ignored) {}
+                bassBoost = null;
+            }
+            if (presetReverb != null) {
+                try {
+                    presetReverb.setEnabled(false);
+                } catch (RuntimeException ignored) {}
+                try {
+                    presetReverb.release();
+                } catch (RuntimeException ignored) {}
+                presetReverb = null;
+            }
             boundSessionId = C.AUDIO_SESSION_ID_UNSET;
         }
     }
@@ -128,7 +183,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
         @Override
         public void onAudioSessionIdChanged(int audioSessionId) {
             NativeStreamRegistry.getInstance().setActiveAudioSessionId(audioSessionId);
-            primaryLoudnessSlot.apply(audioSessionId, currentConfig.loudnessNormalization);
+            primaryLoudnessSlot.apply(audioSessionId, currentConfig);
         }
 
         @Override
@@ -174,7 +229,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
     private final Player.Listener standbyListener = new Player.Listener() {
         @Override
         public void onAudioSessionIdChanged(int audioSessionId) {
-            standbyLoudnessSlot.apply(audioSessionId, currentConfig.loudnessNormalization);
+            standbyLoudnessSlot.apply(audioSessionId, currentConfig);
         }
 
         @Override
@@ -299,7 +354,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
         primary = buildExoPlayer(true);
         primary.addListener(primaryListener);
         registry.setActiveAudioSessionId(primary.getAudioSessionId());
-        primaryLoudnessSlot.apply(primary.getAudioSessionId(), currentConfig.loudnessNormalization);
+        primaryLoudnessSlot.apply(primary.getAudioSessionId(), currentConfig);
 
         sessionPlayer = new MutableDelegatingPlayer(primary, transportHooks);
 
@@ -387,12 +442,12 @@ public final class RiVibePlaybackService extends MediaSessionService {
         if (primary != null) {
             primary.setSkipSilenceEnabled(next.skipSilence);
             primary.setPlaybackParameters(params);
-            primaryLoudnessSlot.apply(primary.getAudioSessionId(), next.loudnessNormalization);
+            primaryLoudnessSlot.apply(primary.getAudioSessionId(), next);
         }
         if (standby != null) {
             standby.setSkipSilenceEnabled(next.skipSilence);
             standby.setPlaybackParameters(params);
-            standbyLoudnessSlot.apply(standby.getAudioSessionId(), next.loudnessNormalization);
+            standbyLoudnessSlot.apply(standby.getAudioSessionId(), next);
         }
 
         if (next.crossfadeSec <= 0) {
@@ -610,7 +665,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
         int newSessionId = newPrimary.getAudioSessionId();
         NativeStreamRegistry.getInstance().setActiveAudioSessionId(newSessionId);
-        primaryLoudnessSlot.apply(newSessionId, currentConfig.loudnessNormalization);
+        primaryLoudnessSlot.apply(newSessionId, currentConfig);
 
         primary = newPrimary;
         standby = oldPrimary;

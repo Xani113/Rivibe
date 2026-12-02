@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import '../core/format_utils.dart';
 import '../core/theme.dart';
+import '../engine/vibe_engine.dart';
+import '../models/music_models.dart';
 import '../services/history_storage.dart';
 import '../state/app_providers.dart';
 import '../state/library_provider.dart';
@@ -28,6 +30,19 @@ int _statRangeMs(_StatRange r) {
     _StatRange.y1 => now - const Duration(days: 365).inMilliseconds,
     _StatRange.all => 0,
   };
+}
+
+String _describePeakHour(int hour) {
+  final h12 = hour == 0 ? 12 : (hour > 12 ? hour - 12 : hour);
+  final suffix = hour >= 12 ? 'PM' : 'AM';
+  final phase = (hour >= 22 || hour < 5)
+      ? 'Night Owl'
+      : (hour < 12)
+          ? 'Morning Focus'
+          : (hour < 17)
+              ? 'Afternoon Flow'
+              : 'Evening Pulse';
+  return '$h12 $suffix · $phase';
 }
 
 class StatsScreen extends ConsumerStatefulWidget {
@@ -133,6 +148,20 @@ class _StatsSliver extends ConsumerWidget {
 
         final totalPlays = entries.length;
         final totalMins = entries.fold(0, (s, e) => s + e.listenedSec) ~/ 60;
+        final hourCounts = <int, int>{};
+        for (final e in entries) {
+          final h = DateTime.fromMillisecondsSinceEpoch(e.playedAtMs).hour;
+          hourCounts[h] = (hourCounts[h] ?? 0) + 1;
+        }
+        final peakHourEntry = hourCounts.entries.isEmpty
+            ? null
+            : (hourCounts.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first;
+        final peakHourLabel = peakHourEntry == null
+            ? 'Warming up'
+            : _describePeakHour(peakHourEntry.key);
+        final loyaltyPct = totalPlays == 0
+            ? 0
+            : (((totalPlays - songCount.length) / totalPlays) * 100).round().clamp(0, 100);
 
         return SliverPadding(
           padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
@@ -144,6 +173,95 @@ class _StatsSliver extends ConsumerWidget {
                   const SizedBox(width: 10),
                   _StatCard(label: 'Minutes', value: '$totalMins'),
                 ],
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF121622),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: RiVibeColors.borderSubtle),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.auto_graph_rounded,
+                            size: 16, color: RiVibeColors.accentBright),
+                        const SizedBox(width: 6),
+                        const Expanded(
+                          child: Text(
+                            'Listening DNA',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            '$loyaltyPct% Loyalty',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: RiVibeColors.accentBright,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Peak vibe: $peakHourLabel • ${songCount.length} unique tracks',
+                      style: const TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('save-era-mix-btn'),
+                        onPressed: () {
+                          final lib = ref.read(libraryProvider);
+                          final topHistoryTracks = topSongs
+                              .take(12)
+                              .map((s) => trackFromHistoryEntry(s.$2, catalogById))
+                              .toList();
+                          final seedIds = topHistoryTracks.map((t) => t.id).toSet();
+                          final rankedExtras = rankRecommendations(
+                            lib.catalog,
+                            lib.tasteProfile,
+                            excludeIds: seedIds,
+                            limit: math.max(10, 25 - topHistoryTracks.length),
+                          ).map((r) => r.track);
+                          final mix = <Track>[...topHistoryTracks, ...rankedExtras].take(25).toList();
+                          if (mix.isEmpty) return;
+                          final label = _statRangeLabel(range);
+                          ref.read(libraryProvider.notifier).createPlaylistWithTracks(
+                                'Current Era Mix ($label)',
+                                mix,
+                                description: 'Generated from your Listening DNA ($peakHourLabel)',
+                              );
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                'Saved "Current Era Mix ($label)" (${mix.length} songs) to Library',
+                              ),
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.playlist_add_rounded,
+                            size: 16, color: RiVibeColors.accentBright),
+                        label: const Text(
+                          'Save My Current Era Mix',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 22),
               const Text(

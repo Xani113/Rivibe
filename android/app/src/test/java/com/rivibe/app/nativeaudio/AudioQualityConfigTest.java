@@ -63,4 +63,19 @@ public class AudioQualityConfigTest {
         assertEquals("MEDIUM", a.audioQuality);
         assertEquals("IN", a.contentCountry);
     }
+
+    @Test
+    public void bassBoostAndReverbPreset_clampAndParticipateInConfigEquality() {
+        assertEquals(0, AudioQualityConfig.clampBassBoostStrength(-50));
+        assertEquals(1000, AudioQualityConfig.clampBassBoostStrength(2500));
+        assertEquals(0, AudioQualityConfig.clampReverbPreset(-1));
+        assertEquals(6, AudioQualityConfig.clampReverbPreset(99));
+
+        AudioQualityConfig.AudioEngineConfig fx = new AudioQualityConfig.AudioEngineConfig(
+                4, true, false, true, "HIGH", 0.85f, 0.88f, "US", 650, 4
+        );
+        assertEquals(650, fx.bassBoostStrength);
+        assertEquals(4, fx.reverbPreset);
+        assertNotEquals(AudioQualityConfig.AudioEngineConfig.defaults(), fx);
+    }
 }

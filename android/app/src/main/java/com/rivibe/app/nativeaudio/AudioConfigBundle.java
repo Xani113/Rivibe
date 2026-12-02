@@ -17,6 +17,8 @@ public final class AudioConfigBundle {
     private static final String KEY_PLAYBACK_SPEED = "playbackSpeed";
     private static final String KEY_PITCH_RATIO = "pitchRatio";
     private static final String KEY_CONTENT_COUNTRY = "contentCountry";
+    private static final String KEY_BASS_BOOST_STRENGTH = "bassBoostStrength";
+    private static final String KEY_REVERB_PRESET = "reverbPreset";
 
     private AudioConfigBundle() {}
 
@@ -31,6 +33,8 @@ public final class AudioConfigBundle {
         b.putFloat(KEY_PLAYBACK_SPEED, cfg.playbackSpeed);
         b.putFloat(KEY_PITCH_RATIO, cfg.pitchRatio);
         b.putString(KEY_CONTENT_COUNTRY, cfg.contentCountry);
+        b.putInt(KEY_BASS_BOOST_STRENGTH, cfg.bassBoostStrength);
+        b.putInt(KEY_REVERB_PRESET, cfg.reverbPreset);
         return b;
     }
 
@@ -47,7 +51,9 @@ public final class AudioConfigBundle {
                 b.getString(KEY_AUDIO_QUALITY, "AUTO"),
                 b.getFloat(KEY_PLAYBACK_SPEED, 1.0f),
                 b.getFloat(KEY_PITCH_RATIO, 1.0f),
-                b.getString(KEY_CONTENT_COUNTRY, "")
+                b.getString(KEY_CONTENT_COUNTRY, ""),
+                b.getInt(KEY_BASS_BOOST_STRENGTH, 0),
+                b.getInt(KEY_REVERB_PRESET, 0)
         );
     }
 }

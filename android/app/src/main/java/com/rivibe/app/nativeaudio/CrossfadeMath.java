@@ -12,6 +12,17 @@ public final class CrossfadeMath {
 
     private CrossfadeMath() {}
 
+    public static int smartCrossfadeSec(int baseSec, double tempoNorm, double energyNorm) {
+        int clampedBase = AudioQualityConfig.clampCrossfadeSec(baseSec);
+        if (clampedBase <= 0) return 0;
+        double safeTempo = Double.isFinite(tempoNorm) ? clampUnit(tempoNorm) : 0.5;
+        double safeEnergy = Double.isFinite(energyNorm) ? clampUnit(energyNorm) : 0.5;
+        // High-tempo upbeat tracks blend tighter; chill/ambient tracks extend fade slightly.
+        double scale = 1.15 - (safeTempo * 0.22 + safeEnergy * 0.16);
+        int adjusted = (int) Math.round((double) clampedBase * scale);
+        return Math.max(1, AudioQualityConfig.clampCrossfadeSec(adjusted));
+    }
+
     public static long effectiveCrossfadeMs(long durationMs, int crossfadeSec) {
         int clampedSec = AudioQualityConfig.clampCrossfadeSec(crossfadeSec);
         if (clampedSec <= 0 || durationMs <= MIN_TRACK_DURATION_MS) {

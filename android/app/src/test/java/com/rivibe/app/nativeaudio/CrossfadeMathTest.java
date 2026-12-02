@@ -86,4 +86,13 @@ public class CrossfadeMathTest {
         assertTrue(sm.isIdle());
         assertNull(sm.getPreparedNextMediaId());
     }
+
+    @Test
+    public void smartCrossfadeSec_adaptsDurationToTempoAndEnergy() {
+        assertEquals(0, CrossfadeMath.smartCrossfadeSec(0, 0.9, 0.9));
+        int chillFade = CrossfadeMath.smartCrossfadeSec(6, 0.1, 0.1);
+        int clubFade = CrossfadeMath.smartCrossfadeSec(6, 0.95, 0.95);
+        assertTrue(chillFade >= clubFade);
+        assertTrue(clubFade >= 1 && chillFade <= AudioQualityConfig.MAX_CROSSFADE_SEC);
+    }
 }

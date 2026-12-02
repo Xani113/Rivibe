@@ -152,16 +152,21 @@ List<Track> _computeHomeTracks(
   TasteProfile taste,
   MoodId mood, {
   bool hideExplicit = false,
+  bool studioAudioOnly = false,
+  double energyBias = 0.0,
 }) {
   final playable = catalog
       .where(
         (t) =>
             t.source != MusicProviderId.seed &&
             t.streamType != StreamType.none &&
-            (!hideExplicit || !t.explicit),
+            (!hideExplicit || !t.explicit) &&
+            !isTrackBlocked(t, taste),
       )
       .toList();
-  final fallbackPool = hideExplicit ? catalog.where((t) => !t.explicit).toList() : catalog;
+  final fallbackPool = catalog
+      .where((t) => (!hideExplicit || !t.explicit) && !isTrackBlocked(t, taste))
+      .toList();
   final pool = playable.isNotEmpty ? playable : fallbackPool;
   return rankRecommendations(
     pool,
@@ -169,6 +174,8 @@ List<Track> _computeHomeTracks(
     limit: 24,
     maxPerArtist: 3,
     moodFilter: mood,
+    studioAudioOnly: studioAudioOnly,
+    energyBias: energyBias,
   ).map((s) => s.track).toList(growable: false);
 }
 
@@ -185,12 +192,15 @@ class LibraryNotifier extends Notifier<LibraryState> {
   Timer? _catalogSaveDebounce;
   int _searchRequestSeq = 0;
   List<Track> _rawSearchResults = const [];
+  bool _disposed = false;
 
   bool get _hideExplicit => ref.read(settingsProvider).hideExplicit;
 
   @override
   LibraryState build() {
+    _disposed = false;
     ref.onDispose(() {
+      _disposed = true;
       _searchDebounce?.cancel();
       _catalogSaveDebounce?.cancel();
     });
@@ -209,6 +219,14 @@ class LibraryNotifier extends Notifier<LibraryState> {
       (prev, next) {
         if (prev != next) {
           unawaited(refreshExploreAndHomeShelves());
+        }
+      },
+    );
+    ref.listen<bool>(
+      settingsProvider.select((s) => s.studioAudioOnly),
+      (prev, next) {
+        if (prev != next) {
+          _applyDiscoveryRules();
         }
       },
     );
@@ -232,6 +250,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
     final hasCachedLive = catalog.any((t) => t.source != MusicProviderId.seed);
 
     Future.microtask(() {
+      if (_disposed) return;
       loadDiscovery(taste.preferredMood);
       if (initialRecent.isNotEmpty) {
         unawaited(ref.read(historyStorageProvider).migrateFromRecentTracks(initialRecent));
@@ -390,11 +409,13 @@ class LibraryNotifier extends Notifier<LibraryState> {
   }
 
   Future<void> loadDiscovery(MoodId mood) async {
+    if (_disposed) return;
     final hasCachedLive = state.catalog.any((t) => t.source != MusicProviderId.seed);
     if (!hasCachedLive && !state.isLoadingCatalog) {
       state = state.copyWith(isLoadingCatalog: true);
     }
     final tracks = await _api.fetchDiscoveryTracks(mood);
+    if (_disposed) return;
     registerTracks(tracks);
     if (state.isLoadingCatalog) {
       state = state.copyWith(isLoadingCatalog: false);
@@ -403,6 +424,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
   }
 
   Future<void> refreshExploreAndHomeShelves() async {
+    if (_disposed) return;
     final country = ref.read(settingsProvider).contentCountry;
     state = state.copyWith(isLoadingHomeShelves: true);
     try {
@@ -417,6 +439,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
           catalogFallback: state.catalog,
         ),
       ]);
+      if (_disposed) return;
       final cats = results[0] as List<ExploreCategory>;
       final shelves = results[1] as List<HomeShelf>;
       state = state.copyWith(
@@ -425,7 +448,9 @@ class LibraryNotifier extends Notifier<LibraryState> {
         isLoadingHomeShelves: false,
       );
     } catch (_) {
-      state = state.copyWith(isLoadingHomeShelves: false);
+      if (!_disposed) {
+        state = state.copyWith(isLoadingHomeShelves: false);
+      }
     }
   }
 
@@ -799,6 +824,74 @@ class LibraryNotifier extends Notifier<LibraryState> {
     ref.read(authProvider.notifier).scheduleSyncFromLibrary();
   }
 
+  void _applyDiscoveryRules() {
+    final s = ref.read(settingsProvider);
+    state = state.copyWith(
+      homeTracks: _computeHomeTracks(
+        state.catalog,
+        state.tasteProfile,
+        state.activeMood,
+        hideExplicit: s.hideExplicit,
+        studioAudioOnly: s.studioAudioOnly,
+        energyBias: s.autoplayEnergyBias,
+      ),
+    );
+  }
+
+  void blockArtist(String artistName) {
+    final clean = artistName.trim();
+    if (clean.isEmpty) return;
+    final norm = normalizeText(clean);
+    final prev = state.tasteProfile.blockedArtists;
+    if (prev.any((a) => normalizeText(a) == norm)) return;
+    final nextTaste = state.tasteProfile.copyWith(
+      blockedArtists: [...prev, clean],
+    );
+    state = state.copyWith(tasteProfile: nextTaste);
+    _applyDiscoveryRules();
+    unawaited(_storage.saveTasteProfile(nextTaste));
+    ref.read(authProvider.notifier).scheduleSyncFromLibrary();
+  }
+
+  void unblockArtist(String artistName) {
+    final norm = normalizeText(artistName);
+    final nextArtists = state.tasteProfile.blockedArtists
+        .where((a) => normalizeText(a) != norm)
+        .toList(growable: false);
+    final nextTaste = state.tasteProfile.copyWith(blockedArtists: nextArtists);
+    state = state.copyWith(tasteProfile: nextTaste);
+    _applyDiscoveryRules();
+    unawaited(_storage.saveTasteProfile(nextTaste));
+    ref.read(authProvider.notifier).scheduleSyncFromLibrary();
+  }
+
+  void addBlockedKeyword(String keyword) {
+    final clean = keyword.trim();
+    if (clean.isEmpty) return;
+    final norm = normalizeText(clean);
+    final prev = state.tasteProfile.blockedKeywords;
+    if (prev.any((k) => normalizeText(k) == norm)) return;
+    final nextTaste = state.tasteProfile.copyWith(
+      blockedKeywords: [...prev, clean],
+    );
+    state = state.copyWith(tasteProfile: nextTaste);
+    _applyDiscoveryRules();
+    unawaited(_storage.saveTasteProfile(nextTaste));
+    ref.read(authProvider.notifier).scheduleSyncFromLibrary();
+  }
+
+  void removeBlockedKeyword(String keyword) {
+    final norm = normalizeText(keyword);
+    final nextKeywords = state.tasteProfile.blockedKeywords
+        .where((k) => normalizeText(k) != norm)
+        .toList(growable: false);
+    final nextTaste = state.tasteProfile.copyWith(blockedKeywords: nextKeywords);
+    state = state.copyWith(tasteProfile: nextTaste);
+    _applyDiscoveryRules();
+    unawaited(_storage.saveTasteProfile(nextTaste));
+    ref.read(authProvider.notifier).scheduleSyncFromLibrary();
+  }
+
   void recordPlay(Track track) {
     registerTracks([track]);
     final pauseHistory = ref.read(settingsProvider).pauseListenHistory;
@@ -834,6 +927,44 @@ class LibraryNotifier extends Notifier<LibraryState> {
       description: description.trim().isEmpty ? 'Created in RiVibe' : description.trim(),
       coverUrl: initialTrack?.artworkUrl ?? state.catalog.firstOrNull?.artworkUrl ?? '',
       trackIds: initialTrack != null ? [initialTrack.id] : const [],
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    final next = [...state.playlists, created];
+    state = state.copyWith(playlists: next);
+    unawaited(_storage.savePlaylists(next));
+    ref.read(authProvider.notifier).scheduleSyncFromLibrary();
+    return created;
+  }
+
+  Playlist createPlaylistWithTracks(
+    String name,
+    List<Track> tracks, {
+    String description = 'Created in RiVibe',
+  }) {
+    if (tracks.isNotEmpty) registerTracks(tracks);
+    final seen = <String>{};
+    final ids = <String>[];
+    for (final t in tracks) {
+      if (seen.add(t.id)) ids.add(t.id);
+    }
+    final cover = tracks.firstWhere((t) => t.artworkUrl.isNotEmpty, orElse: () => const Track(
+      id: '',
+      title: '',
+      artist: '',
+      album: '',
+      artworkUrl: '',
+      streamType: StreamType.none,
+      durationSec: 0,
+      genres: [],
+      moods: [],
+      source: MusicProviderId.seed,
+    )).artworkUrl;
+    final created = Playlist(
+      id: 'pl-${DateTime.now().millisecondsSinceEpoch}',
+      name: name.trim().isEmpty ? 'Untitled Playlist' : name.trim(),
+      description: description.trim().isEmpty ? 'Created in RiVibe' : description.trim(),
+      coverUrl: cover,
+      trackIds: ids,
       createdAt: DateTime.now().millisecondsSinceEpoch,
     );
     final next = [...state.playlists, created];

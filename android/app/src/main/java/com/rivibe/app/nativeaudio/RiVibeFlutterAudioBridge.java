@@ -7,14 +7,19 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.media.audiofx.AudioEffect;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
@@ -91,6 +96,11 @@ public final class RiVibeFlutterAudioBridge
     private volatile boolean currentMuted = false;
     private volatile long switchGraceUntilMs = 0L;
     private boolean tickerRunning = false;
+    private volatile String lastEmittedAudioRoute = "";
+    @Nullable
+    private final AudioManager audioManager;
+    @Nullable
+    private final AudioDeviceCallback audioDeviceCallback;
 
     private final Runnable progressTicker = new Runnable() {
         @Override
@@ -186,6 +196,24 @@ public final class RiVibeFlutterAudioBridge
 
         this.eventChannel = new EventChannel(engine.getDartExecutor().getBinaryMessenger(), EVENT_CHANNEL);
         this.eventChannel.setStreamHandler(this);
+        this.audioManager = (AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
+        if (this.audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            this.audioDeviceCallback = new AudioDeviceCallback() {
+                @Override
+                public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+                    emitAudioRouteIfChanged();
+                }
+
+                @Override
+                public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+                    emitAudioRouteIfChanged();
+                }
+            };
+            this.audioManager.registerAudioDeviceCallback(this.audioDeviceCallback, mainHandler);
+        } else {
+            this.audioDeviceCallback = null;
+        }
+        this.lastEmittedAudioRoute = detectCurrentAudioRoute();
 
         NativeStreamRegistry.getInstance().setMediaTransportListener(
                 new NativeStreamRegistry.MediaTransportActionListener() {
@@ -246,6 +274,7 @@ public final class RiVibeFlutterAudioBridge
             case "getPlaybackState" -> handleGetPlaybackState(result);
             case "minimizeApp" -> handleMinimizeApp(result);
             case "configureAudioEngine" -> handleConfigureAudioEngine(call, result);
+            case "getAudioRoute" -> result.success(detectCurrentAudioRoute());
             case "openSystemEqualizer" -> handleOpenSystemEqualizer(result);
             case "clearStreamCache" -> handleClearStreamCache(result);
             case "exportBackupFile" -> handleExportBackupFile(call, result);
@@ -265,6 +294,7 @@ public final class RiVibeFlutterAudioBridge
             case "clearOfflineAudioCache" -> handleClearOfflineAudioCache(result);
             case "getAppBuildInfo" -> result.success(AppUpdateHelper.getAppBuildInfo(appContext));
             case "downloadAndInstallApk" -> handleDownloadAndInstallApk(call, result);
+            case "shareImageFile" -> handleShareImageFile(call, result);
             default -> result.notImplemented();
         }
     }
@@ -556,6 +586,8 @@ public final class RiVibeFlutterAudioBridge
             pitchRatio = semiArg != null ? Math.pow(2.0, semiArg.doubleValue() / 12.0) : 1.0;
         }
         String contentCountry = strArg(call, "contentCountry", "AUTO");
+        int bassBoostStrength = intArg(call, "bassBoostStrength", 0);
+        int reverbPreset = intArg(call, "reverbPreset", 0);
 
         AudioQualityConfig.AudioEngineConfig cfg = new AudioQualityConfig.AudioEngineConfig(
                 crossfadeSec,
@@ -565,7 +597,9 @@ public final class RiVibeFlutterAudioBridge
                 audioQuality,
                 AudioQualityConfig.clampSpeed(speed),
                 AudioQualityConfig.clampPitchRatio(pitchRatio),
-                contentCountry
+                contentCountry,
+                bassBoostStrength,
+                reverbPreset
         );
 
         NativeStreamRegistry.getInstance().updateAudioConfig(cfg);
@@ -982,8 +1016,50 @@ public final class RiVibeFlutterAudioBridge
         return resolver.openOutputStream(uri);
     }
 
+    private String detectCurrentAudioRoute() {
+        if (audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            AudioDeviceInfo[] outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
+            for (AudioDeviceInfo dev : outputs) {
+                int type = dev.getType();
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                        && (type == AudioDeviceInfo.TYPE_BLE_HEADSET
+                                || type == AudioDeviceInfo.TYPE_BLE_SPEAKER)) {
+                    return "bluetooth";
+                }
+                if (type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP
+                        || type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                        || type == AudioDeviceInfo.TYPE_HEARING_AID) {
+                    return "bluetooth";
+                }
+                if (type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+                        || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+                        || type == AudioDeviceInfo.TYPE_USB_HEADSET
+                        || type == AudioDeviceInfo.TYPE_USB_DEVICE) {
+                    return "wired";
+                }
+            }
+        }
+        return "speaker";
+    }
+
+    private void emitAudioRouteIfChanged() {
+        String route = detectCurrentAudioRoute();
+        if (!route.equals(lastEmittedAudioRoute)) {
+            lastEmittedAudioRoute = route;
+            Map<String, Object> payload = new HashMap<>();
+            payload.put("type", "audioRoute");
+            payload.put("route", route);
+            sendEvent(payload);
+        }
+    }
+
     public void dispose() {
         NativeStreamRegistry.getInstance().setMediaTransportListener(null);
+        if (audioManager != null
+                && audioDeviceCallback != null
+                && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
+        }
         MethodChannel.Result pending = pendingBackupResult;
         int op = pendingBackupOp;
         pendingBackupResult = null;
@@ -1209,6 +1285,47 @@ public final class RiVibeFlutterAudioBridge
                 ));
             }
         });
+    }
+
+    private void handleShareImageFile(MethodCall call, MethodChannel.Result result) {
+        String filePath = strArg(call, "filePath", "").trim();
+        String text = strArg(call, "text", "").trim();
+        if (filePath.isEmpty()) {
+            result.success(false);
+            return;
+        }
+        try {
+            File target = new File(filePath).getCanonicalFile();
+            File cacheRoot = appContext.getCacheDir().getCanonicalFile();
+            String rootPrefix = cacheRoot.getPath() + File.separator;
+            if (!target.exists() || !target.isFile() || !target.getPath().startsWith(rootPrefix)) {
+                result.success(false);
+                return;
+            }
+            Uri contentUri = FileProvider.getUriForFile(
+                    appContext,
+                    appContext.getPackageName() + ".fileprovider",
+                    target
+            );
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType("image/png");
+            share.putExtra(Intent.EXTRA_STREAM, contentUri);
+            if (!text.isEmpty()) {
+                share.putExtra(Intent.EXTRA_TEXT, text);
+            }
+            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent chooser = Intent.createChooser(share, "Share Lyric Card");
+            chooser.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (activity != null) {
+                activity.startActivity(chooser);
+            } else {
+                chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                appContext.startActivity(chooser);
+            }
+            result.success(true);
+        } catch (Exception ex) {
+            result.success(false);
+        }
     }
 
     private static List<Map<String, Object>> jsonArrayToList(JSONArray array) {
