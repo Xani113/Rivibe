@@ -158,7 +158,7 @@ public final class InnertubeMusicClient {
 
         JSONArray merged = new JSONArray();
         Set<String> seenIds = new HashSet<>();
-        for (JSONArray list : new JSONArray[] { broadParsed, songParsed }) {
+        for (JSONArray list : new JSONArray[] { songParsed, broadParsed }) {
             for (int i = 0; i < list.length() && merged.length() < targetLimit; i++) {
                 JSONObject item = list.optJSONObject(i);
                 if (item == null) continue;

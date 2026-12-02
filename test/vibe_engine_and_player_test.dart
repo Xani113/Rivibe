@@ -2789,7 +2789,86 @@ void main() {
       await notifier.prevTrack(forcePrevious: true);
       expect(container.read(playerProvider).queueIndex, 2);
     });
+
+    test('Search avoids bogus zero-fan Deezer artists, synthetic word-match artists, and iTunes noise', () async {
+      final zeroFanClient = MockClient((req) async {
+        final u = req.url.toString();
+        if (u.contains('api.deezer.com/search/artist')) {
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'name': 'Alfaaz Music',
+                  'nb_fan': 0,
+                  'picture_medium': 'https://cdn-images.dzcdn.net/images/artist/fake/250x250.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 404);
+      });
+      final bridge = _UnitFakeBridge();
+      addTearDown(bridge.controller.close);
+      final api = MusicApiService(bridge, zeroFanClient);
+      expect(await api.fetchArtistImageUrl('Alfaaz'), '');
+
+      final tracks = List.generate(
+        6,
+        (i) => _makeTrack(
+          'yt-$i',
+          title: 'Alfaaz Track $i',
+          artist: i == 0 ? 'Unrelated Random Words' : 'Hamza Malik',
+          popularity: 70,
+        ).copyWith(youtubeVideoId: 'vid_$i'),
+      );
+      final results = MusicApiService.buildUnifiedSearchResults(
+        query: 'Alfaaz',
+        tracks: tracks,
+      );
+      // Should not invent a synthetic artist from partial words or single low-popularity song title overlap
+      expect(results.whereType<UnifiedArtistSearchItem>(), isEmpty);
+
+      final nativeBridge = _SearchNativeMockBridge(tracks);
+      addTearDown(nativeBridge.controller.close);
+      final itunesMockClient = MockClient((req) async {
+        if (req.url.toString().contains('itunes.apple.com')) {
+          return http.Response(
+            jsonEncode({
+              'results': [
+                {
+                  'trackId': 999999,
+                  'trackName': 'Alfaaz Noise',
+                  'artistName': 'Bogus iTunes Artist',
+                  'collectionName': 'Spam Album',
+                  'trackTimeMillis': 180000,
+                  'artworkUrl100': 'https://example.invalid/art.jpg',
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
+      final nativeApi = MusicApiService(nativeBridge, itunesMockClient);
+      final merged = await nativeApi.searchAllMusic('Alfaaz');
+      expect(merged.length, 6);
+      expect(merged.every((t) => t.id.startsWith('yt-')), isTrue);
+    });
   });
+}
+
+class _SearchNativeMockBridge extends _UnitFakeBridge {
+  _SearchNativeMockBridge(this.songs);
+  final List<Track> songs;
+
+  @override
+  bool get isNativeAvailable => true;
+
+  @override
+  Future<List<Track>> searchCatalog(String query, {int limit = 14}) async => songs;
 }
 
 class _QueueNativeMockBridge extends _UnitFakeBridge {

@@ -563,7 +563,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
     final bestEntry = scores.entries.reduce((a, b) => a.value >= b.value ? a : b);
     final bestExact = exactHits[bestEntry.key] ?? 0;
     if (bestEntry.value < 8) return null;
-    if (exactSongScore >= 14 && bestExact == 0) return null;
+    if (exactSongScore >= 14 && bestExact < 2) return null;
     return displayNames[bestEntry.key];
   }
 

@@ -303,8 +303,33 @@ public final class InnertubeJsonParser {
         }
     }
 
+    private static boolean isNonTrackListMetadata(JSONArray metaRuns) {
+        if (metaRuns == null || metaRuns.length() < 3) return false;
+        JSONObject first = metaRuns.optJSONObject(0);
+        JSONObject second = metaRuns.optJSONObject(1);
+        if (first == null || second == null) return false;
+        String sep = second.optString("text", "").trim();
+        if (!"•".equals(sep) && !"·".equals(sep)) return false;
+        if (first.optJSONObject("navigationEndpoint") != null) return false;
+        String label = first.optString("text", "").trim().toLowerCase(Locale.US);
+        return "playlist".equals(label)
+                || "community playlist".equals(label)
+                || "featured playlist".equals(label)
+                || "album".equals(label)
+                || "ep".equals(label)
+                || "podcast".equals(label)
+                || "episode".equals(label)
+                || "audiobook".equals(label)
+                || "artist".equals(label)
+                || "profile".equals(label)
+                || "channel".equals(label)
+                || "station".equals(label)
+                || "radio".equals(label);
+    }
+
     private static JSONObject parseMusicResponsiveListItem(JSONObject renderer) {
-        String videoId = optString(renderer, "playlistItemData", "videoId");
+        String playlistItemVideoId = optString(renderer, "playlistItemData", "videoId");
+        String videoId = playlistItemVideoId;
         if (videoId.isEmpty()) {
             videoId = optString(
                     renderer,
@@ -322,6 +347,11 @@ public final class InnertubeJsonParser {
         }
         if (videoId.isEmpty()) return null;
 
+        if (playlistItemVideoId.isEmpty()
+                && !optString(renderer, "navigationEndpoint", "browseEndpoint", "browseId").isEmpty()) {
+            return null;
+        }
+
         JSONArray flexColumns = renderer.optJSONArray("flexColumns");
         if (flexColumns == null || flexColumns.length() == 0) return null;
 
@@ -337,6 +367,9 @@ public final class InnertubeJsonParser {
         JSONArray metaRuns = flexColumns.length() > 1
                 ? optArray(flexColumns.optJSONObject(1), "musicResponsiveListItemFlexColumnRenderer", "text", "runs")
                 : null;
+        if (playlistItemVideoId.isEmpty() && isNonTrackListMetadata(metaRuns)) {
+            return null;
+        }
 
         ParsedMetadata meta = parseRunsMetadata(metaRuns);
         String album = meta.album;
@@ -1178,14 +1211,6 @@ public final class InnertubeJsonParser {
         for (String[] pair : candidates) {
             String lc = pair[0].trim().toLowerCase(Locale.US).replaceAll("\\s+", " ");
             if (lc.equals(normTarget)) {
-                return pair[1];
-            }
-        }
-        for (String[] pair : candidates) {
-            String lc = pair[0].trim().toLowerCase(Locale.US).replaceAll("\\s+", " ");
-            if (lc.isEmpty()) continue;
-            if (lc.startsWith(normTarget + " ")
-                    || (normTarget.length() >= 4 && lc.contains(normTarget))) {
                 return pair[1];
             }
         }

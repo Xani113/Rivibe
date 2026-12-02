@@ -348,5 +348,51 @@ public class InnertubeJsonParserTest {
                 "UC_hamza_malik",
                 InnertubeJsonParser.extractArtistBrowseId(new JSONObject(unrelatedSearchJson), "Hamza Malik")
         );
+
+        String prefixChannelJson = "{"
+                + "\"contents\":{\"musicShelfRenderer\":{\"contents\":["
+                + "{\"musicResponsiveListItemRenderer\":{"
+                + "\"flexColumns\":[{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Alfaaz Music\"}]}}}],"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"UC_alfaaz_music_uploader\"}}"
+                + "}}"
+                + "]}}}";
+        assertEquals(
+                "",
+                InnertubeJsonParser.extractArtistBrowseId(new JSONObject(prefixChannelJson), "Alfaaz")
+        );
+    }
+
+    @Test
+    public void parseSearchSongs_skipsNonTrackBrowseAndPodcastRows() throws Exception {
+        String searchJson = "{"
+                + "\"contents\":{\"musicShelfRenderer\":{\"contents\":["
+                + "{\"musicResponsiveListItemRenderer\":{"
+                + "\"flexColumns\":["
+                + "{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Alfaaz Mix\"}]}}},"
+                + "{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Playlist\"},{\"text\":\" • \"},{\"text\":\"Someone\"}]}}}"
+                + "],"
+                + "\"overlay\":{\"musicItemThumbnailOverlayRenderer\":{\"content\":{\"musicPlayButtonRenderer\":{\"playNavigationEndpoint\":{\"watchEndpoint\":{\"videoId\":\"vid_pl_1\"}}}}}},"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"VLPL_123\"}}"
+                + "}},"
+                + "{\"musicResponsiveListItemRenderer\":{"
+                + "\"flexColumns\":["
+                + "{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Random Podcast\"}]}}},"
+                + "{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Podcast\"},{\"text\":\" • \"},{\"text\":\"Some Host\"}]}}}"
+                + "],"
+                + "\"overlay\":{\"musicItemThumbnailOverlayRenderer\":{\"content\":{\"musicPlayButtonRenderer\":{\"playNavigationEndpoint\":{\"watchEndpoint\":{\"videoId\":\"vid_pod_1\"}}}}}}"
+                + "}},"
+                + "{\"musicResponsiveListItemRenderer\":{"
+                + "\"playlistItemData\":{\"videoId\":\"vid_song_1\"},"
+                + "\"flexColumns\":["
+                + "{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Alfaaz\"}]}}},"
+                + "{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Song\"},{\"text\":\" • \"},{\"text\":\"Hamza Malik\"},{\"text\":\" • \"},{\"text\":\"3:20\"}]}}}"
+                + "]"
+                + "}}"
+                + "]}}}";
+
+        JSONArray songs = InnertubeJsonParser.parseSearchSongs(new JSONObject(searchJson), 10);
+        assertEquals(1, songs.length());
+        assertEquals("vid_song_1", songs.getJSONObject(0).getString("youtubeVideoId"));
+        assertEquals("Hamza Malik", songs.getJSONObject(0).getString("artist"));
     }
 }

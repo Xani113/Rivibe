@@ -455,20 +455,19 @@ class MusicApiService {
       final nameWords = na.split(' ').where((w) => w.isNotEmpty).toList(growable: false);
       final strongNameMatch = na == nq ||
           na.startsWith('$nq ') ||
-          (nq.length >= 4 && na.startsWith(nq)) ||
-          nameWords.any((w) => w == nq);
+          (nq.length >= 4 && na.startsWith(nq));
       if (!isVerifiedDirect && !strongNameMatch) continue;
 
-      // Require multi-track non-derivative evidence (or exact/prefix popular artist match)
-      // so one-off compilations or song titles don't invent bogus artist rows.
+      // Require multi-track non-derivative evidence (or exact/prefix high-authority artist match)
+      // so one-off uploads or song titles don't invent bogus artist rows.
       if (!isVerifiedDirect) {
         final originalTrackCount = artist.tracks
             .where((t) => !_derivativeTrackRe.hasMatch('${t.title} ${t.artist}'))
             .length;
-        final strongArtistTrack = originalTrackCount >= 1 &&
-            ((na == nq && artist.maxTrackPopularity >= 70) ||
-                (na.startsWith('$nq ') && artist.maxTrackPopularity >= 85));
-        if (originalTrackCount < 2 && !strongArtistTrack) continue;
+        final highAuthorityArtistTrack = originalTrackCount >= 1 &&
+            (na == nq || na.startsWith('$nq ')) &&
+            artist.maxTrackPopularity >= 90;
+        if (originalTrackCount < 2 && !highAuthorityArtistTrack) continue;
       }
 
       final coreKey = _coreArtistKey(artist.name);
@@ -579,7 +578,9 @@ class MusicApiService {
         _bridge.searchCatalog(trimmed, limit: 18),
         searchItunes(trimmed, limit: 12),
       ).wait;
-      final merged = _mergeDeduplicate([nativeTracks, itunesPopTracks]);
+      final merged = nativeTracks.length >= 6
+          ? nativeTracks
+          : _mergeDeduplicate([nativeTracks, itunesPopTracks]);
       if (merged.isNotEmpty) {
         return rankSearchTracks(trimmed, merged, sortByPopularity: true);
       }
@@ -935,7 +936,9 @@ class MusicApiService {
       final candidate = (raw['name'] ?? '').toString();
       final pic = extractPic(raw);
       if (pic.isEmpty) continue;
-      final fans = (raw['nb_fan'] as num?)?.toInt() ?? 0;
+      final rawFans = raw['nb_fan'];
+      final fans = rawFans is num ? rawFans.toInt() : 0;
+      if (rawFans is num && fans < 25) continue;
       final nc = _canonicalArtistKey(candidate);
       if (nc == normTarget || nc.replaceAll(' ', '') == normTarget.replaceAll(' ', '')) {
         if (exactPic.isEmpty || fans > exactFans) {
@@ -1026,9 +1029,12 @@ class MusicApiService {
       catMatches,
     ]);
     final artistOnly = combined.where(matchesArtist).toList();
+    final scopedTracks = artistOnly.isNotEmpty
+        ? artistOnly
+        : (nativeProfile?.topTracks ?? const <Track>[]);
     final topTracks = rankSearchTracks(
       clean,
-      artistOnly.length >= 3 ? artistOnly : combined,
+      scopedTracks,
       sortByPopularity: true,
     ).take(25).toList();
 
