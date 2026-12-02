@@ -50,6 +50,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           correctedSearchQuery: s.correctedSearchQuery,
           searchResults: s.searchResults,
           searchSuggestions: s.searchSuggestions,
+          searchPlaylists: s.searchPlaylists,
           isSearching: s.isSearching,
           matchedArtistProfile: s.matchedArtistProfile,
           isLoadingArtistProfile: s.isLoadingArtistProfile,
@@ -93,6 +94,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           )
         : const <UnifiedSearchItem>[];
     final suggestions = hasQuery ? libSlice.searchSuggestions : const <String>[];
+    final searchPlaylists = hasQuery ? libSlice.searchPlaylists : const <RemotePlaylistSummary>[];
     final likedIds = libSlice.likedIds;
 
     return CustomScrollView(
@@ -227,12 +229,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   const SizedBox(height: 6),
                 ],
                 if ((libSlice.isSearching || libSlice.isLoadingArtistProfile) &&
-                    unifiedItems.isEmpty)
+                    unifiedItems.isEmpty &&
+                    searchPlaylists.isEmpty)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 20),
                     child: LinearProgressIndicator(minHeight: 2),
                   )
-                else if (unifiedItems.isEmpty)
+                else if (unifiedItems.isEmpty && searchPlaylists.isEmpty)
                   Container(
                     margin: const EdgeInsets.only(top: 12),
                     padding: const EdgeInsets.symmetric(vertical: 42, horizontal: 20),
@@ -303,6 +306,88 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             ]),
           ),
         ),
+        if (hasQuery && searchPlaylists.isNotEmpty)
+          SliverToBoxAdapter(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 0, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'PLAYLISTS',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 1.0,
+                      color: RiVibeColors.textMuted,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 168,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.only(right: 16),
+                      itemCount: searchPlaylists.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 10),
+                      itemBuilder: (_, idx) {
+                        final pl = searchPlaylists[idx];
+                        return SizedBox(
+                          width: 122,
+                          child: InkWell(
+                            key: ValueKey('search-playlist-${pl.id}'),
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () {
+                              libraryNotifier.addRecentSearch(query);
+                              if (pl.browseId.startsWith('local-pl:')) {
+                                overlayNotifier.selectPlaylist(
+                                  pl.browseId.substring('local-pl:'.length),
+                                );
+                              } else {
+                                overlayNotifier.openRemotePlaylist(pl);
+                              }
+                            },
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                ArtworkImage(
+                                  src: pl.artworkUrl,
+                                  youtubeVideoId: pl.youtubeVideoId,
+                                  width: 122,
+                                  height: 122,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  pl.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (pl.subtitle.isNotEmpty)
+                                  Text(
+                                    pl.subtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: RiVibeColors.textSecondary,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         if (hasQuery && unifiedItems.isNotEmpty)
           SliverPadding(
             padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),

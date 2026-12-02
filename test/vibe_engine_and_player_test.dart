@@ -54,8 +54,15 @@ class _UnitFakeBridge implements NativeAudioBridge {
   @override
   Stream<NativeAudioEvent> get events => controller.stream;
 
+  List<RemotePlaylistSummary> mockSearchPlaylists = const [];
+  RemotePlaylistDetail? mockPlaylistDetail;
+
   @override
   Future<List<Track>> searchCatalog(String query, {int limit = 14}) async => const [];
+
+  @override
+  Future<List<RemotePlaylistSummary>> searchPlaylists(String query, {int limit = 14}) async =>
+      mockSearchPlaylists;
 
   @override
   Future<List<Track>> getRecommendations({
@@ -188,9 +195,9 @@ class _UnitFakeBridge implements NativeAudioBridge {
   Future<RemotePlaylistDetail> fetchPlaylistTracks({
     String playlistId = '',
     String browseId = '',
-    int limit = 40,
+    int limit = 300,
   }) async =>
-      const RemotePlaylistDetail();
+      mockPlaylistDetail ?? const RemotePlaylistDetail();
 
   @override
   Future<List<String>> getSearchSuggestions(String query) async => const [];
@@ -2385,6 +2392,102 @@ void main() {
           client.close();
         }
       }, _RealLocalHttpOverrides());
+    });
+
+    test('Playlist Search merges local & remote playlists, and Importer handles Spotify & 109+ songs',
+        () async {
+      final bridge = _UnitFakeBridge()
+        ..mockSearchPlaylists = const [
+          RemotePlaylistSummary(
+            id: 'PL_remote_1',
+            title: 'Late Night Bollywood Drive',
+            subtitle: 'Playlist • RiVibe',
+            artworkUrl: '',
+            browseId: 'VLPL_remote_1',
+            playlistId: 'PL_remote_1',
+          ),
+        ]
+        ..mockPlaylistDetail = RemotePlaylistDetail(
+          title: 'Massive 109 Mix',
+          tracks: [
+            for (var i = 1; i <= 109; i++)
+              _makeTrack('big-$i', title: 'Track $i', artist: 'Artist $i'),
+          ],
+        );
+      addTearDown(bridge.controller.close);
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final container = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(bridge),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(bridge)),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+        ],
+      );
+      addTearDown(container.dispose);
+      await Future<void>.delayed(Duration.zero);
+
+      final lib = container.read(libraryProvider.notifier);
+      lib.createPlaylist('Midnight Bollywood Cuts');
+      lib.setSearchQuery('Bollywood');
+      await Future<void>.delayed(const Duration(milliseconds: 340));
+
+      final searchPls = container.read(libraryProvider).searchPlaylists;
+      expect(searchPls.any((p) => p.title == 'Midnight Bollywood Cuts'), isTrue);
+      expect(searchPls.any((p) => p.title == 'Late Night Bollywood Drive'), isTrue);
+
+      // 109-track YouTube playlist imports all 109 tracks (not capped at 40)
+      final bigYtImport = await PlaylistImporter.importFromInput(
+        'https://music.youtube.com/playlist?list=PL1234567890BIGLIST',
+        api: _UnitFakeApi(bridge),
+      );
+      expect(bigYtImport.tracks.length, 109);
+
+      // Spotify embed HTML parsing & resolution without API key
+      expect(
+        PlaylistImporter.extractSpotifyPlaylistId(
+          'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc',
+        ),
+        '37i9dQZF1DXcBWIGoYBM5M',
+      );
+      final mockSpotifyClient = MockClient((req) async {
+        expect(req.url.toString(), contains('open.spotify.com/embed/playlist/37i9dQZF1DXcBWIGoYBM5M'));
+        final nextData = jsonEncode({
+          'props': {
+            'pageProps': {
+              'state': {
+                'data': {
+                  'entity': {
+                    'name': 'Spotify Favorites',
+                    'trackList': [
+                      {'title': 'Shaayar', 'subtitle': 'Seedhe Maut'},
+                      {'title': 'Blinding Lights', 'subtitle': 'The Weeknd'},
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        });
+        return http.Response(
+          '<html><head></head><body><script id="__NEXT_DATA__" type="application/json">$nextData</script></body></html>',
+          200,
+        );
+      });
+
+      final spotifyImport = await PlaylistImporter.importFromInput(
+        'https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=share',
+        api: _UnitFakeApi(bridge),
+        httpClient: mockSpotifyClient,
+      );
+      expect(spotifyImport.suggestedTitle, 'Spotify Favorites');
+      expect(spotifyImport.tracks, isNotEmpty);
+
+      // Plain-text batch parser handles > 100 lines cleanly (109 lines)
+      final lines109 = [for (var i = 1; i <= 109; i++) '$i. Song $i - Artist $i'].join('\n');
+      expect(PlaylistImporter.parseTracklistLines(lines109).length, 109);
     });
   });
 }

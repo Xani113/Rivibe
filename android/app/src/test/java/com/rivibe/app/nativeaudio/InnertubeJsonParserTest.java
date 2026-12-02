@@ -272,4 +272,30 @@ public class InnertubeJsonParserTest {
         assertEquals("139K", parsed.getString("monthlyAudience"));
         assertEquals(1, parsed.getJSONArray("relatedArtists").length());
     }
+
+    @Test
+    public void parseSearchPlaylists_andContinuationToken_extractsPlaylistsAndNextPage() throws Exception {
+        String searchJson = "{"
+                + "\"contents\":{\"tabbedSearchResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{\"content\":{\"sectionListRenderer\":{\"contents\":[{\"musicShelfRenderer\":{\"contents\":[{"
+                + "\"musicResponsiveListItemRenderer\":{"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"VLPL_bolt99\"}},"
+                + "\"flexColumns\":["
+                + "{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Bollywood Night Mix\"}]}}},"
+                + "{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Playlist • YouTube Music\"}]}}}"
+                + "],"
+                + "\"thumbnail\":{\"musicThumbnailRenderer\":{\"thumbnail\":{\"thumbnails\":[{\"url\":\"https://example.invalid/pl.jpg\"}]}}}"
+                + "}"
+                + "}],\"continuations\":[{\"nextContinuationData\":{\"continuation\":\"PAGE_2_TOKEN\"}}]}}]}}}}]}}}";
+
+        JSONObject root = new JSONObject(searchJson);
+        JSONArray playlists = InnertubeJsonParser.parseSearchPlaylists(root, 10);
+        assertEquals(1, playlists.length());
+        assertEquals("Bollywood Night Mix", playlists.getJSONObject(0).getString("title"));
+        assertEquals("PL_bolt99", playlists.getJSONObject(0).getString("playlistId"));
+        assertEquals("VLPL_bolt99", playlists.getJSONObject(0).getString("browseId"));
+        assertEquals("PAGE_2_TOKEN", InnertubeJsonParser.extractPlaylistContinuationToken(root));
+
+        String modernContJson = "{\"onResponseReceivedActions\":[{\"appendContinuationItemsAction\":{\"continuationItems\":[{\"continuationItemRenderer\":{\"continuationEndpoint\":{\"continuationCommand\":{\"token\":\"MODERN_PAGE_3\"}}}}]}}]}";
+        assertEquals("MODERN_PAGE_3", InnertubeJsonParser.extractPlaylistContinuationToken(new JSONObject(modernContJson)));
+    }
 }

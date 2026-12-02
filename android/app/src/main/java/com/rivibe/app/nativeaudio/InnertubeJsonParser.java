@@ -679,6 +679,147 @@ public final class InnertubeJsonParser {
         return out;
     }
 
+    public static void collectPlaylistTracksPage(
+            JSONObject browseRoot,
+            JSONArray tracks,
+            Set<String> seen,
+            int limit
+    ) {
+        if (browseRoot == null || tracks.length() >= limit) return;
+        collectRenderersRecursive(browseRoot, tracks, seen, Math.max(1, limit));
+    }
+
+    public static String extractPlaylistContinuationToken(Object node) {
+        if (node == null) return null;
+        if (node instanceof JSONObject obj) {
+            String nextCont = optString(obj, "nextContinuationData", "continuation").trim();
+            if (!nextCont.isEmpty()) return nextCont;
+            String cmdCont = optString(obj, "continuationEndpoint", "continuationCommand", "token").trim();
+            if (!cmdCont.isEmpty()) return cmdCont;
+            JSONArray names = obj.names();
+            if (names != null) {
+                for (int i = 0; i < names.length(); i++) {
+                    String found = extractPlaylistContinuationToken(obj.opt(names.optString(i)));
+                    if (found != null && !found.isEmpty()) return found;
+                }
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                String found = extractPlaylistContinuationToken(arr.opt(i));
+                if (found != null && !found.isEmpty()) return found;
+            }
+        }
+        return null;
+    }
+
+    public static JSONArray parseSearchPlaylists(JSONObject searchRoot, int limit) {
+        JSONArray out = new JSONArray();
+        if (searchRoot == null) return out;
+        int targetLimit = Math.max(1, limit);
+        Set<String> seenIds = new HashSet<>();
+        collectSearchPlaylistsRecursive(searchRoot, out, seenIds, targetLimit);
+        if (out.length() < targetLimit) {
+            collectTwoRowCardsRecursive(searchRoot, out, seenIds, targetLimit, true);
+        }
+        return out;
+    }
+
+    private static void collectSearchPlaylistsRecursive(
+            Object node,
+            JSONArray out,
+            Set<String> seenIds,
+            int limit
+    ) {
+        if (node == null || out.length() >= limit) return;
+        if (node instanceof JSONObject obj) {
+            JSONObject listRenderer = obj.optJSONObject("musicResponsiveListItemRenderer");
+            if (listRenderer != null) {
+                JSONObject pl = parseResponsivePlaylistItem(listRenderer);
+                if (pl != null && seenIds.add(pl.optString("id", ""))) {
+                    out.put(pl);
+                }
+                if (out.length() >= limit) return;
+            }
+            JSONArray names = obj.names();
+            if (names != null) {
+                for (int i = 0; i < names.length(); i++) {
+                    collectSearchPlaylistsRecursive(obj.opt(names.optString(i)), out, seenIds, limit);
+                    if (out.length() >= limit) return;
+                }
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                collectSearchPlaylistsRecursive(arr.opt(i), out, seenIds, limit);
+                if (out.length() >= limit) return;
+            }
+        }
+    }
+
+    private static JSONObject parseResponsivePlaylistItem(JSONObject renderer) {
+        String browseId = optString(renderer, "navigationEndpoint", "browseEndpoint", "browseId").trim();
+        String playlistId = optString(renderer, "navigationEndpoint", "watchPlaylistEndpoint", "playlistId").trim();
+        if (playlistId.isEmpty() && browseId.startsWith("VL")) {
+            playlistId = browseId.substring(2);
+        }
+        if (playlistId.isEmpty()) {
+            JSONArray menuItems = optArray(renderer, "menu", "menuRenderer", "items");
+            if (menuItems != null) {
+                for (int i = 0; i < menuItems.length(); i++) {
+                    JSONObject item = menuItems.optJSONObject(i);
+                    String cand = optString(item, "menuNavigationItemRenderer", "navigationEndpoint", "watchPlaylistEndpoint", "playlistId").trim();
+                    if (!cand.isEmpty()) {
+                        playlistId = cand;
+                        break;
+                    }
+                }
+            }
+        }
+        boolean looksLikePlaylist = !playlistId.isEmpty()
+                || browseId.startsWith("VL")
+                || browseId.startsWith("RDCLAK")
+                || browseId.startsWith("OLAK");
+        if (!looksLikePlaylist || (browseId.isEmpty() && playlistId.isEmpty())) {
+            return null;
+        }
+
+        JSONArray flexColumns = renderer.optJSONArray("flexColumns");
+        if (flexColumns == null || flexColumns.length() == 0) return null;
+        String title = joinRunsText(optArray(
+                flexColumns.optJSONObject(0),
+                "musicResponsiveListItemFlexColumnRenderer",
+                "text",
+                "runs"
+        ));
+        if (title.isEmpty()) return null;
+
+        String subtitle = flexColumns.length() > 1
+                ? joinRunsText(optArray(
+                        flexColumns.optJSONObject(1),
+                        "musicResponsiveListItemFlexColumnRenderer",
+                        "text",
+                        "runs"
+                ))
+                : "Playlist";
+        String thumb = extractLastThumbnail(
+                optArray(renderer, "thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails")
+        );
+        String id = !playlistId.isEmpty() ? playlistId : browseId;
+        try {
+            JSONObject card = new JSONObject();
+            card.put("id", id);
+            card.put("itemType", "playlist");
+            card.put("title", title);
+            card.put("subtitle", subtitle.isEmpty() ? "Playlist" : subtitle);
+            card.put("artworkUrl", thumb);
+            card.put("browseId", browseId.isEmpty() ? ("VL" + playlistId) : browseId);
+            card.put("playlistId", playlistId);
+            card.put("youtubeVideoId", "");
+            return card;
+        } catch (JSONException ignored) {
+            return null;
+        }
+    }
+
     private static void collectExploreButtonsRecursive(
             Object node,
             JSONArray out,

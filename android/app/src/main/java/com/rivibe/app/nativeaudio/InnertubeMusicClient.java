@@ -1,6 +1,8 @@
 package com.rivibe.app.nativeaudio;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -31,6 +33,7 @@ public final class InnertubeMusicClient {
     private static final MediaType JSON_MEDIA_TYPE = MediaType.get("application/json; charset=utf-8");
     private static final String FILTER_SONG_PARAM = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
     private static final String FILTER_ARTIST_PARAM = "EgWKAQIgAWoKEAkQBRAKEAMQBA%3D%3D";
+    private static final String FILTER_PLAYLIST_PARAM = "EgWKAQIoAWoKEAkQBRAKEAMQBA%3D%3D";
     private static final long FAILED_CLIENT_BACKOFF_MS = 10 * 60 * 1000L;
     private static final Pattern VISITOR_DATA_PATTERN = Pattern.compile("\"(Cg[ts][^\"]{6,})\"");
 
@@ -175,6 +178,46 @@ public final class InnertubeMusicClient {
         return merged;
     }
 
+    public JSONArray searchPlaylists(String query, int limit) throws IOException, JSONException {
+        String clean = query == null ? "" : query.trim();
+        if (clean.isEmpty()) return new JSONArray();
+        ensureVisitorData();
+
+        int targetLimit = Math.max(1, Math.min(limit, 30));
+        JSONObject playlistBody = new JSONObject()
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                .put("query", clean)
+                .put("params", FILTER_PLAYLIST_PARAM);
+        JSONObject playlistRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, playlistBody);
+        JSONArray filtered = playlistRes != null
+                ? InnertubeJsonParser.parseSearchPlaylists(playlistRes, targetLimit)
+                : new JSONArray();
+
+        if (filtered.length() >= targetLimit) return filtered;
+
+        JSONObject broadBody = new JSONObject()
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                .put("query", clean);
+        JSONObject broadRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, broadBody);
+        JSONArray broad = broadRes != null
+                ? InnertubeJsonParser.parseSearchPlaylists(broadRes, targetLimit)
+                : new JSONArray();
+
+        JSONArray merged = new JSONArray();
+        Set<String> seenIds = new HashSet<>();
+        for (JSONArray list : new JSONArray[] { filtered, broad }) {
+            for (int i = 0; i < list.length() && merged.length() < targetLimit; i++) {
+                JSONObject item = list.optJSONObject(i);
+                if (item == null) continue;
+                String id = item.optString("id", "");
+                if (!id.isEmpty() && seenIds.add(id)) {
+                    merged.put(item);
+                }
+            }
+        }
+        return merged;
+    }
+
     public JSONArray fetchSearchSuggestions(String query) throws IOException, JSONException {
         String clean = query == null ? "" : query.trim();
         if (clean.isEmpty()) return new JSONArray();
@@ -311,7 +354,7 @@ public final class InnertubeMusicClient {
             int limit
     ) throws IOException, JSONException {
         ensureVisitorData();
-        int targetLimit = Math.max(1, limit);
+        int targetLimit = Math.max(1, Math.min(limit, 500));
         String resolvedBrowseId = (browseId != null && !browseId.trim().isEmpty())
                 ? browseId.trim()
                 : (playlistId != null && !playlistId.trim().isEmpty()
@@ -323,7 +366,39 @@ public final class InnertubeMusicClient {
                     .put("browseId", resolvedBrowseId);
             JSONObject res = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, body);
             if (res != null) {
-                return InnertubeJsonParser.parsePlaylistBrowse(res, targetLimit);
+                JSONObject detail = InnertubeJsonParser.parsePlaylistBrowse(res, targetLimit);
+                JSONArray tracks = detail.optJSONArray("tracks");
+                if (tracks == null) {
+                    tracks = new JSONArray();
+                    detail.put("tracks", tracks);
+                }
+                Set<String> seenIds = new HashSet<>();
+                for (int i = 0; i < tracks.length(); i++) {
+                    JSONObject item = tracks.optJSONObject(i);
+                    if (item != null) {
+                        String vid = item.optString("youtubeVideoId", "");
+                        if (!vid.isEmpty()) seenIds.add(vid);
+                    }
+                }
+
+                String nextToken = InnertubeJsonParser.extractPlaylistContinuationToken(res);
+                Set<String> usedTokens = new HashSet<>();
+                for (int page = 0; page < 6 && tracks.length() < targetLimit && nextToken != null && usedTokens.add(nextToken); page++) {
+                    JSONObject contBody = new JSONObject()
+                            .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                            .put("continuation", nextToken);
+                    String encodedToken = URLEncoder.encode(nextToken, StandardCharsets.UTF_8.name());
+                    JSONObject contRes = safePostInnertube("browse?continuation=" + encodedToken + "&ctoken=" + encodedToken, YouTubeClientConfig.WEB_REMIX, contBody);
+                    if (contRes == null) {
+                        contRes = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, contBody);
+                    }
+                    if (contRes == null) break;
+                    int before = tracks.length();
+                    InnertubeJsonParser.collectPlaylistTracksPage(contRes, tracks, seenIds, targetLimit);
+                    if (tracks.length() == before) break;
+                    nextToken = InnertubeJsonParser.extractPlaylistContinuationToken(contRes);
+                }
+                return detail;
             }
         }
         JSONObject empty = new JSONObject();
@@ -605,7 +680,8 @@ public final class InnertubeMusicClient {
 
     private JSONObject postInnertube(String endpoint, YouTubeClientConfig client, JSONObject jsonBody)
             throws IOException, JSONException {
-        String url = YouTubeClientConfig.API_URL_YOUTUBE_MUSIC + endpoint + "?prettyPrint=false";
+        String sep = endpoint.contains("?") ? "&" : "?";
+        String url = YouTubeClientConfig.API_URL_YOUTUBE_MUSIC + endpoint + sep + "prettyPrint=false";
         RequestBody body = RequestBody.create(jsonBody.toString(), JSON_MEDIA_TYPE);
 
         Request request = new Request.Builder()

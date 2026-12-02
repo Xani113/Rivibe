@@ -31,6 +31,7 @@ class LibraryState {
     this.semanticSearchResult,
     required this.searchResults,
     this.searchSuggestions = const [],
+    this.searchPlaylists = const [],
     required this.isSearching,
     this.isSearchingVibe = false,
     required this.isLoadingCatalog,
@@ -61,6 +62,7 @@ class LibraryState {
   final SemanticHybridResult? semanticSearchResult;
   final List<Track> searchResults;
   final List<String> searchSuggestions;
+  final List<RemotePlaylistSummary> searchPlaylists;
   final bool isSearching;
   final bool isSearchingVibe;
   final bool isLoadingCatalog;
@@ -93,6 +95,7 @@ class LibraryState {
     bool clearSemanticSearchResult = false,
     List<Track>? searchResults,
     List<String>? searchSuggestions,
+    List<RemotePlaylistSummary>? searchPlaylists,
     bool? isSearching,
     bool? isSearchingVibe,
     bool? isLoadingCatalog,
@@ -128,6 +131,7 @@ class LibraryState {
           : (semanticSearchResult ?? this.semanticSearchResult),
       searchResults: searchResults ?? this.searchResults,
       searchSuggestions: searchSuggestions ?? this.searchSuggestions,
+      searchPlaylists: searchPlaylists ?? this.searchPlaylists,
       isSearching: isSearching ?? this.isSearching,
       isSearchingVibe: isSearchingVibe ?? this.isSearchingVibe,
       isLoadingCatalog: isLoadingCatalog ?? this.isLoadingCatalog,
@@ -532,6 +536,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
       if (state.searchQuery.isNotEmpty ||
           state.searchResults.isNotEmpty ||
           state.searchSuggestions.isNotEmpty ||
+          state.searchPlaylists.isNotEmpty ||
           state.correctedSearchQuery != null ||
           state.semanticSearchResult != null ||
           state.isSearching ||
@@ -541,6 +546,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
           searchQuery: '',
           searchResults: const [],
           searchSuggestions: const [],
+          searchPlaylists: const [],
           clearCorrectedSearchQuery: true,
           clearSemanticSearchResult: true,
           isSearching: false,
@@ -575,12 +581,14 @@ class LibraryNotifier extends Notifier<LibraryState> {
       exploreCategories: state.exploreCategories,
       tasteProfile: state.tasteProfile,
     );
+    final instantPlaylists = _matchingLocalPlaylists(trimmed);
     state = state.copyWith(
       searchQuery: query,
       correctedSearchQuery: instantHybrid.correctedQuery,
       clearCorrectedSearchQuery: instantHybrid.correctedQuery == null,
       semanticSearchResult: instantHybrid,
       searchSuggestions: instantHybrid.suggestions,
+      searchPlaylists: instantPlaylists,
       isSearchingVibe: false,
     );
 
@@ -594,7 +602,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
         isLoadingArtistProfile: false,
       );
       // Always search remote APIs with raw `trimmed` first so uncached artists/titles aren't hijacked
-      final (results, suggestions, backendInstant) = await (
+      final (results, suggestions, backendInstant, remotePlaylists) = await (
         _api.searchAllMusic(trimmed),
         _api.fetchSearchSuggestions(
           trimmed,
@@ -606,8 +614,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
             : Future<({String? correctedQuery, List<Track> tracks})>.value(
                 (correctedQuery: null, tracks: const <Track>[]),
               ),
+        _api.searchPlaylists(trimmed),
       ).wait;
       if (seq != _searchRequestSeq) return;
+
+      final combinedPlaylists = _mergeSearchPlaylists(_matchingLocalPlaylists(trimmed), remotePlaylists);
 
       final combinedResults = <Track>[
         ...backendInstant.tracks,
@@ -642,6 +653,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
         searchQuery: query,
         searchResults: visibleResults,
         searchSuggestions: mergedSuggestions,
+        searchPlaylists: combinedPlaylists,
         correctedSearchQuery: resolvedQuery,
         clearCorrectedSearchQuery: resolvedQuery == null,
         semanticSearchResult: refreshedHybrid,
@@ -692,6 +704,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
         vibeQuery: '',
         searchResults: const [],
         searchSuggestions: const [],
+        searchPlaylists: const [],
         clearCorrectedSearchQuery: true,
         clearSemanticSearchResult: true,
         isSearching: false,
@@ -1185,6 +1198,63 @@ class LibraryNotifier extends Notifier<LibraryState> {
     const clean = ApiVault();
     state = state.copyWith(apiVault: clean);
     unawaited(_storage.saveApiVault(clean));
+  }
+
+  List<RemotePlaylistSummary> _matchingLocalPlaylists(String query) {
+    final nq = normalizeText(query);
+    if (nq.isEmpty) return const [];
+    final tokens = nq.split(RegExp(r'\s+')).where((t) => t.length >= 2).toList(growable: false);
+    final matches = <RemotePlaylistSummary>[];
+    final seen = <String>{};
+
+    bool textMatches(String raw) {
+      final norm = normalizeText(raw);
+      if (norm.contains(nq)) return true;
+      return tokens.isNotEmpty && tokens.every(norm.contains);
+    }
+
+    for (final pl in state.playlists) {
+      if (!textMatches('${pl.name} ${pl.description}')) continue;
+      if (!seen.add('local:${pl.id}')) continue;
+      matches.add(
+        RemotePlaylistSummary(
+          id: 'local-${pl.id}',
+          title: pl.name,
+          subtitle: '${pl.trackIds.length} songs · Your Playlist',
+          artworkUrl: pl.coverUrl,
+          browseId: 'local-pl:${pl.id}',
+          itemType: 'playlist',
+        ),
+      );
+    }
+
+    for (final shelf in state.homeShelves) {
+      for (final item in shelf.items) {
+        if (item.itemType == 'track') continue;
+        if (!textMatches('${item.title} ${item.subtitle}')) continue;
+        final key = item.playlistId.isNotEmpty ? item.playlistId : item.id;
+        if (key.isEmpty || !seen.add(key)) continue;
+        matches.add(item);
+      }
+    }
+    return matches.take(16).toList(growable: false);
+  }
+
+  static List<RemotePlaylistSummary> _mergeSearchPlaylists(
+    List<RemotePlaylistSummary> local,
+    List<RemotePlaylistSummary> remote,
+  ) {
+    final merged = <RemotePlaylistSummary>[];
+    final seen = <String>{};
+    for (final item in [...local, ...remote]) {
+      final key = item.playlistId.isNotEmpty
+          ? item.playlistId
+          : (item.browseId.isNotEmpty ? item.browseId : item.id);
+      if (key.isEmpty || !seen.add(key)) continue;
+      merged.add(item);
+      if (merged.length >= 16) break;
+    }
+    return merged;
   }
 }
 

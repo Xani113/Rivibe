@@ -47,6 +47,7 @@ abstract class NativeAudioBridge {
   bool get isNativeAvailable;
   Stream<NativeAudioEvent> get events;
   Future<List<Track>> searchCatalog(String query, {int limit = 14});
+  Future<List<RemotePlaylistSummary>> searchPlaylists(String query, {int limit = 14});
   Future<List<Track>> getRecommendations({
     String? videoId,
     String? artist,
@@ -92,7 +93,7 @@ abstract class NativeAudioBridge {
   Future<RemotePlaylistDetail> fetchPlaylistTracks({
     String playlistId = '',
     String browseId = '',
-    int limit = 40,
+    int limit = 300,
   });
   Future<List<String>> getSearchSuggestions(String query);
   Future<ArtistProfileInfo?> fetchArtistProfile(String artistName);
@@ -225,6 +226,20 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
           .map(normalizeNativeTrackDto)
           .where((t) => (t.youtubeVideoId?.isNotEmpty ?? false) && t.title.isNotEmpty)
           .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<List<RemotePlaylistSummary>> searchPlaylists(String query, {int limit = 14}) async {
+    if (query.trim().isEmpty) return const [];
+    try {
+      final res = await _channel.invokeMapMethod<dynamic, dynamic>('searchPlaylists', {
+        'query': query.trim(),
+        'limit': limit,
+      });
+      return _parseSummaryList(res?['playlists']);
     } catch (_) {
       return const [];
     }
@@ -512,7 +527,7 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
   Future<RemotePlaylistDetail> fetchPlaylistTracks({
     String playlistId = '',
     String browseId = '',
-    int limit = 40,
+    int limit = 300,
   }) async {
     try {
       final res = await _channel.invokeMapMethod<dynamic, dynamic>('fetchPlaylistTracks', {

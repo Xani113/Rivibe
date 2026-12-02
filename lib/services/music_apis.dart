@@ -1313,15 +1313,22 @@ class MusicApiService {
     );
   }
 
+  Future<List<RemotePlaylistSummary>> searchPlaylists(String query, {int limit = 14}) async {
+    final clean = query.trim();
+    if (clean.isEmpty) return const [];
+    return _bridge.searchPlaylists(clean, limit: limit);
+  }
+
   Future<RemotePlaylistDetail> fetchPlaylistTracks({
     required RemotePlaylistSummary summary,
     List<Track> catalogFallback = const [],
+    int limit = 300,
   }) async {
     if (summary.browseId.isNotEmpty || summary.playlistId.isNotEmpty) {
       final native = await _bridge.fetchPlaylistTracks(
         playlistId: summary.playlistId,
         browseId: summary.browseId,
-        limit: 40,
+        limit: limit,
       );
       if (native.tracks.isNotEmpty) {
         return native;

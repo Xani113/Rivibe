@@ -49,8 +49,14 @@ class _WidgetFakeBridge implements NativeAudioBridge {
   @override
   Stream<NativeAudioEvent> get events => controller.stream;
 
+  List<RemotePlaylistSummary> mockSearchPlaylists = const [];
+
   @override
   Future<List<Track>> searchCatalog(String query, {int limit = 14}) async => const [];
+
+  @override
+  Future<List<RemotePlaylistSummary>> searchPlaylists(String query, {int limit = 14}) async =>
+      mockSearchPlaylists;
 
   @override
   Future<List<Track>> getRecommendations({
@@ -172,7 +178,7 @@ class _WidgetFakeBridge implements NativeAudioBridge {
   Future<RemotePlaylistDetail> fetchPlaylistTracks({
     String playlistId = '',
     String browseId = '',
-    int limit = 40,
+    int limit = 300,
   }) async =>
       const RemotePlaylistDetail();
 
@@ -1821,6 +1827,37 @@ void main() {
     await tester.runAsync(() => container.read(jamProvider.notifier).endJam());
     await tester.pump();
     expect(container.read(jamProvider).isActive, isFalse);
+  });
+
+  testWidgets('SearchScreen displays matching playlists section alongside track results',
+      (tester) async {
+    final bridge = _WidgetFakeBridge()
+      ..mockSearchPlaylists = const [
+        RemotePlaylistSummary(
+          id: 'pl-sr-1',
+          title: 'Monsoon Chill Mix',
+          subtitle: 'Playlist • RiVibe',
+          artworkUrl: '',
+          browseId: 'VLPL_monsoon',
+          playlistId: 'PL_monsoon',
+        ),
+      ];
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    await _pumpRiVibeApp(tester, bridge);
+    await tester.tap(find.text('Search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 180));
+
+    await tester.enterText(find.byKey(const ValueKey('traditional-search-input')), 'Monsoon');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+
+    expect(find.text('PLAYLISTS'), findsOneWidget);
+    expect(find.text('Monsoon Chill Mix'), findsOneWidget);
   });
 }
 

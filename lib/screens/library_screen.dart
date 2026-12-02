@@ -1086,7 +1086,7 @@ class _ImportPlaylistSheetState extends ConsumerState<_ImportPlaylistSheet> {
             ],
           ),
           const Text(
-            'Paste a YouTube / YouTube Music playlist URL or up to 60 lines of "Song - Artist".',
+            'Paste a Spotify or YouTube Music playlist link, or up to 250 lines of "Song - Artist".',
             style: TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
           ),
           const SizedBox(height: 12),
@@ -1108,7 +1108,7 @@ class _ImportPlaylistSheetState extends ConsumerState<_ImportPlaylistSheet> {
             minLines: 3,
             style: const TextStyle(fontSize: 13),
             decoration: InputDecoration(
-              hintText: 'https://music.youtube.com/playlist?list=...\nor:\nBlinding Lights - The Weeknd\nKesariya - Arijit Singh',
+              hintText: 'https://open.spotify.com/playlist/...\nor https://music.youtube.com/playlist?list=...\nor lines of: Kesariya - Arijit Singh',
               filled: true,
               fillColor: RiVibeColors.bgCanvas,
               border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),

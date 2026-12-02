@@ -260,6 +260,7 @@ public final class RiVibeFlutterAudioBridge
     public void onMethodCall(@NonNull MethodCall call, @NonNull MethodChannel.Result result) {
         switch (call.method) {
             case "searchCatalog" -> handleSearchCatalog(call, result);
+            case "searchPlaylists" -> handleSearchPlaylists(call, result);
             case "getSearchSuggestions" -> handleGetSearchSuggestions(call, result);
             case "fetchArtistProfile" -> handleFetchArtistProfile(call, result);
             case "getRecommendations" -> handleGetRecommendations(call, result);
@@ -322,6 +323,35 @@ public final class RiVibeFlutterAudioBridge
                 mainHandler.post(() -> result.error(
                         "SEARCH_ERROR",
                         "Native YouTube Music search failed: " + ex.getMessage(),
+                        null
+                ));
+            }
+        });
+    }
+
+    private void handleSearchPlaylists(MethodCall call, MethodChannel.Result result) {
+        String query = call.argument("query");
+        Integer limitArg = call.argument("limit");
+        int limit = limitArg != null ? limitArg : 14;
+        if (query == null || query.trim().isEmpty()) {
+            Map<String, Object> empty = new HashMap<>();
+            empty.put("playlists", new ArrayList<>());
+            result.success(empty);
+            return;
+        }
+
+        networkExecutor.execute(() -> {
+            try {
+                JSONArray playlists = NativeStreamRegistry.getInstance()
+                        .getInnertubeClient()
+                        .searchPlaylists(query, limit);
+                Map<String, Object> res = new HashMap<>();
+                res.put("playlists", jsonArrayToList(playlists));
+                mainHandler.post(() -> result.success(res));
+            } catch (Exception ex) {
+                mainHandler.post(() -> result.error(
+                        "PLAYLIST_SEARCH_ERROR",
+                        ex.getMessage() != null ? ex.getMessage() : "Playlist search failed",
                         null
                 ));
             }
@@ -714,7 +744,7 @@ public final class RiVibeFlutterAudioBridge
     private void handleFetchPlaylistTracks(MethodCall call, MethodChannel.Result result) {
         String playlistId = strArg(call, "playlistId", "");
         String browseId = strArg(call, "browseId", "");
-        int limit = Math.max(1, intArg(call, "limit", 40));
+        int limit = Math.max(1, intArg(call, "limit", 300));
         networkExecutor.execute(() -> {
             try {
                 JSONObject data = NativeStreamRegistry.getInstance()
