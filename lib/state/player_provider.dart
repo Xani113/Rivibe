@@ -160,6 +160,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
   String? _trimAutoSkippedTrackId;
   late final String _queueSessionId = 'q-${DateTime.now().millisecondsSinceEpoch}';
 
+  int get _tailExtendThreshold =>
+      (state.activePlaylistContextId != null || state.autoplayTrackIds.isEmpty) ? 1 : 8;
+
   Track? get _effectiveSeedTrack => _sessionSeedTrack ?? state.queue.firstOrNull ?? state.currentTrack;
 
   @override
@@ -441,7 +444,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
           unawaited(nextTrack(userSkipped: false));
         }
       case TrackAutoAdvancedEvent(:final trackId):
-        final matchIdx = state.queue.indexWhere((t) => t.id == trackId);
+        var matchIdx = state.queue.indexWhere(
+          (t) => t.id == trackId,
+          math.max(0, state.queueIndex + 1),
+        );
+        if (matchIdx < 0) {
+          matchIdx = state.queue.indexWhere((t) => t.id == trackId);
+        }
         if (matchIdx >= 0) {
           if (state.currentTrack?.id == trackId && matchIdx == state.queueIndex) {
             return;
@@ -474,7 +483,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           _persistQueue();
 
           final remaining = state.queue.length - 1 - matchIdx;
-          if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= 8) {
+          if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= _tailExtendThreshold) {
             final seed = _effectiveSeedTrack;
             if (seed != null) {
               unawaited(_extendQueueNearEnd(seed));
@@ -634,7 +643,16 @@ class PlayerNotifier extends Notifier<PlayerState> {
         ref.read(libraryProvider.notifier).registerTracks(fresh);
       }
 
-      var candidates = fresh.where(isEligible).toList();
+      final eligibleFresh = fresh.where(isEligible).toList();
+      final similarFirst = eligibleFresh
+          .where((t) =>
+              t.source == MusicProviderId.youtube || isTrackSimilarToSeed(t, seedTrack))
+          .toList();
+      final otherEligible = eligibleFresh
+          .where((t) =>
+              t.source != MusicProviderId.youtube && !isTrackSimilarToSeed(t, seedTrack))
+          .toList();
+      var candidates = [...similarFirst, ...otherEligible];
 
       // Strictly only pull cached catalog tracks that share artist, genre, or
       // mood with the active seed so unrelated Focus/Study tracks never sneak in.
@@ -828,7 +846,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     await _loadAudioSource(target);
 
     final remaining = state.queue.length - 1 - index;
-    if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= 8) {
+    if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= _tailExtendThreshold) {
       final seed = _effectiveSeedTrack;
       if (seed != null) {
         unawaited(_extendQueueNearEnd(seed));
@@ -1309,9 +1327,17 @@ class PlayerNotifier extends Notifier<PlayerState> {
           workingQueue = state.queue;
           nextIdx = state.queueIndex + 1;
           if (fetched.isEmpty || nextIdx >= workingQueue.length) {
+            if (!userSkipped) {
+              state = state.copyWith(isPlaying: false);
+              return;
+            }
             nextIdx = 0;
           }
         } else {
+          if (!userSkipped) {
+            state = state.copyWith(isPlaying: false);
+            return;
+          }
           nextIdx = 0;
         }
       } else if (!userSkipped) {
@@ -1331,7 +1357,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
     final remaining = workingQueue.length - 1 - finalIdx;
     final seed = _effectiveSeedTrack ?? resolved;
-    if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= 8) {
+    if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= _tailExtendThreshold) {
       unawaited(_extendQueueNearEnd(seed));
     }
   }
@@ -1404,6 +1430,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
       return;
     }
     if (state.queue.isEmpty) return;
+    if (state.queueIndex <= 0 &&
+        (state.repeatMode != RepeatMode.all || state.queue.length <= 1)) {
+      final active = state.currentTrack ?? state.queue.first;
+      final startTrim = ref.read(settingsProvider).trackTrims[active.id];
+      seekTo(startTrim != null && startTrim.startSec > 0.2 ? startTrim.startSec : 0);
+      return;
+    }
     final prevIdx = state.queueIndex > 0 ? state.queueIndex - 1 : state.queue.length - 1;
     final target = state.queue[prevIdx];
     state = state.copyWith(queueIndex: prevIdx);

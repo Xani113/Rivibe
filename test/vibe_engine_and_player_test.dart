@@ -2706,7 +2706,107 @@ void main() {
       expect(restored.bassBoostStrength, 0);
       expect(restored.reverbPreset, 0);
     });
+
+    test('prevTrack restarts track 0 when no previous exists and native recs filter unrelated Audius noise',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final qPrefs = await SharedPreferences.getInstance();
+      final qBridge = _QueueNativeMockBridge();
+      addTearDown(qBridge.controller.close);
+
+      final client = MockClient((req) async {
+        if (req.url.host.contains('audius')) {
+          return http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'id': 'aud-noise',
+                  'title': 'Random EDM Bootleg',
+                  'user': {'name': 'RandomDJ'},
+                  'duration': 210,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'results': []}), 200);
+      });
+      final api = MusicApiService(qBridge, client);
+
+      qBridge.mockRecommendations = [
+        for (var i = 1; i <= 8; i++)
+          _makeTrack('yt-rel-$i', title: 'Related $i', artist: 'Mitraz').copyWith(
+            youtubeVideoId: 'vid-rel-$i',
+            streamType: StreamType.youtube,
+            source: MusicProviderId.youtube,
+          ),
+      ];
+
+      final seed = _makeTrack('yt-seed', title: 'Muskurahat', artist: 'Mitraz').copyWith(
+        youtubeVideoId: 'vid-seed',
+        streamType: StreamType.youtube,
+        source: MusicProviderId.youtube,
+      );
+      final recs = await api.fetchPersonalizedRecommendations(seed, MoodId.all);
+      expect(recs.any((t) => t.artist == 'RandomDJ'), isFalse);
+      expect(recs.length, greaterThanOrEqualTo(8));
+
+      final container = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(qPrefs)),
+          nativeAudioBridgeProvider.overrideWithValue(qBridge),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(qBridge)),
+          historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final tracks = [
+        _makeTrack('q-0', title: 'First', artist: 'Artist A'),
+        _makeTrack('q-1', title: 'Second', artist: 'Artist B'),
+        _makeTrack('q-2', title: 'Third', artist: 'Artist C'),
+      ];
+      final notifier = container.read(playerProvider.notifier);
+      await notifier.playTrack(tracks.first, contextTracks: tracks, playlistId: 'pl-peace');
+
+      // At index 0 with RepeatMode.off, prevTrack (even forcePrevious) must restart track 0, NOT jump to track 2
+      qBridge.seekPositions.clear();
+      await notifier.prevTrack(forcePrevious: true);
+      expect(container.read(playerProvider).queueIndex, 0);
+      expect(container.read(playerProvider).currentTrack?.id, 'q-0');
+      expect(qBridge.seekPositions, contains(0.0));
+
+      // Moving to index 1 then pressing Previous returns to index 0
+      await notifier.nextTrack(userSkipped: true);
+      expect(container.read(playerProvider).queueIndex, 1);
+      await notifier.prevTrack(forcePrevious: true);
+      expect(container.read(playerProvider).queueIndex, 0);
+
+      // Repeat All explicitly allows wrapping from 0 -> last
+      notifier.cycleRepeatMode();
+      expect(container.read(playerProvider).repeatMode, RepeatMode.all);
+      await notifier.prevTrack(forcePrevious: true);
+      expect(container.read(playerProvider).queueIndex, 2);
+    });
   });
+}
+
+class _QueueNativeMockBridge extends _UnitFakeBridge {
+  List<Track> mockRecommendations = const [];
+
+  @override
+  bool get isNativeAvailable => true;
+
+  @override
+  Future<List<Track>> getRecommendations({
+    String? videoId,
+    String? artist,
+    String? title,
+    String? mood,
+    int limit = 45,
+  }) async =>
+      mockRecommendations;
 }
 
 class _PerQueryFakeApi extends _UnitFakeApi {

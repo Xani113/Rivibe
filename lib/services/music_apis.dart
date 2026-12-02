@@ -723,19 +723,38 @@ class MusicApiService {
 
     final seedKey = '${normalizeText(seedTrack.title)}::${normalizeText(seedTrack.artist)}';
     final seedVid = (seedTrack.youtubeVideoId ?? '').trim();
+    final seedArtists = splitArtistNames(seedTrack.artist)
+        .map(_canonicalArtistKey)
+        .where((a) => a.isNotEmpty)
+        .toSet();
     final byKey = <String, Track>{};
 
-    for (final list in [nativeRecs, audiusMatches, itunesMatches]) {
+    bool matchesSeedArtist(Track t) {
+      if (seedArtists.isEmpty) return false;
+      return splitArtistNames(t.artist)
+          .map(_canonicalArtistKey)
+          .any((a) => a.isNotEmpty && seedArtists.contains(a));
+    }
+
+    void addTracks(List<Track> list, {bool requireArtistMatch = false}) {
       for (final track in list) {
         if (seedVid.isNotEmpty && track.youtubeVideoId == seedVid) continue;
+        if (requireArtistMatch && !matchesSeedArtist(track)) continue;
         final key = '${normalizeText(track.title)}::${normalizeText(track.artist)}';
         if (key == seedKey) continue;
         byKey.putIfAbsent(key, () => track);
       }
     }
 
+    addTracks(nativeRecs);
+    // Only pull Audius/iTunes tracks that share an artist with the seed when
+    // YouTube Mix already provided recommendations, preventing random EDM/pop leakage.
+    final strictFallback = nativeRecs.length >= 6;
+    addTracks(audiusMatches, requireArtistMatch: strictFallback);
+    addTracks(itunesMatches, requireArtistMatch: strictFallback);
+
     final result = byKey.values.toList();
-    if (result.length >= 25) return result.take(50).toList();
+    if (result.length >= 16) return result.take(50).toList();
 
     // Supplement using strictly seed-anchored queries (collaborating artists /
     // title / genre vibe) instead of generic discovery moods so unrelated
@@ -759,12 +778,7 @@ class MusicApiService {
     ]);
 
     for (final list in extraLists) {
-      for (final track in list) {
-        if (seedVid.isNotEmpty && track.youtubeVideoId == seedVid) continue;
-        final key = '${normalizeText(track.title)}::${normalizeText(track.artist)}';
-        if (key == seedKey) continue;
-        byKey.putIfAbsent(key, () => track);
-      }
+      addTracks(list, requireArtistMatch: byKey.length >= 6);
     }
     return byKey.values.take(50).toList();
   }

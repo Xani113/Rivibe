@@ -470,19 +470,13 @@ public final class InnertubeMusicClient {
             }
         }
 
-        if (out.length() < Math.min(targetLimit, 32)) {
-            String fallbackQuery;
+        if (out.length() < Math.min(targetLimit, 16)) {
             if (artist != null && !artist.trim().isEmpty()) {
                 String primaryArtist = artist.split("[,&]|(?i)\\s+(?:feat|ft)\\.?\\s+")[0].trim();
-                fallbackQuery = primaryArtist.isEmpty() ? artist.trim() : primaryArtist;
-            } else {
-                String moodKey = mood == null ? "all" : mood.trim().toLowerCase(Locale.US);
-                fallbackQuery = MOOD_QUERY_MAP.getOrDefault(moodKey, MOOD_QUERY_MAP.get("all"));
-            }
-            JSONArray searched = searchSongs(fallbackQuery, Math.min(targetLimit, 25));
-            appendUnique(out, searched, seen, targetLimit);
-
-            if (out.length() < Math.min(targetLimit, 32)) {
+                String fallbackQuery = primaryArtist.isEmpty() ? artist.trim() : primaryArtist;
+                JSONArray searched = searchSongs(fallbackQuery, Math.min(targetLimit, 25));
+                appendUnique(out, searched, seen, targetLimit);
+            } else if (out.length() < 8) {
                 String moodKey = mood == null ? "all" : mood.trim().toLowerCase(Locale.US);
                 String moodQuery = MOOD_QUERY_MAP.getOrDefault(moodKey, MOOD_QUERY_MAP.get("all"));
                 JSONArray moodSearched = searchSongs(moodQuery, Math.min(targetLimit - out.length(), 25));

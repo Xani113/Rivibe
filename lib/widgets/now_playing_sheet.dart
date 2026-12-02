@@ -551,7 +551,8 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
         (s) {
           final q = s.queue;
           final idx = s.queueIndex;
-          final prevTrack = q.length > 1
+          final hasPrev = idx > 0 || s.repeatMode == RepeatMode.all;
+          final prevTrack = (q.length > 1 && hasPrev)
               ? q[idx > 0 ? idx - 1 : q.length - 1]
               : null;
           final nextTrack = q.length > 1
@@ -787,11 +788,16 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                                   onComplete: () => playerNotifier.nextTrack(userSkipped: true),
                                 );
                               } else if (v > 180 || deltaX > 52) {
-                                // Swipe Right -> Previous track sliding in from left
-                                _animateSwipeTo(
-                                  slideSpan,
-                                  onComplete: () => playerNotifier.prevTrack(forcePrevious: true),
-                                );
+                                // Swipe Right -> Previous track if available, otherwise restart cleanly
+                                if (playerSlice.prevAdjacentTrack == null) {
+                                  _animateSwipeTo(0);
+                                  playerNotifier.prevTrack(forcePrevious: true);
+                                } else {
+                                  _animateSwipeTo(
+                                    slideSpan,
+                                    onComplete: () => playerNotifier.prevTrack(forcePrevious: true),
+                                  );
+                                }
                               } else {
                                 _animateSwipeTo(0);
                               }
