@@ -217,7 +217,10 @@ ScoredTrack scoreTrack(
       }
     }
 
-    if (sharedGenres.isEmpty && sharedMoods.isEmpty && !sharesArtist) {
+    final seedHasMetadata = seedGenres.isNotEmpty || seedMoods.isNotEmpty;
+    final candHasMetadata = track.genres.any((g) => !_genericSimilarityGenres.contains(normalizeText(g))) ||
+        track.moods.any((m) => !_genericSimilarityMoods.contains(normalizeText(m)));
+    if (seedHasMetadata && candHasMetadata && sharedGenres.isEmpty && sharedMoods.isEmpty && !sharesArtist) {
       score -= 1.2;
     }
   }

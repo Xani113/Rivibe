@@ -52,6 +52,8 @@ class MusicApiService {
 
   final NativeAudioBridge _bridge;
   final http.Client _client;
+
+  bool get isNativeAvailable => _bridge.isNativeAvailable;
   final Map<String, ({DateTime expiresAt, dynamic data})> _cache = {};
   final Map<String, String> _artistImageCache = {};
 
@@ -547,7 +549,10 @@ class MusicApiService {
     for (final r in recentSearches) {
       if (normalizeText(r).contains(nq)) localMatches.add(r.trim());
     }
-    for (final t in catalog) {
+    final suggestionPool = _bridge.isNativeAvailable
+        ? catalog.where((t) => t.source == MusicProviderId.local)
+        : catalog;
+    for (final t in suggestionPool) {
       if (normalizeText(t.artist).startsWith(nq) || normalizeText(t.artist).contains(nq)) {
         final primary = splitArtistNames(t.artist).firstOrNull;
         if (primary != null && primary.trim().isNotEmpty) localMatches.add(primary.trim());
@@ -574,15 +579,9 @@ class MusicApiService {
     if (trimmed.isEmpty) return seedTracks;
 
     if (_bridge.isNativeAvailable) {
-      final (nativeTracks, itunesPopTracks) = await (
-        _bridge.searchCatalog(trimmed, limit: 18),
-        searchItunes(trimmed, limit: 12),
-      ).wait;
-      final merged = nativeTracks.length >= 6
-          ? nativeTracks
-          : _mergeDeduplicate([nativeTracks, itunesPopTracks]);
-      if (merged.isNotEmpty) {
-        return rankSearchTracks(trimmed, merged, sortByPopularity: true);
+      final nativeTracks = await _bridge.searchCatalog(trimmed, limit: 18);
+      if (nativeTracks.isNotEmpty) {
+        return rankSearchTracks(trimmed, nativeTracks, sortByPopularity: true);
       }
     }
 
@@ -708,19 +707,22 @@ class MusicApiService {
         '';
     final similarityQuery = primaryGenre.isNotEmpty ? '$primaryArtist $primaryGenre' : primaryArtist;
 
-    final (nativeRecs, audiusMatches, itunesMatches) = await (
-      _bridge.isNativeAvailable
-          ? _bridge.getRecommendations(
-              videoId: seedTrack.youtubeVideoId,
-              artist: primaryArtist,
-              title: seedTrack.title,
-              mood: mood.id,
-              limit: 45,
-            )
-          : Future<List<Track>>.value(const []),
-      searchAudius(primaryArtist, limit: 12),
-      searchItunes(similarityQuery, limit: 16),
-    ).wait;
+    final nativeRecs = _bridge.isNativeAvailable
+        ? await _bridge.getRecommendations(
+            videoId: seedTrack.youtubeVideoId,
+            artist: primaryArtist,
+            title: seedTrack.title,
+            mood: mood.id,
+            limit: 45,
+          )
+        : const <Track>[];
+
+    final (audiusMatches, itunesMatches) = (!_bridge.isNativeAvailable || nativeRecs.length < 6)
+        ? await (
+            searchAudius(primaryArtist, limit: 12),
+            searchItunes(similarityQuery, limit: 16),
+          ).wait
+        : (const <Track>[], const <Track>[]);
 
     final seedKey = '${normalizeText(seedTrack.title)}::${normalizeText(seedTrack.artist)}';
     final seedVid = (seedTrack.youtubeVideoId ?? '').trim();

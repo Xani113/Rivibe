@@ -595,22 +595,34 @@ class LibraryNotifier extends Notifier<LibraryState> {
       return;
     }
 
-    final initialCatalog = _hideExplicit
-        ? state.catalog.where((t) => !t.explicit).toList(growable: false)
-        : state.catalog;
+    final initialPool = _api.isNativeAvailable
+        ? (_hideExplicit
+            ? state.localTracks.where((t) => !t.explicit).toList(growable: false)
+            : state.localTracks)
+        : (_hideExplicit
+            ? state.catalog.where((t) => !t.explicit).toList(growable: false)
+            : state.catalog);
     final instantHybrid = SemanticSearchEngine.analyzeAndRank(
       query: trimmed,
-      tracks: initialCatalog,
+      tracks: initialPool,
       userPlaylists: state.playlists,
       exploreCategories: state.exploreCategories,
       tasteProfile: state.tasteProfile,
     );
+    final nqInstant = normalizeText(trimmed);
+    final instantSuggestions = _api.isNativeAvailable
+        ? <String>{
+            for (final r in state.recentSearches)
+              if (normalizeText(r).contains(nqInstant)) r.trim(),
+            ...instantHybrid.suggestions,
+          }.take(5).toList(growable: false)
+        : instantHybrid.suggestions;
     final instantPlaylists = _matchingLocalPlaylists(trimmed);
     state = state.copyWith(
       searchQuery: query,
       correctedSearchQuery: instantHybrid.correctedQuery,
       clearCorrectedSearchQuery: instantHybrid.correctedQuery == null,
-      searchSuggestions: instantHybrid.suggestions,
+      searchSuggestions: instantSuggestions,
       searchPlaylists: instantPlaylists,
     );
 
@@ -628,7 +640,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
         _api.fetchSearchSuggestions(
           trimmed,
           recentSearches: state.recentSearches,
-          catalog: state.catalog,
+          catalog: _api.isNativeAvailable ? state.localTracks : state.catalog,
         ),
         state.apiVault.backendUrl.trim().isNotEmpty
             ? _api.fetchBackendInstantSearch(state.apiVault.backendUrl, trimmed)
@@ -652,9 +664,13 @@ class LibraryNotifier extends Notifier<LibraryState> {
           ? combinedResults.where((t) => !t.explicit).toList(growable: false)
           : combinedResults;
       final artistCandidate = _detectMatchedArtist(trimmed, visibleResults, state.catalog);
-      final rankPool = _hideExplicit
-          ? [...visibleResults, ...state.catalog.where((t) => !t.explicit)]
-          : [...visibleResults, ...state.catalog];
+      final rankPool = _api.isNativeAvailable
+          ? (_hideExplicit
+              ? [...visibleResults, ...state.localTracks.where((t) => !t.explicit)]
+              : [...visibleResults, ...state.localTracks])
+          : (_hideExplicit
+              ? [...visibleResults, ...state.catalog.where((t) => !t.explicit)]
+              : [...visibleResults, ...state.catalog]);
 
       final refreshedHybrid = SemanticSearchEngine.analyzeAndRank(
         query: trimmed,
@@ -664,10 +680,12 @@ class LibraryNotifier extends Notifier<LibraryState> {
         tasteProfile: state.tasteProfile,
       );
       final resolvedQuery = backendInstant.correctedQuery ?? refreshedHybrid.correctedQuery;
-      final mergedSuggestions = <String>{
-        ...suggestions,
-        ...refreshedHybrid.suggestions,
-      }.take(5).toList(growable: false);
+      final mergedSuggestions = _api.isNativeAvailable
+          ? suggestions.take(5).toList(growable: false)
+          : <String>{
+              ...suggestions,
+              ...refreshedHybrid.suggestions,
+            }.take(5).toList(growable: false);
 
       state = state.copyWith(
         searchQuery: query,

@@ -165,6 +165,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   Track? get _effectiveSeedTrack => _sessionSeedTrack ?? state.queue.firstOrNull ?? state.currentTrack;
 
+  Track? get _tailSeedTrack => state.activePlaylistContextId != null
+      ? (state.currentTrack ?? _effectiveSeedTrack)
+      : _effectiveSeedTrack;
+
   @override
   PlayerState build() {
     final initialSettings = ref.read(settingsProvider);
@@ -293,7 +297,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
   void _refreshTint(Track? track) {
     final seq = ++_tintRequestSeq;
     state = state.copyWith(activeTint: getTrackFallbackTint(track));
-    if (track == null) return;
+    if (track == null || !ref.read(settingsProvider).dynamicAlbumTint) return;
     unawaited(
       extractTrackTint(track).then((sampled) {
         if (seq == _tintRequestSeq) {
@@ -484,7 +488,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
           final remaining = state.queue.length - 1 - matchIdx;
           if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= _tailExtendThreshold) {
-            final seed = _effectiveSeedTrack;
+            final seed = _tailSeedTrack;
             if (seed != null) {
               unawaited(_extendQueueNearEnd(seed));
             }
@@ -654,9 +658,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
           .toList();
       var candidates = [...similarFirst, ...otherEligible];
 
-      // Strictly only pull cached catalog tracks that share artist, genre, or
-      // mood with the active seed so unrelated Focus/Study tracks never sneak in.
-      if (candidates.length < 8) {
+      // Strictly only pull cached catalog tracks when remote recommendations are sparse
+      // so unrelated/cached library songs don't override YouTube Music Radio Mix.
+      final needsCatalogFallback =
+          _bridge.isNativeAvailable ? candidates.length < 4 : candidates.length < 8;
+      if (needsCatalogFallback) {
         final updatedLib = ref.read(libraryProvider);
         final catalogPool = updatedLib.catalog
             .where((t) =>
@@ -783,14 +789,16 @@ class PlayerNotifier extends Notifier<PlayerState> {
         ? [track]
         : (contextTracks != null && contextTracks.isNotEmpty)
             ? contextTracks
-            : buildTrackRadioQueue(
-                track,
-                radioPool,
-                lib.tasteProfile,
-                limit: 40,
-                studioAudioOnly: settings.studioAudioOnly,
-                energyBias: settings.autoplayEnergyBias,
-              );
+            : (_bridge.isNativeAvailable && track.source != MusicProviderId.local)
+                ? [track]
+                : buildTrackRadioQueue(
+                    track,
+                    radioPool,
+                    lib.tasteProfile,
+                    limit: 40,
+                    studioAudioOnly: settings.studioAudioOnly,
+                    energyBias: settings.autoplayEnergyBias,
+                  );
 
     final foundIdx = baseList.indexWhere((t) => t.id == track.id);
     final rawQueue = foundIdx >= 0 ? baseList : [track, ...baseList];
@@ -847,7 +855,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
     final remaining = state.queue.length - 1 - index;
     if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= _tailExtendThreshold) {
-      final seed = _effectiveSeedTrack;
+      final seed = _tailSeedTrack;
       if (seed != null) {
         unawaited(_extendQueueNearEnd(seed));
       }
@@ -1045,14 +1053,18 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final initialPool = hideExplicit
         ? lib.catalog.where((t) => !t.explicit || t.id == seedTrack.id).toList()
         : lib.catalog;
-    final initialQ = buildTrackRadioQueue(
-      seedTrack,
-      initialPool,
-      lib.tasteProfile,
-      limit: 40,
-      studioAudioOnly: radioSettings.studioAudioOnly,
-      energyBias: radioSettings.autoplayEnergyBias,
-    );
+    final preferLiveNativeRadio =
+        _bridge.isNativeAvailable && seedTrack.source != MusicProviderId.local;
+    final initialQ = preferLiveNativeRadio
+        ? [seedTrack]
+        : buildTrackRadioQueue(
+            seedTrack,
+            initialPool,
+            lib.tasteProfile,
+            limit: 40,
+            studioAudioOnly: radioSettings.studioAudioOnly,
+            energyBias: radioSettings.autoplayEnergyBias,
+          );
     state = state.copyWith(
       queue: initialQ,
       queueIndex: 0,
@@ -1068,23 +1080,51 @@ class PlayerNotifier extends Notifier<PlayerState> {
     ref.read(libraryProvider.notifier).registerTracks(fresh);
     final updatedLib = ref.read(libraryProvider);
     final updatedSettings = ref.read(settingsProvider);
-    final similarCatalog = updatedLib.catalog
-        .where((t) => t.id != seedTrack.id && isTrackSimilarToSeed(t, seedTrack))
-        .toList();
-    final combinedPool = [...fresh, ...similarCatalog];
-    final filteredCombined = updatedSettings.hideExplicit
-        ? combinedPool.where((t) => !t.explicit || t.id == seedTrack.id).toList()
-        : combinedPool;
-    final rankedTail = rankRecommendations(
-      filteredCombined,
-      updatedLib.tasteProfile,
-      limit: 44,
-      maxPerArtist: 3,
-      seedTrack: seedTrack,
-      excludeIds: {seedTrack.id},
-      studioAudioOnly: updatedSettings.studioAudioOnly,
-      energyBias: updatedSettings.autoplayEnergyBias,
-    ).map((s) => s.track).toList();
+    final allowSeedProvider = seedTrack.source == MusicProviderId.seed;
+    final eligibleFresh = fresh.where((t) {
+      if (t.id == seedTrack.id) return false;
+      if (updatedSettings.hideExplicit && t.explicit) return false;
+      if (isTrackBlocked(t, updatedLib.tasteProfile)) return false;
+      if (updatedSettings.studioAudioOnly && !isStudioAudioTrack(t)) return false;
+      if (!allowSeedProvider && t.source == MusicProviderId.seed) return false;
+      return true;
+    }).toList();
+    final similarCatalog = (!preferLiveNativeRadio || eligibleFresh.length < 12)
+        ? updatedLib.catalog
+            .where((t) =>
+                t.id != seedTrack.id &&
+                (!updatedSettings.hideExplicit || !t.explicit) &&
+                !isTrackBlocked(t, updatedLib.tasteProfile) &&
+                (!updatedSettings.studioAudioOnly || isStudioAudioTrack(t)) &&
+                (allowSeedProvider || t.source != MusicProviderId.seed) &&
+                isTrackSimilarToSeed(t, seedTrack))
+            .toList()
+        : const <Track>[];
+    final rankedTail = preferLiveNativeRadio && eligibleFresh.isNotEmpty
+        ? <Track>[
+            ...eligibleFresh,
+            for (final t in rankRecommendations(
+              similarCatalog,
+              updatedLib.tasteProfile,
+              limit: 24,
+              maxPerArtist: 3,
+              seedTrack: seedTrack,
+              excludeIds: {seedTrack.id, ...eligibleFresh.map((e) => e.id)},
+              studioAudioOnly: updatedSettings.studioAudioOnly,
+              energyBias: updatedSettings.autoplayEnergyBias,
+            ).map((s) => s.track))
+              t,
+          ].take(44).toList()
+        : rankRecommendations(
+            [...eligibleFresh, ...similarCatalog],
+            updatedLib.tasteProfile,
+            limit: 44,
+            maxPerArtist: 3,
+            seedTrack: seedTrack,
+            excludeIds: {seedTrack.id},
+            studioAudioOnly: updatedSettings.studioAudioOnly,
+            energyBias: updatedSettings.autoplayEnergyBias,
+          ).map((s) => s.track).toList();
     final enriched = [seedTrack, ...rankedTail];
     state = state.copyWith(
       queue: enriched,
@@ -1206,7 +1246,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
       _recalculateAutoplayWindowAfterSkip(track);
     } else if (completed || listenedSec >= 30.0) {
       libNotifier.recordComplete(track);
-      if (state.infiniteRadio && state.autoplayTrackIds.contains(track.id)) {
+      if (state.infiniteRadio &&
+          (state.autoplayTrackIds.contains(track.id) || state.activePlaylistContextId != null)) {
         _sessionSeedTrack = track;
       }
     }
@@ -1240,6 +1281,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final settings = ref.read(settingsProvider);
     final hideExplicit = settings.hideExplicit;
     final seed = _effectiveSeedTrack;
+    final skippedArtists = splitArtistNames(skippedTrack.artist).map(normalizeText).toSet();
     final skippedGenres = skippedTrack.genres.map(normalizeText).toSet();
     final skippedMoods = skippedTrack.moods.map(normalizeText).toSet();
 
@@ -1249,43 +1291,70 @@ class PlayerNotifier extends Notifier<PlayerState> {
       skippedTrack.id,
     };
 
-    final pool = <Track>[
-      ...unplayed.where((t) =>
-          state.autoplayTrackIds.contains(t.id) &&
-          t.id != skippedTrack.id &&
-          (!hideExplicit || !t.explicit) &&
-          !isTrackBlocked(t, lib.tasteProfile)),
-      ...lib.catalog.where((t) =>
-          !excludeIds.contains(t.id) &&
-          (!hideExplicit || !t.explicit) &&
-          !isTrackBlocked(t, lib.tasteProfile) &&
-          (seed?.source == MusicProviderId.seed || t.source != MusicProviderId.seed)),
-    ];
+    final existingAutoplay = unplayed
+        .where((t) =>
+            state.autoplayTrackIds.contains(t.id) &&
+            t.id != skippedTrack.id &&
+            (!hideExplicit || !t.explicit) &&
+            !isTrackBlocked(t, lib.tasteProfile) &&
+            (!settings.studioAudioOnly || isStudioAudioTrack(t)))
+        .toList();
 
-    final scored = rankRecommendations(
-      pool,
+    // Score existing YouTube Mix / Autoplay items without dropping related-artist
+    // tracks via requireSeedSimilarity:true; only fall back to catalog if < 5 remain.
+    final scoredAutoplay = rankRecommendations(
+      existingAutoplay,
       lib.tasteProfile,
-      limit: math.max(15, state.autoplayTrackIds.length),
+      limit: math.max(15, existingAutoplay.length),
       maxPerArtist: 3,
       excludeIds: excludeIds,
       seedTrack: seed,
-      requireSeedSimilarity: seed != null,
+      requireSeedSimilarity: false,
       studioAudioOnly: settings.studioAudioOnly,
       energyBias: settings.autoplayEnergyBias,
     );
 
-    // Explicitly de-prioritize unplayed recommendations sharing skipped sub-genres/moods
-    scored.sort((a, b) {
-      final penaltyA = a.track.genres.any((g) => skippedGenres.contains(normalizeText(g)))
-          ? -1.4
-          : (a.track.moods.any((m) => skippedMoods.contains(normalizeText(m))) ? -0.6 : 0.0);
-      final penaltyB = b.track.genres.any((g) => skippedGenres.contains(normalizeText(g)))
-          ? -1.4
-          : (b.track.moods.any((m) => skippedMoods.contains(normalizeText(m))) ? -0.6 : 0.0);
-      return (b.score + penaltyB).compareTo(a.score + penaltyA);
+    final combinedScored = <ScoredTrack>[...scoredAutoplay];
+    if (existingAutoplay.length < 5) {
+      final fallbackPool = lib.catalog.where((t) =>
+          !excludeIds.contains(t.id) &&
+          !existingAutoplay.any((a) => a.id == t.id) &&
+          (!hideExplicit || !t.explicit) &&
+          !isTrackBlocked(t, lib.tasteProfile) &&
+          (seed?.source == MusicProviderId.seed || t.source != MusicProviderId.seed));
+      final fallbackScored = rankRecommendations(
+        fallbackPool.toList(),
+        lib.tasteProfile,
+        limit: 15 - combinedScored.length,
+        maxPerArtist: 3,
+        excludeIds: {...excludeIds, ...combinedScored.map((s) => s.track.id)},
+        seedTrack: seed,
+        requireSeedSimilarity: seed != null,
+        studioAudioOnly: settings.studioAudioOnly,
+        energyBias: settings.autoplayEnergyBias,
+      );
+      combinedScored.addAll(fallbackScored);
+    }
+
+    // De-prioritize tracks sharing the skipped artist, genre, or mood
+    combinedScored.sort((a, b) {
+      double penaltyFor(Track t) {
+        var p = 0.0;
+        if (splitArtistNames(t.artist).map(normalizeText).any(skippedArtists.contains)) {
+          p -= 1.5;
+        }
+        if (t.genres.any((g) => skippedGenres.contains(normalizeText(g)))) {
+          p -= 1.4;
+        } else if (t.moods.any((m) => skippedMoods.contains(normalizeText(m)))) {
+          p -= 0.6;
+        }
+        return p;
+      }
+
+      return (b.score + penaltyFor(b.track)).compareTo(a.score + penaltyFor(a.track));
     });
 
-    final pivotedAutoplay = scored.map((s) => s.track).toList(growable: false);
+    final pivotedAutoplay = combinedScored.map((s) => s.track).toList(growable: false);
     final nextQ = [...head, ...explicitUpcoming, ...pivotedAutoplay];
     state = state.copyWith(
       queue: nextQ,
@@ -1356,7 +1425,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final resolved = await _loadAudioSource(target);
 
     final remaining = workingQueue.length - 1 - finalIdx;
-    final seed = _effectiveSeedTrack ?? resolved;
+    final seed = _tailSeedTrack ?? resolved;
     if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= _tailExtendThreshold) {
       unawaited(_extendQueueNearEnd(seed));
     }

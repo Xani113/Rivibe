@@ -2832,8 +2832,10 @@ void main() {
 
       final nativeBridge = _SearchNativeMockBridge(tracks);
       addTearDown(nativeBridge.controller.close);
+      var itunesCalled = false;
       final itunesMockClient = MockClient((req) async {
         if (req.url.toString().contains('itunes.apple.com')) {
+          itunesCalled = true;
           return http.Response(
             jsonEncode({
               'results': [
@@ -2856,23 +2858,185 @@ void main() {
       final merged = await nativeApi.searchAllMusic('Alfaaz');
       expect(merged.length, 6);
       expect(merged.every((t) => t.id.startsWith('yt-')), isTrue);
+      expect(itunesCalled, isFalse);
+    });
+
+    test('Native YouTube suggestions ignore cached remote catalog and keep local songs + recent searches', () async {
+      final nativeBridge = _SearchNativeMockBridge(
+        const [],
+        suggestions: const ['alfaaz song', 'alfaaz hamza malik'],
+      );
+      addTearDown(nativeBridge.controller.close);
+      final api = MusicApiService(nativeBridge);
+
+      final cachedRemote = _makeTrack(
+        'cached-1',
+        title: 'Alfaaz Cached Random Song',
+        artist: 'Cached Remote Artist',
+      );
+      final localPhoneSong = Track(
+        id: 'local-1',
+        title: 'Alfaaz Offline Guitar',
+        artist: 'Local Phone Artist',
+        album: 'Phone',
+        artworkUrl: '',
+        durationSec: 180,
+        genres: const [],
+        moods: const [],
+        source: MusicProviderId.local,
+        streamType: StreamType.full,
+      );
+
+      final out = await api.fetchSearchSuggestions(
+        'alfaaz',
+        recentSearches: const ['alfaaz acoustic'],
+        catalog: [cachedRemote, localPhoneSong],
+      );
+      expect(out, containsAll(['alfaaz song', 'alfaaz hamza malik', 'alfaaz acoustic', 'Alfaaz Offline Guitar']));
+      expect(out.any((s) => s.contains('Cached Random') || s.contains('Cached Remote')), isFalse);
+    });
+
+    test('Native playTrack leads with live YouTube Mix and skip keeps related-artist Mix tracks intact', () async {
+      final qBridge = _QueueNativeMockBridge();
+      addTearDown(qBridge.controller.close);
+
+      // Cached catalog items matching seed artist/genre that used to hijack slots 1..N
+      final cachedMatches = [
+        _makeTrack('cat-1', title: 'Old Cached Song', artist: 'Mitraz', genres: const ['Indie']),
+        _makeTrack('cat-2', title: 'Other Cached Indie', artist: 'Other Indie', genres: const ['Indie']),
+      ];
+      // Tag-less native YouTube Mix tracks (diverse related artists, empty genres/moods)
+      final ytMix = [
+        Track(
+          id: 'yt-mix-1',
+          title: 'Related Hit 1',
+          artist: 'Prateek Kuhad',
+          album: 'YouTube Music',
+          artworkUrl: '',
+          youtubeVideoId: 'mix1',
+          streamType: StreamType.youtube,
+          durationSec: 200,
+          genres: const [],
+          moods: const [],
+          source: MusicProviderId.youtube,
+        ),
+        Track(
+          id: 'yt-mix-2',
+          title: 'Related Hit 2',
+          artist: 'Anuv Jain',
+          album: 'YouTube Music',
+          artworkUrl: '',
+          youtubeVideoId: 'mix2',
+          streamType: StreamType.youtube,
+          durationSec: 210,
+          genres: const [],
+          moods: const [],
+          source: MusicProviderId.youtube,
+        ),
+        Track(
+          id: 'yt-mix-3',
+          title: 'Related Hit 3',
+          artist: 'When Chai Met Toast',
+          album: 'YouTube Music',
+          artworkUrl: '',
+          youtubeVideoId: 'mix3',
+          streamType: StreamType.youtube,
+          durationSec: 195,
+          genres: const [],
+          moods: const [],
+          source: MusicProviderId.youtube,
+        ),
+      ];
+      qBridge.mockRecommendations = ytMix;
+
+      var externalFallbackCalled = false;
+      final client = MockClient((req) async {
+        final u = req.url.toString();
+        if (u.contains('itunes.apple.com') || u.contains('audius')) {
+          externalFallbackCalled = true;
+        }
+        return http.Response('{}', 200);
+      });
+
+      final api = MusicApiService(qBridge, client);
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final c = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(qBridge),
+          musicApiServiceProvider.overrideWithValue(api),
+        ],
+      );
+      addTearDown(c.dispose);
+
+      c.read(settingsProvider.notifier).setDynamicAlbumTint(false);
+      c.read(libraryProvider.notifier).registerTracks(cachedMatches);
+      final seed = Track(
+        id: 'yt-seed',
+        title: 'Muskurahat',
+        artist: 'Mitraz',
+        album: 'YouTube Music',
+        artworkUrl: '',
+        youtubeVideoId: 'seed1',
+        streamType: StreamType.youtube,
+        durationSec: 190,
+        genres: const ['Indie'],
+        moods: const [],
+        source: MusicProviderId.youtube,
+      );
+
+      final player = c.read(playerProvider.notifier);
+      await player.playTrack(seed);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      final afterPlay = c.read(playerProvider);
+      expect(afterPlay.queue.first.id, 'yt-seed');
+      // YouTube Mix tracks lead immediately after seed ahead of cached catalog items
+      expect(afterPlay.queue.skip(1).take(3).map((t) => t.id).toList(), ['yt-mix-1', 'yt-mix-2', 'yt-mix-3']);
+
+      // Early skip (< 30s) on yt-mix-1 must keep tag-less related Mix tracks yt-mix-2 and yt-mix-3 in upcoming queue
+      await player.playQueueIndex(1);
+      await player.nextTrack(userSkipped: true);
+
+      final afterSkip = c.read(playerProvider);
+      final upcomingIds = afterSkip.queue.skip(afterSkip.queueIndex + 1).map((t) => t.id).toList();
+      expect(upcomingIds, containsAll(['yt-mix-2', 'yt-mix-3']));
+
+      // Playlist playback anchors Autoplay on the completed playlist tail song rather than track #1
+      final p0 = _makeTrack('pl-0', title: 'Playlist Open', artist: 'Artist One').copyWith(artworkUrl: '');
+      final p1 = _makeTrack('pl-1', title: 'Playlist Mid', artist: 'Artist Two').copyWith(artworkUrl: '');
+      final p2 = _makeTrack('pl-2', title: 'Playlist Closer', artist: 'Artist Three').copyWith(artworkUrl: '');
+      await player.playTrack(p0, contextTracks: [p0, p1, p2], playlistId: 'pl-custom');
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      qBridge.lastRecArtist = null;
+      await player.playQueueIndex(2);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(qBridge.lastRecArtist, 'Artist Three');
+      expect(externalFallbackCalled, isTrue); // mock native returned 3 (< 6), so fallback check exercised cleanly
     });
   });
 }
 
 class _SearchNativeMockBridge extends _UnitFakeBridge {
-  _SearchNativeMockBridge(this.songs);
+  _SearchNativeMockBridge(this.songs, {this.suggestions = const []});
   final List<Track> songs;
+  final List<String> suggestions;
 
   @override
   bool get isNativeAvailable => true;
 
   @override
   Future<List<Track>> searchCatalog(String query, {int limit = 14}) async => songs;
+
+  @override
+  Future<List<String>> getSearchSuggestions(String query) async => suggestions;
 }
 
 class _QueueNativeMockBridge extends _UnitFakeBridge {
   List<Track> mockRecommendations = const [];
+  String? lastRecVideoId;
+  String? lastRecArtist;
 
   @override
   bool get isNativeAvailable => true;
@@ -2884,8 +3048,11 @@ class _QueueNativeMockBridge extends _UnitFakeBridge {
     String? title,
     String? mood,
     int limit = 45,
-  }) async =>
-      mockRecommendations;
+  }) async {
+    lastRecVideoId = videoId;
+    lastRecArtist = artist;
+    return mockRecommendations;
+  }
 }
 
 class _PerQueryFakeApi extends _UnitFakeApi {
