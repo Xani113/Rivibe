@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,7 @@ import 'package:rivibe/services/app_update_service.dart';
 import 'package:rivibe/services/auth_sync_service.dart';
 import 'package:rivibe/services/history_storage.dart';
 import 'package:rivibe/services/jam_service.dart';
+import 'package:rivibe/services/local_jam_server.dart';
 import 'package:rivibe/services/local_track_matcher.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
@@ -2334,6 +2336,57 @@ void main() {
       await jam.endJam();
       expect(deleteCalled, isTrue);
       expect(p5Container.read(jamProvider).isActive, isFalse);
+
+      // Zero-config LocalJamServer starts on device HTTP port and ingests guest requests
+      final localServer = LocalJamServer();
+      final queuedGuests = <({String guestName, Track track})>[];
+      final localApi = _UnitFakeApi(p5Bridge);
+      final startedLocal = await localServer.start(
+        api: localApi,
+        bindAddress: InternetAddress.loopbackIPv4,
+        readSnapshot: () => (
+          hostName: 'Manik Local',
+          currentTrack: _makeTrack('loc-now', title: 'Kar Agomon', artist: 'Artist'),
+          queue: const [],
+        ),
+        onGuestTrack: (guest, t) => queuedGuests.add((guestName: guest, track: t)),
+      );
+      addTearDown(localServer.stop);
+
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final client = http.Client();
+        try {
+          final base = 'http://127.0.0.1:${localServer.port}';
+          final htmlRes = await client.get(Uri.parse('$base/jam/${startedLocal.code}'));
+          expect(htmlRes.statusCode, 200);
+          expect(htmlRes.body, contains(startedLocal.code));
+
+          final stateRes = await client.get(
+            Uri.parse('$base/api/jam/state?code=${startedLocal.code}'),
+          );
+          expect(stateRes.statusCode, 200);
+          expect(jsonDecode(stateRes.body)['currentTrack']['title'], 'Kar Agomon');
+
+          final addRes = await client.post(
+            Uri.parse('$base/api/jam/add'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'code': startedLocal.code,
+              'guestName': 'Riya',
+              'track': JamService.trackToCloudJson(
+                _makeTrack('guest-loc-1', title: 'Tum Se Hi', artist: 'Mohit Chauhan'),
+              ),
+            }),
+          );
+          expect(addRes.statusCode, 201);
+          expect(queuedGuests.single.guestName, 'Riya');
+          expect(queuedGuests.single.track.title, 'Tum Se Hi');
+        } finally {
+          client.close();
+        }
+      }, _RealLocalHttpOverrides());
     });
   });
 }
+
+class _RealLocalHttpOverrides extends HttpOverrides {}

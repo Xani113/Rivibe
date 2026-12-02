@@ -52,10 +52,10 @@ class JamHostSheet extends ConsumerWidget {
             ],
           ),
           const Text(
-            'Friends can open your Jam link in any phone browser to see Now Playing and queue tracks directly—no app install required.',
+            'Friends open one link in their browser to see what is playing and queue songs right onto your phone.',
             style: TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
           if (jam.errorMessage != null) ...[
             Container(
               width: double.infinity,
@@ -73,14 +73,42 @@ class JamHostSheet extends ConsumerWidget {
             const SizedBox(height: 12),
           ],
           if (!jam.isActive) ...[
-            if (backendUrl.isEmpty)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 10),
-                child: Text(
-                  'Configure your Backend Sync URL in Settings -> Storage & Backend Sync to host live Jam rooms.',
-                  style: TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
-                ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: RiVibeColors.bgCanvas,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: RiVibeColors.borderSubtle),
               ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.wifi_rounded, size: 16, color: RiVibeColors.accentBright),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          backendUrl.isEmpty
+                              ? 'Works on same Wi-Fi or your hotspot'
+                              : 'Cloud + Local Wi-Fi ready',
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    '1. Tap Start Jam Room below.\n'
+                    '2. Copy & send the link to friends nearby.\n'
+                    '3. They pick songs in Chrome/Safari — your queue updates live.',
+                    style: TextStyle(fontSize: 11.5, height: 1.45, color: RiVibeColors.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
@@ -91,6 +119,19 @@ class JamHostSheet extends ConsumerWidget {
                 label: Text(jam.isSyncing ? 'Starting Room...' : 'Start Jam Room'),
               ),
             ),
+            if (backendUrl.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: jam.isSyncing
+                      ? null
+                      : () => jamNotifier.startJam(hostName: hostName, forceLocalWifi: true),
+                  icon: const Icon(Icons.wifi_rounded, size: 16),
+                  label: const Text('Start Same-Wi-Fi Jam Instead', style: TextStyle(fontSize: 12)),
+                ),
+              ),
+            ],
           ] else ...[
             Container(
               width: double.infinity,
@@ -105,9 +146,9 @@ class JamHostSheet extends ConsumerWidget {
                 children: [
                   Row(
                     children: [
-                      const Text(
-                        'ROOM CODE',
-                        style: TextStyle(
+                      Text(
+                        jam.isLocalWifiMode ? 'LOCAL WI-FI ROOM' : 'CLOUD ROOM',
+                        style: const TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 1.0,
@@ -139,9 +180,9 @@ class JamHostSheet extends ConsumerWidget {
                     const SizedBox(height: 4),
                     Text(
                       jam.shareUrl!,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 11.5, color: RiVibeColors.textSecondary),
+                      style: const TextStyle(fontSize: 12, color: RiVibeColors.accentBright),
                     ),
                   ],
                   if (jam.recentGuestNotes.isNotEmpty) ...[
@@ -161,27 +202,28 @@ class JamHostSheet extends ConsumerWidget {
             Row(
               children: [
                 Expanded(
-                  child: OutlinedButton.icon(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(backgroundColor: RiVibeColors.accent),
                     onPressed: () async {
                       final url = jam.shareUrl ?? jam.code ?? '';
                       await Clipboard.setData(ClipboardData(text: url));
                       if (!context.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Jam link copied to clipboard')),
+                        const SnackBar(content: Text('Jam link copied — send it to friends!')),
                       );
                     },
                     icon: const Icon(Icons.copy_rounded, size: 16),
-                    label: const Text('Copy Link'),
+                    label: const Text('Copy Invite Link'),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: OutlinedButton.icon(
+                if (!jam.isLocalWifiMode) ...[
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
                     onPressed: jamNotifier.syncNow,
                     icon: const Icon(Icons.sync_rounded, size: 16),
-                    label: const Text('Sync Now'),
+                    label: const Text('Sync'),
                   ),
-                ),
+                ],
               ],
             ),
             const SizedBox(height: 8),

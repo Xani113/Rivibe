@@ -4,8 +4,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import '../models/music_models.dart';
+import '../state/app_providers.dart';
 import '../state/library_provider.dart';
 import '../state/player_provider.dart';
+import 'local_jam_server.dart';
 
 @immutable
 class JamContributionEntry {
@@ -35,6 +37,7 @@ class JamSessionState {
     this.code,
     this.hostSecret,
     this.shareUrl,
+    this.isLocalWifiMode = false,
     this.guestTracksAdded = 0,
     this.recentGuestNotes = const [],
     this.isSyncing = false,
@@ -44,17 +47,19 @@ class JamSessionState {
   final String? code;
   final String? hostSecret;
   final String? shareUrl;
+  final bool isLocalWifiMode;
   final int guestTracksAdded;
   final List<String> recentGuestNotes;
   final bool isSyncing;
   final String? errorMessage;
 
-  bool get isActive => code != null && code!.isNotEmpty && hostSecret != null && hostSecret!.isNotEmpty;
+  bool get isActive => code != null && code!.isNotEmpty && (isLocalWifiMode || (hostSecret != null && hostSecret!.isNotEmpty));
 
   JamSessionState copyWith({
     String? code,
     String? hostSecret,
     String? shareUrl,
+    bool? isLocalWifiMode,
     bool clearSession = false,
     int? guestTracksAdded,
     List<String>? recentGuestNotes,
@@ -66,6 +71,7 @@ class JamSessionState {
       code: clearSession ? null : (code ?? this.code),
       hostSecret: clearSession ? null : (hostSecret ?? this.hostSecret),
       shareUrl: clearSession ? null : (shareUrl ?? this.shareUrl),
+      isLocalWifiMode: clearSession ? false : (isLocalWifiMode ?? this.isLocalWifiMode),
       guestTracksAdded: clearSession ? 0 : (guestTracksAdded ?? this.guestTracksAdded),
       recentGuestNotes: clearSession ? const [] : (recentGuestNotes ?? this.recentGuestNotes),
       isSyncing: isSyncing ?? this.isSyncing,
@@ -219,6 +225,7 @@ class JamService {
 }
 
 final jamServiceProvider = Provider<JamService>((ref) => JamService());
+final localJamServerProvider = Provider<LocalJamServer>((ref) => LocalJamServer());
 
 class JamNotifier extends Notifier<JamSessionState> {
   Timer? _pollTimer;
@@ -227,26 +234,75 @@ class JamNotifier extends Notifier<JamSessionState> {
   @override
   JamSessionState build() {
     _disposed = false;
+    final localServer = ref.read(localJamServerProvider);
     ref.onDispose(() {
       _disposed = true;
       _pollTimer?.cancel();
       _pollTimer = null;
+      unawaited(localServer.stop());
     });
     return const JamSessionState();
   }
 
   JamService get _service => ref.read(jamServiceProvider);
+  LocalJamServer get _localServer => ref.read(localJamServerProvider);
 
-  Future<bool> startJam({String hostName = 'RiVibe Host'}) async {
+  Future<bool> startJam({
+    String hostName = 'RiVibe Host',
+    bool forceLocalWifi = false,
+  }) async {
     final backendUrl = ref.read(libraryProvider).apiVault.backendUrl.trim();
-    if (backendUrl.isEmpty) {
-      state = state.copyWith(
-        errorMessage: 'Set your Backend Sync URL in Settings first to host a browser Jam link.',
-      );
-      return false;
+    state = state.copyWith(isSyncing: true, clearError: true);
+
+    if (backendUrl.isEmpty || forceLocalWifi) {
+      try {
+        final started = await _localServer.start(
+          api: ref.read(musicApiServiceProvider),
+          readSnapshot: () {
+            final player = ref.read(playerProvider);
+            return (
+              hostName: hostName,
+              currentTrack: player.currentTrack,
+              queue: player.queue,
+            );
+          },
+          onGuestTrack: (guestName, track) {
+            if (_disposed || !state.isActive) return;
+            ref.read(libraryProvider.notifier).registerTracks([track]);
+            ref.read(playerProvider.notifier).addToQueue(track);
+            final mergedNotes = ['$guestName: ${track.title}', ...state.recentGuestNotes]
+                .take(6)
+                .toList();
+            state = state.copyWith(
+              guestTracksAdded: state.guestTracksAdded + 1,
+              recentGuestNotes: mergedNotes,
+            );
+          },
+        );
+        if (_disposed) return false;
+        _pollTimer?.cancel();
+        _pollTimer = null;
+        state = state.copyWith(
+          code: started.code,
+          hostSecret: 'local',
+          shareUrl: started.shareUrl,
+          isLocalWifiMode: true,
+          guestTracksAdded: 0,
+          recentGuestNotes: const [],
+          isSyncing: false,
+          clearError: true,
+        );
+        return true;
+      } catch (e) {
+        if (_disposed) return false;
+        state = state.copyWith(
+          isSyncing: false,
+          errorMessage: 'Could not start Wi-Fi Jam server: $e',
+        );
+        return false;
+      }
     }
 
-    state = state.copyWith(isSyncing: true, clearError: true);
     try {
       final player = ref.read(playerProvider);
       final created = await _service.createSession(
@@ -260,6 +316,7 @@ class JamNotifier extends Notifier<JamSessionState> {
         code: created.code,
         hostSecret: created.hostSecret,
         shareUrl: created.shareUrl,
+        isLocalWifiMode: false,
         guestTracksAdded: 0,
         recentGuestNotes: const [],
         isSyncing: false,
@@ -274,14 +331,14 @@ class JamNotifier extends Notifier<JamSessionState> {
       if (_disposed) return false;
       state = state.copyWith(
         isSyncing: false,
-        errorMessage: 'Could not start Jam session: $e',
+        errorMessage: 'Could not reach cloud server. Tap "Start Jam Room" again or turn on Local Wi-Fi mode.',
       );
       return false;
     }
   }
 
   Future<void> syncNow() async {
-    if (!state.isActive || _disposed) return;
+    if (!state.isActive || _disposed || state.isLocalWifiMode) return;
     final backendUrl = ref.read(libraryProvider).apiVault.backendUrl.trim();
     if (backendUrl.isEmpty) return;
 
@@ -332,10 +389,15 @@ class JamNotifier extends Notifier<JamSessionState> {
   Future<void> endJam() async {
     _pollTimer?.cancel();
     _pollTimer = null;
+    final wasLocal = state.isLocalWifiMode;
     final backendUrl = ref.read(libraryProvider).apiVault.backendUrl.trim();
     final code = state.code;
     final secret = state.hostSecret;
     state = state.copyWith(clearSession: true, clearError: true);
+    if (wasLocal) {
+      await _localServer.stop();
+      return;
+    }
     if (backendUrl.isNotEmpty && code != null && secret != null) {
       try {
         await _service.endSession(backendUrl, code: code, hostSecret: secret);

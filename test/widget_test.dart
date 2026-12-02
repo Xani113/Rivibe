@@ -13,6 +13,7 @@ import 'package:rivibe/screens/search_screen.dart';
 import 'package:rivibe/screens/settings_screen.dart';
 import 'package:rivibe/services/account_db.dart';
 import 'package:rivibe/services/history_storage.dart';
+import 'package:rivibe/services/jam_service.dart';
 import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
 import 'package:rivibe/services/storage_service.dart';
@@ -1782,18 +1783,24 @@ void main() {
     expect(container.read(libraryProvider).playlists.length, beforeCount + 1);
   });
 
-  testWidgets('Phase 5: JamHostSheet shows setup prompt when backendUrl missing', (tester) async {
+  testWidgets('Phase 5: JamHostSheet works with zero setup on same Wi-Fi/hotspot', (tester) async {
     final bridge = _WidgetFakeBridge();
     addTearDown(bridge.controller.close);
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
 
+    final container = ProviderContainer(
+      overrides: [
+        storageServiceProvider.overrideWithValue(StorageService(prefs)),
+        nativeAudioBridgeProvider.overrideWithValue(bridge),
+        musicApiServiceProvider.overrideWithValue(_WidgetFakeApi(bridge)),
+      ],
+    );
+    addTearDown(container.dispose);
+
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          storageServiceProvider.overrideWithValue(StorageService(prefs)),
-          nativeAudioBridgeProvider.overrideWithValue(bridge),
-        ],
+      UncontrolledProviderScope(
+        container: container,
         child: const MaterialApp(
           home: Scaffold(body: JamHostSheet()),
         ),
@@ -1801,7 +1808,19 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Shared Jam Queue'), findsOneWidget);
-    expect(find.byKey(const ValueKey('start-jam-btn')), findsOneWidget);
+    expect(find.text('Works on same Wi-Fi or your hotspot'), findsOneWidget);
+
+    await tester.runAsync(() async {
+      await container.read(jamProvider.notifier).startJam(hostName: 'Host', forceLocalWifi: true);
+    });
+    await tester.pump();
+
+    expect(find.text('LOCAL WI-FI ROOM'), findsOneWidget);
+    expect(find.text('Copy Invite Link'), findsOneWidget);
+
+    await tester.runAsync(() => container.read(jamProvider.notifier).endJam());
+    await tester.pump();
+    expect(container.read(jamProvider).isActive, isFalse);
   });
 }
 
