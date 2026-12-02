@@ -418,52 +418,42 @@ public final class InnertubeMusicClient {
         if (!cleanVid.isEmpty()) {
             seen.add(cleanVid);
 
-            // 1. YouTube Music Radio Mix ("RDAMVM" + videoId) returns ~20+ genuinely similar songs
-            JSONObject radioBody = new JSONObject()
+            // Follow standard YouTube Music Up Next flow: next(videoId) -> automix playlist -> related tab
+            JSONObject nextBody = new JSONObject()
                     .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
                     .put("videoId", cleanVid)
-                    .put("playlistId", "RDAMVM" + cleanVid)
-                    .put("isAudioOnly", true);
-            JSONObject radioRes = safePostInnertube("next", YouTubeClientConfig.WEB_REMIX, radioBody);
-            if (radioRes != null) {
-                appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(radioRes, seen, targetLimit), seen, targetLimit);
-            }
+                    .put("isAudioOnly", true)
+                    .put("enablePersistentPlaylistPanel", true)
+                    .put("tunerSettingValue", "AUTOMIX_SETTING_NORMAL");
 
-            // 2. Fallback to standard next queue, automix playlist, and related browse tab
-            if (out.length() < targetLimit) {
-                JSONObject nextBody = new JSONObject()
-                        .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
-                        .put("videoId", cleanVid)
-                        .put("isAudioOnly", true);
+            JSONObject nextRes = safePostInnertube("next", YouTubeClientConfig.WEB_REMIX, nextBody);
+            if (nextRes != null) {
+                appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(nextRes, seen, targetLimit), seen, targetLimit);
 
-                JSONObject nextRes = safePostInnertube("next", YouTubeClientConfig.WEB_REMIX, nextBody);
-                if (nextRes != null) {
-                    appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(nextRes, seen, targetLimit), seen, targetLimit);
-
-                    if (out.length() < targetLimit) {
-                        String automixId = InnertubeJsonParser.extractAutomixPlaylistId(nextRes);
-                        if (automixId != null) {
-                            JSONObject mixBody = new JSONObject()
-                                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
-                                    .put("playlistId", automixId)
-                                    .put("isAudioOnly", true);
-                            JSONObject mixRes = safePostInnertube("next", YouTubeClientConfig.WEB_REMIX, mixBody);
-                            if (mixRes != null) {
-                                appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(mixRes, seen, targetLimit), seen, targetLimit);
-                            }
+                if (out.length() < targetLimit) {
+                    String automixId = InnertubeJsonParser.extractAutomixPlaylistId(nextRes);
+                    if (automixId != null) {
+                        JSONObject mixBody = new JSONObject()
+                                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                                .put("videoId", cleanVid)
+                                .put("playlistId", automixId)
+                                .put("isAudioOnly", true);
+                        JSONObject mixRes = safePostInnertube("next", YouTubeClientConfig.WEB_REMIX, mixBody);
+                        if (mixRes != null) {
+                            appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(mixRes, seen, targetLimit), seen, targetLimit);
                         }
                     }
+                }
 
-                    if (out.length() < targetLimit) {
-                        String relatedBrowseId = InnertubeJsonParser.extractRelatedBrowseId(nextRes);
-                        if (relatedBrowseId != null) {
-                            JSONObject browseBody = new JSONObject()
-                                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
-                                    .put("browseId", relatedBrowseId);
-                            JSONObject browseRes = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, browseBody);
-                            if (browseRes != null) {
-                                appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(browseRes, seen, targetLimit), seen, targetLimit);
-                            }
+                if (out.length() < targetLimit) {
+                    String relatedBrowseId = InnertubeJsonParser.extractRelatedBrowseId(nextRes);
+                    if (relatedBrowseId != null) {
+                        JSONObject browseBody = new JSONObject()
+                                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                                .put("browseId", relatedBrowseId);
+                        JSONObject browseRes = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, browseBody);
+                        if (browseRes != null) {
+                            appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(browseRes, seen, targetLimit), seen, targetLimit);
                         }
                     }
                 }

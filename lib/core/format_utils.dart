@@ -43,9 +43,28 @@ List<String> splitArtistNames(String artist) {
 String normalizeText(String value) => value.trim().toLowerCase();
 
 String normalizeArtworkUrl(String? rawUrl, [String? youtubeVideoId]) {
-  final clean = (rawUrl ?? '').trim();
-  if (clean.contains('maxresdefault.jpg')) {
-    return clean.replaceAll('maxresdefault.jpg', 'hqdefault.jpg');
+  var clean = (rawUrl ?? '').trim();
+  if (clean.startsWith('//')) {
+    clean = 'https:$clean';
+  } else if (clean.startsWith('http://')) {
+    clean = 'https://${clean.substring(7)}';
+  }
+  if (clean.contains('googleusercontent.com')) {
+    final eqIdx = clean.indexOf('=');
+    if (eqIdx > 0) {
+      final suffix = clean.substring(eqIdx);
+      final isPortrait = suffix.contains('-p-');
+      return '${clean.substring(0, eqIdx)}${isPortrait ? '=w800-h800-p-l95-rj' : '=w800-h800-l95-rj'}';
+    }
+    return '$clean=w800-h800-l95-rj';
+  }
+  if (clean.contains('i.ytimg.com/vi/')) {
+    final qIdx = clean.indexOf('?');
+    final base = qIdx > 0 ? clean.substring(0, qIdx) : clean;
+    if (base.endsWith('/default.jpg') || base.endsWith('/mqdefault.jpg')) {
+      return '${base.substring(0, base.lastIndexOf('/') + 1)}hqdefault.jpg';
+    }
+    return base;
   }
   if (clean.isNotEmpty) return clean;
   final vid = (youtubeVideoId ?? '').replaceFirst(RegExp(r'^yt-'), '').trim();

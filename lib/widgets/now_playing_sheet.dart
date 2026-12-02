@@ -104,7 +104,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
           youtubeVideoId: coverTrack.youtubeVideoId,
           fit: BoxFit.cover,
           keepPreviousImage: true,
-          maxCacheDimension: 720,
+          maxCacheDimension: 1080,
         ),
       ),
     );
@@ -555,7 +555,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
           final prevTrack = (q.length > 1 && hasPrev)
               ? q[idx > 0 ? idx - 1 : q.length - 1]
               : null;
-          final nextTrack = q.length > 1
+          final nextTrack = (q.length > 1 && (idx + 1 < q.length || s.repeatMode == RepeatMode.all))
               ? q[(idx + 1) % q.length]
               : null;
           return (

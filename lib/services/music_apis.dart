@@ -4,7 +4,6 @@ import 'package:http/http.dart' as http;
 import '../core/format_utils.dart';
 import '../models/music_models.dart';
 import 'native_audio_bridge.dart';
-import 'seed_catalog.dart';
 
 class SearchArtistMatch {
   const SearchArtistMatch({
@@ -57,17 +56,6 @@ class MusicApiService {
   final Map<String, ({DateTime expiresAt, dynamic data})> _cache = {};
   final Map<String, String> _artistImageCache = {};
 
-  static const Map<MoodId, String> _moodQueryMap = {
-    MoodId.all: 'Troye Sivan Porter Robinson Miles Davis',
-    MoodId.forYou: 'synth pop chill indie electronic',
-    MoodId.chill: 'chill indie electronic acoustic',
-    MoodId.focus: 'ambient lo-fi instrumental study',
-    MoodId.lateNight: 'nocturnal r&b synthwave jazz',
-    MoodId.workout: 'upbeat electronic dance pop',
-    MoodId.indie: 'indie alternative bedroom pop',
-    MoodId.jazz: 'miles davis modern jazz fusion',
-  };
-
   Future<dynamic> _fetchJson(String url, {Duration timeout = const Duration(seconds: 6)}) async {
     final now = DateTime.now();
     final hit = _cache[url];
@@ -89,82 +77,6 @@ class MusicApiService {
     } catch (_) {
       return null;
     }
-  }
-
-  Future<List<Track>> searchAudius(String query, {int limit = 10}) async {
-    final url =
-        'https://discoveryprovider.audius.co/v1/tracks/search?query=${Uri.encodeQueryComponent(query)}&app_name=RiVibe&limit=$limit';
-    final json = await _fetchJson(url);
-    if (json is! Map<String, dynamic>) return const [];
-    final data = json['data'] as List<dynamic>? ?? const [];
-    return data
-        .whereType<Map<String, dynamic>>()
-        .where((item) => item['id'] != null && item['title'] != null)
-        .map((item) {
-          final id = item['id'].toString();
-          final art = item['artwork'] as Map<String, dynamic>?;
-          final user = item['user'] as Map<String, dynamic>?;
-          return Track(
-            id: 'audius-$id',
-            title: item['title'].toString(),
-            artist: user?['name']?.toString() ?? 'Independent Artist',
-            album: 'Audius',
-            artworkUrl: art?['480x480']?.toString() ?? art?['150x150']?.toString() ?? '',
-            audioUrl:
-                'https://discoveryprovider.audius.co/v1/tracks/${Uri.encodeComponent(id)}/stream?app_name=RiVibe',
-            streamType: StreamType.full,
-            durationSec: (item['duration'] as num?)?.round() ?? 210,
-            genres: [item['genre']?.toString() ?? 'Electronic'],
-            moods: const ['for-you', 'chill'],
-            source: MusicProviderId.audius,
-            popularity: () {
-              final plays = (item['play_count'] as num?)?.toDouble() ?? 0;
-              if (plays <= 0) return 76;
-              final score = ((math.log(plays) / math.ln10 - 2.0) * 12.5 + 32.0).round();
-              return score.clamp(45, 98);
-            }(),
-          );
-        })
-        .toList();
-  }
-
-  Future<List<Track>> searchItunes(String query, {int limit = 14}) async {
-    final url =
-        'https://itunes.apple.com/search?term=${Uri.encodeQueryComponent(query)}&entity=song&limit=$limit';
-    final json = await _fetchJson(url);
-    if (json is! Map<String, dynamic>) return const [];
-    final results = json['results'] as List<dynamic>? ?? const [];
-    final valid = results
-        .whereType<Map<String, dynamic>>()
-        .where((i) => i['trackName'] != null && i['artistName'] != null)
-        .toList(growable: false);
-    return valid
-        .asMap()
-        .entries
-        .map((entry) {
-          final idx = entry.key;
-          final i = entry.value;
-          final art = (i['artworkUrl100']?.toString() ?? '').replaceAll('100x100bb', '600x600bb');
-          final genre = i['primaryGenreName']?.toString() ?? 'Pop';
-          final preview = i['previewUrl']?.toString();
-          return Track(
-            id: 'itunes-${i['trackId'] ?? '${i['artistName']}-${i['trackName']}'}',
-            title: i['trackName'].toString(),
-            artist: i['artistName'].toString(),
-            album: i['collectionName']?.toString() ?? i['trackName'].toString(),
-            artworkUrl: art,
-            audioUrl: preview,
-            streamType: (preview != null && preview.isNotEmpty) ? StreamType.preview : StreamType.none,
-            durationSec: i['trackTimeMillis'] != null
-                ? ((i['trackTimeMillis'] as num) / 1000).round()
-                : 180,
-            genres: [genre],
-            moods: const ['for-you'],
-            source: MusicProviderId.itunes,
-            popularity: (92 - idx * 2).clamp(60, 92),
-          );
-        })
-        .toList();
   }
 
   static final RegExp _derivativeTrackRe = RegExp(
@@ -576,33 +488,13 @@ class MusicApiService {
 
   Future<List<Track>> searchAllMusic(String query) async {
     final trimmed = query.trim();
-    if (trimmed.isEmpty) return seedTracks;
+    if (trimmed.isEmpty || !_bridge.isNativeAvailable) return const [];
 
-    if (_bridge.isNativeAvailable) {
-      final nativeTracks = await _bridge.searchCatalog(trimmed, limit: 18);
-      if (nativeTracks.isNotEmpty) {
-        return rankSearchTracks(trimmed, nativeTracks, sortByPopularity: true);
-      }
+    final nativeTracks = await _bridge.searchCatalog(trimmed, limit: 18);
+    if (nativeTracks.isNotEmpty) {
+      return rankSearchTracks(trimmed, nativeTracks, sortByPopularity: true);
     }
-
-    final (audiusTracks, itunesTracks) = await (
-      searchAudius(trimmed, limit: 10),
-      searchItunes(trimmed, limit: 14),
-    ).wait;
-
-    final merged = _mergeDeduplicate([audiusTracks, itunesTracks]);
-    if (merged.isNotEmpty) {
-      return rankSearchTracks(trimmed, merged, sortByPopularity: true);
-    }
-
-    final q = normalizeText(trimmed);
-    final seedMatches = seedTracks
-        .where((t) =>
-            normalizeText(t.title).contains(q) ||
-            normalizeText(t.artist).contains(q) ||
-            normalizeText(t.album).contains(q))
-        .toList();
-    return rankSearchTracks(trimmed, seedMatches, sortByPopularity: true);
+    return const [];
   }
 
   String _normalizeBackendBaseUrl(String backendUrl) =>
@@ -684,45 +576,21 @@ class MusicApiService {
   }
 
   Future<List<Track>> fetchDiscoveryTracks(MoodId mood) async {
-    final query = _moodQueryMap[mood] ?? _moodQueryMap[MoodId.all]!;
-    if (_bridge.isNativeAvailable) {
-      final nativeTracks = await _bridge.getRecommendations(mood: mood.id, limit: 24);
-      if (nativeTracks.isNotEmpty) return nativeTracks;
-    }
-
-    final (audius, itunes) = await (
-      searchAudius(query, limit: 12),
-      searchItunes(query, limit: 12),
-    ).wait;
-
-    final merged = _mergeDeduplicate([audius, itunes]);
-    return merged.isNotEmpty ? merged : seedTracks;
+    if (!_bridge.isNativeAvailable) return const [];
+    return _bridge.getRecommendations(mood: mood.id, limit: 24);
   }
 
   Future<List<Track>> fetchPersonalizedRecommendations(Track seedTrack, MoodId mood) async {
+    if (!_bridge.isNativeAvailable) return const [];
     final primaryArtist = splitArtistNames(seedTrack.artist).firstOrNull ?? seedTrack.artist;
-    final primaryGenre = seedTrack.genres
-            .where((g) => normalizeText(g) != 'youtube music')
-            .firstOrNull ??
-        '';
-    final similarityQuery = primaryGenre.isNotEmpty ? '$primaryArtist $primaryGenre' : primaryArtist;
 
-    final nativeRecs = _bridge.isNativeAvailable
-        ? await _bridge.getRecommendations(
-            videoId: seedTrack.youtubeVideoId,
-            artist: primaryArtist,
-            title: seedTrack.title,
-            mood: mood.id,
-            limit: 45,
-          )
-        : const <Track>[];
-
-    final (audiusMatches, itunesMatches) = (!_bridge.isNativeAvailable || nativeRecs.length < 6)
-        ? await (
-            searchAudius(primaryArtist, limit: 12),
-            searchItunes(similarityQuery, limit: 16),
-          ).wait
-        : (const <Track>[], const <Track>[]);
+    final nativeRecs = await _bridge.getRecommendations(
+      videoId: seedTrack.youtubeVideoId,
+      artist: primaryArtist,
+      title: seedTrack.title,
+      mood: mood.id,
+      limit: 45,
+    );
 
     final seedKey = '${normalizeText(seedTrack.title)}::${normalizeText(seedTrack.artist)}';
     final seedVid = (seedTrack.youtubeVideoId ?? '').trim();
@@ -750,18 +618,10 @@ class MusicApiService {
     }
 
     addTracks(nativeRecs);
-    // Only pull Audius/iTunes tracks that share an artist with the seed when
-    // YouTube Mix already provided recommendations, preventing random EDM/pop leakage.
-    final strictFallback = nativeRecs.length >= 6;
-    addTracks(audiusMatches, requireArtistMatch: strictFallback);
-    addTracks(itunesMatches, requireArtistMatch: strictFallback);
 
     final result = byKey.values.toList();
     if (result.length >= 16) return result.take(50).toList();
 
-    // Supplement using strictly seed-anchored queries (collaborating artists /
-    // title / genre vibe) instead of generic discovery moods so unrelated
-    // focus/study tracks never leak into a listener's radio queue.
     final artistList = splitArtistNames(seedTrack.artist);
     final secondaryArtist = artistList.length > 1 ? artistList[1] : '';
     final cleanTitle = seedTrack.title
@@ -770,24 +630,16 @@ class MusicApiService {
         .trim();
     final vibeQuery = secondaryArtist.isNotEmpty
         ? '$secondaryArtist songs'
-        : (cleanTitle.isNotEmpty ? '$primaryArtist $cleanTitle radio' : '$primaryArtist mix');
+        : (cleanTitle.isNotEmpty ? '$primaryArtist $cleanTitle' : primaryArtist);
 
-    final extraLists = await Future.wait<List<Track>>([
-      if (_bridge.isNativeAvailable)
-        _bridge.searchCatalog(vibeQuery, limit: 24)
-      else
-        searchItunes(vibeQuery, limit: 16),
-      if (secondaryArtist.isNotEmpty) searchAudius(secondaryArtist, limit: 12),
-    ]);
-
-    for (final list in extraLists) {
-      addTracks(list, requireArtistMatch: byKey.length >= 6);
-    }
+    final extraTracks = await _bridge.searchCatalog(vibeQuery, limit: 24);
+    addTracks(extraTracks, requireArtistMatch: byKey.length >= 6);
     return byKey.values.take(50).toList();
   }
 
   Future<Track> resolveFullSongTrack(Track track) async {
-    if (track.streamType == StreamType.full ||
+    if (track.source == MusicProviderId.local ||
+        track.streamType == StreamType.full ||
         (track.streamType == StreamType.youtube && (track.youtubeVideoId?.isNotEmpty ?? false))) {
       return track;
     }
@@ -798,6 +650,7 @@ class MusicApiService {
         return track.copyWith(
           youtubeVideoId: hit.youtubeVideoId,
           streamType: StreamType.youtube,
+          source: MusicProviderId.youtube,
           durationSec: hit.durationSec > 0 ? hit.durationSec : track.durationSec,
           artworkUrl: track.artworkUrl.isNotEmpty ? track.artworkUrl : hit.artworkUrl,
         );

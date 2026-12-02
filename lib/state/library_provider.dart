@@ -144,21 +144,29 @@ List<Track> _computeHomeTracks(
   bool studioAudioOnly = false,
   double energyBias = 0.0,
 }) {
-  final playable = catalog
+  final ytAndLocal = catalog
       .where(
         (t) =>
-            t.source != MusicProviderId.seed &&
+            (t.source == MusicProviderId.youtube || t.source == MusicProviderId.local) &&
             t.streamType != StreamType.none &&
             (!hideExplicit || !t.explicit) &&
             !isTrackBlocked(t, taste),
       )
       .toList();
-  final fallbackPool = catalog
-      .where((t) => (!hideExplicit || !t.explicit) && !isTrackBlocked(t, taste))
-      .toList();
-  final pool = playable.isNotEmpty ? playable : fallbackPool;
+  final playable = ytAndLocal.isNotEmpty
+      ? ytAndLocal
+      : catalog
+          .where(
+            (t) =>
+                t.source != MusicProviderId.seed &&
+                t.source != MusicProviderId.itunes &&
+                t.streamType != StreamType.none &&
+                (!hideExplicit || !t.explicit) &&
+                !isTrackBlocked(t, taste),
+          )
+          .toList();
   return rankRecommendations(
-    pool,
+    playable,
     taste,
     limit: 24,
     maxPerArtist: 3,
@@ -350,7 +358,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
 
     var changed = false;
     for (final t in incoming) {
-      if (t.streamType == StreamType.none) continue;
+      if (t.streamType == StreamType.none ||
+          t.source == MusicProviderId.seed ||
+          t.source == MusicProviderId.itunes) {
+        continue;
+      }
       final prev = map[t.id];
       if (prev == null) {
         map[t.id] = t;
@@ -653,10 +665,31 @@ class LibraryNotifier extends Notifier<LibraryState> {
 
       final combinedPlaylists = _mergeSearchPlaylists(_matchingLocalPlaylists(trimmed), remotePlaylists);
 
-      final combinedResults = <Track>[
-        ...backendInstant.tracks,
-        ...results,
-      ];
+      final nqRemote = normalizeText(trimmed);
+      final seenKeys = <String>{};
+      final combinedResults = <Track>[];
+      void addResultTrack(Track t) {
+        if (t.source == MusicProviderId.seed || t.source == MusicProviderId.itunes) return;
+        final key = '${normalizeText(t.title)}::${normalizeText(t.artist)}';
+        if (seenKeys.add(key)) {
+          combinedResults.add(t);
+        }
+      }
+
+      for (final t in backendInstant.tracks) {
+        addResultTrack(t);
+      }
+      for (final t in results) {
+        addResultTrack(t);
+      }
+      if (nqRemote.isNotEmpty) {
+        for (final t in state.localTracks) {
+          if (normalizeText(t.title).contains(nqRemote) ||
+              normalizeText(t.artist).contains(nqRemote)) {
+            addResultTrack(t);
+          }
+        }
+      }
       _rawSearchResults = combinedResults;
       registerTracks(combinedResults);
 

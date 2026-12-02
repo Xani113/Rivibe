@@ -140,7 +140,7 @@ class StorageService {
   }
 
   List<Track> loadSavedTracks() {
-    final byId = <String, Track>{for (final t in seedTracks) t.id: t};
+    final byId = <String, Track>{};
     try {
       final raw = _prefs.getString(_keyTracks);
       if (raw != null && raw.isNotEmpty) {
@@ -148,7 +148,11 @@ class StorageService {
         if (decoded is List) {
           for (final entry in decoded.whereType<Map<String, dynamic>>()) {
             final t = Track.fromJson(entry);
-            if (t.id.isNotEmpty) byId[t.id] = t;
+            if (t.id.isNotEmpty &&
+                t.source != MusicProviderId.seed &&
+                t.source != MusicProviderId.itunes) {
+              byId[t.id] = t;
+            }
           }
         }
       }
@@ -175,7 +179,11 @@ class StorageService {
       final safeQueue = rawQueue
           .whereType<Map<String, dynamic>>()
           .map(Track.fromJson)
-          .where((t) => t.id.isNotEmpty && t.title.isNotEmpty)
+          .where((t) =>
+              t.id.isNotEmpty &&
+              t.title.isNotEmpty &&
+              t.source != MusicProviderId.seed &&
+              t.source != MusicProviderId.itunes)
           .toList();
       if (safeQueue.isEmpty) return null;
       final idxRaw = (decoded['queueIndex'] as num?)?.toInt() ?? 0;

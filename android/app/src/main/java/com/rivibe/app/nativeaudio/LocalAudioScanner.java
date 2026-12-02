@@ -138,7 +138,7 @@ public final class LocalAudioScanner {
             Set<Long> attemptedArt
     ) {
         if (albumId <= 0) return "";
-        File outFile = new File(artDir, "alb_" + albumId + ".jpg");
+        File outFile = new File(artDir, "alb_hd_" + albumId + ".jpg");
         if (outFile.exists() && outFile.length() > 0) {
             return Uri.fromFile(outFile).toString();
         }
@@ -147,9 +147,9 @@ public final class LocalAudioScanner {
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
-                Bitmap bmp = resolver.loadThumbnail(trackUri, new Size(256, 256), null);
+                Bitmap bmp = resolver.loadThumbnail(trackUri, new Size(600, 600), null);
                 try (FileOutputStream fos = new FileOutputStream(outFile)) {
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos);
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos);
                     fos.flush();
                 }
                 bmp.recycle();

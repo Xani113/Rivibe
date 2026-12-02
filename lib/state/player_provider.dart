@@ -10,7 +10,6 @@ import '../services/history_storage.dart';
 import '../services/local_track_matcher.dart';
 import '../services/music_apis.dart';
 import '../services/native_audio_bridge.dart';
-import '../services/seed_catalog.dart';
 import '../services/storage_service.dart';
 import 'app_providers.dart';
 import 'library_provider.dart';
@@ -145,6 +144,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
   bool _userInitiated = false;
   Future<List<Track>>? _inFlightTailExtend;
+  String? _inFlightTailSeedKey;
+  int _tailExtendSeq = 0;
   int _playRequestSeq = 0;
   int _lyricsRequestSeq = 0;
   int _tintRequestSeq = 0;
@@ -174,11 +175,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
     final initialSettings = ref.read(settingsProvider);
 
     final saved = _storage.loadSavedQueue();
-    final initialQueue = saved?.queue ?? seedTracks.take(4).toList();
-    final initialIdx = saved?.queueIndex ?? 0;
-    final initialTrack = initialQueue.isNotEmpty
-        ? initialQueue[initialIdx.clamp(0, initialQueue.length - 1)]
-        : null;
+    final initialQueue = saved?.queue ?? const <Track>[];
+    final initialIdx = initialQueue.isNotEmpty
+        ? (saved?.queueIndex ?? 0).clamp(0, initialQueue.length - 1)
+        : 0;
+    final initialTrack = initialQueue.isNotEmpty ? initialQueue[initialIdx] : null;
     _sessionSeedTrack = initialTrack ?? initialQueue.firstOrNull;
 
     _eventSub?.cancel();
@@ -452,46 +453,60 @@ class PlayerNotifier extends Notifier<PlayerState> {
           (t) => t.id == trackId,
           math.max(0, state.queueIndex + 1),
         );
-        if (matchIdx < 0) {
+        if (matchIdx < 0 && state.repeatMode == RepeatMode.all) {
           matchIdx = state.queue.indexWhere((t) => t.id == trackId);
         }
-        if (matchIdx >= 0) {
-          if (state.currentTrack?.id == trackId && matchIdx == state.queueIndex) {
-            return;
-          }
-          final prev = state.currentTrack;
-          if (prev != null) {
-            _apply30SecondRule(prev, explicitlySkipped: false, completed: true);
-            unawaited(_logHistoryIfEligible(prev));
-          }
-          _stopListenTracking();
-          final nextTrack = state.queue[matchIdx];
-          ref.read(libraryProvider.notifier).recordPlay(nextTrack);
-          _startListenTracking(nextTrack);
-          _trimAutoSkippedTrackId = null;
-          state = state.copyWith(
-            currentTrack: nextTrack,
-            queueIndex: matchIdx,
-            isPlaying: true,
-            currentTime: 0,
-            duration: (nextTrack.durationSec > 0 ? nextTrack.durationSec : 200).toDouble(),
-          );
-          _refreshTint(nextTrack);
-          _loadLyricsForTrack(nextTrack);
-          _syncEffectiveAudioConfig(nextTrack);
-          final nextTrim = ref.read(settingsProvider).trackTrims[nextTrack.id];
-          final nextDur = (nextTrack.durationSec > 0 ? nextTrack.durationSec : 200).toDouble();
-          if (nextTrim != null && nextTrim.startSec > 0.2 && nextTrim.startSec < nextDur - 1.0) {
-            seekTo(nextTrim.startSec);
-          }
-          _persistQueue();
-
-          final remaining = state.queue.length - 1 - matchIdx;
-          if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= _tailExtendThreshold) {
-            final seed = _tailSeedTrack;
-            if (seed != null) {
-              unawaited(_extendQueueNearEnd(seed));
+        if (matchIdx < 0) {
+          if (state.currentTrack?.id != trackId) {
+            if (state.queue.isNotEmpty) {
+              final safeIdx = state.queueIndex.clamp(0, state.queue.length - 1);
+              final expected = state.queue[safeIdx];
+              if (state.isPlaying) {
+                unawaited(_loadAudioSource(expected));
+              } else {
+                _syncNativeUpcomingQueue();
+              }
+            } else {
+              unawaited(_bridge.stop());
             }
+          }
+          return;
+        }
+        if (state.currentTrack?.id == trackId && matchIdx == state.queueIndex) {
+          return;
+        }
+        final prev = state.currentTrack;
+        if (prev != null) {
+          _apply30SecondRule(prev, explicitlySkipped: false, completed: true);
+          unawaited(_logHistoryIfEligible(prev));
+        }
+        _stopListenTracking();
+        final nextTrack = state.queue[matchIdx];
+        ref.read(libraryProvider.notifier).recordPlay(nextTrack);
+        _startListenTracking(nextTrack);
+        _trimAutoSkippedTrackId = null;
+        state = state.copyWith(
+          currentTrack: nextTrack,
+          queueIndex: matchIdx,
+          isPlaying: true,
+          currentTime: 0,
+          duration: (nextTrack.durationSec > 0 ? nextTrack.durationSec : 200).toDouble(),
+        );
+        _refreshTint(nextTrack);
+        _loadLyricsForTrack(nextTrack);
+        _syncEffectiveAudioConfig(nextTrack);
+        final nextTrim = ref.read(settingsProvider).trackTrims[nextTrack.id];
+        final nextDur = (nextTrack.durationSec > 0 ? nextTrack.durationSec : 200).toDouble();
+        if (nextTrim != null && nextTrim.startSec > 0.2 && nextTrim.startSec < nextDur - 1.0) {
+          seekTo(nextTrim.startSec);
+        }
+        _persistQueue();
+
+        final remaining = state.queue.length - 1 - matchIdx;
+        if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= _tailExtendThreshold) {
+          final seed = _tailSeedTrack;
+          if (seed != null) {
+            unawaited(_extendQueueNearEnd(seed));
           }
         }
       case PlaybackEndedEvent(:final trackId):
@@ -521,12 +536,12 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
   }
 
-  Future<Track> _loadAudioSource(Track track) async {
+  Future<Track> _loadAudioSource(Track track, {Track? previousTrack}) async {
     _userInitiated = true;
     final reqId = ++_playRequestSeq;
     _trimAutoSkippedTrackId = null;
 
-    final prev = state.currentTrack;
+    final prev = previousTrack ?? state.currentTrack;
     if (prev != null && prev.id != track.id) {
       unawaited(_logHistoryIfEligible(prev));
     }
@@ -557,11 +572,21 @@ class PlayerNotifier extends Notifier<PlayerState> {
             moods: track.moods.isNotEmpty ? track.moods : matchedLocal.moods,
           )
         : await _api.resolveFullSongTrack(track);
-    if (reqId != _playRequestSeq) return playable;
+    if (_disposed || reqId != _playRequestSeq) return playable;
 
     ref.read(libraryProvider.notifier).registerTracks([playable]);
     if (playable.youtubeVideoId == null && playable.audioUrl == null) {
+      unawaited(_bridge.stop());
+      var syncedQueue = state.queue;
+      final qIdx = state.queueIndex;
+      if (qIdx >= 0 &&
+          qIdx < syncedQueue.length &&
+          (syncedQueue[qIdx].id == track.id || syncedQueue[qIdx].id == playable.id)) {
+        syncedQueue = [...syncedQueue];
+        syncedQueue[qIdx] = playable;
+      }
       state = state.copyWith(
+        queue: syncedQueue,
         currentTrack: playable,
         isPlaying: false,
         playbackNotice: 'No playable stream found for "${playable.title}".',
@@ -571,11 +596,20 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
     try {
       final snap = await _bridge.playTrack(playable);
-      if (reqId != _playRequestSeq) return playable;
+      if (_disposed || reqId != _playRequestSeq) return playable;
       final nextDur = (snap != null && snap.duration > 0)
           ? snap.duration
           : (playable.durationSec > 0 ? playable.durationSec.toDouble() : state.duration);
+      var syncedQueue = state.queue;
+      final qIdx = state.queueIndex;
+      if (qIdx >= 0 &&
+          qIdx < syncedQueue.length &&
+          (syncedQueue[qIdx].id == track.id || syncedQueue[qIdx].id == playable.id)) {
+        syncedQueue = [...syncedQueue];
+        syncedQueue[qIdx] = playable;
+      }
       state = state.copyWith(
+        queue: syncedQueue,
         currentTrack: playable,
         isPlaying: snap?.isPlaying ?? true,
         duration: nextDur,
@@ -586,7 +620,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
       }
       _syncNativeUpcomingQueue();
     } catch (e) {
-      if (reqId != _playRequestSeq) return playable;
+      if (_disposed || reqId != _playRequestSeq) return playable;
+      unawaited(_bridge.stop());
       state = state.copyWith(
         isPlaying: false,
         playbackNotice: 'Could not start stream for "${playable.title}": $e',
@@ -599,9 +634,12 @@ class PlayerNotifier extends Notifier<PlayerState> {
     Track seedTrack, {
     bool forceNow = false,
   }) async {
+    final seedKey = '${seedTrack.id}:$_playRequestSeq';
     final activeExtend = _inFlightTailExtend;
     if (activeExtend != null) {
-      return forceNow ? activeExtend : const [];
+      if (!forceNow || _inFlightTailSeedKey == seedKey) {
+        return forceNow ? activeExtend : const [];
+      }
     }
     final now = DateTime.now();
     if (!forceNow &&
@@ -612,13 +650,16 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
     _lastTopUpTrackId = seedTrack.id;
     _lastTopUpTs = now;
-    final future = _runTailExtend(seedTrack, forceNow: forceNow);
+    _inFlightTailSeedKey = seedKey;
+    final extendSeq = ++_tailExtendSeq;
+    final future = _runTailExtend(seedTrack, forceNow: forceNow, extendSeq: extendSeq);
     _inFlightTailExtend = future;
     try {
       return await future;
     } finally {
       if (identical(_inFlightTailExtend, future)) {
         _inFlightTailExtend = null;
+        _inFlightTailSeedKey = null;
       }
     }
   }
@@ -626,6 +667,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
   Future<List<Track>> _runTailExtend(
     Track seedTrack, {
     required bool forceNow,
+    required int extendSeq,
   }) async {
     final startSeq = _playRequestSeq;
 
@@ -643,6 +685,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           (allowSeedProvider || t.source != MusicProviderId.seed);
 
       var fresh = await _api.fetchPersonalizedRecommendations(seedTrack, lib.activeMood);
+      if (_disposed || startSeq != _playRequestSeq || extendSeq != _tailExtendSeq) return const [];
       if (fresh.isNotEmpty) {
         ref.read(libraryProvider.notifier).registerTracks(fresh);
       }
@@ -659,7 +702,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       var candidates = [...similarFirst, ...otherEligible];
 
       // Strictly only pull cached catalog tracks when remote recommendations are sparse
-      // so unrelated/cached library songs don't override YouTube Music Radio Mix.
+      // so unrelated/cached library songs don't override YouTube Music Up Next.
       final needsCatalogFallback =
           _bridge.isNativeAvailable ? candidates.length < 4 : candidates.length < 8;
       if (needsCatalogFallback) {
@@ -706,6 +749,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
         if (chainAnchor != null) {
           final chainedFresh =
               await _api.fetchPersonalizedRecommendations(chainAnchor, lib.activeMood);
+          if (_disposed || startSeq != _playRequestSeq || extendSeq != _tailExtendSeq) return const [];
           if (chainedFresh.isNotEmpty) {
             ref.read(libraryProvider.notifier).registerTracks(chainedFresh);
             candidates = chainedFresh.where(isEligible).toList();
@@ -719,6 +763,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       if (candidates.isEmpty && forceNow) {
         final primaryArtist = splitArtistNames(seedTrack.artist).firstOrNull ?? seedTrack.artist;
         final fallbackSearch = await _api.searchAllMusic(primaryArtist);
+        if (_disposed || startSeq != _playRequestSeq || extendSeq != _tailExtendSeq) return const [];
         if (fallbackSearch.isNotEmpty) {
           ref.read(libraryProvider.notifier).registerTracks(fallbackSearch);
           candidates = fallbackSearch.where(isEligible).toList();
@@ -753,7 +798,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
         baseQueue = baseQueue.sublist(dropCount);
         nextIdx -= dropCount;
       }
-      if (startSeq != _playRequestSeq) return const [];
+      if (startSeq != _playRequestSeq || extendSeq != _tailExtendSeq) return const [];
       final updated = [...baseQueue, ...ordered];
       final retainedIds = updated.map((t) => t.id).toSet();
       final nextAutoplayIds = <String>{
@@ -816,9 +861,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
 
     final previousTrack = state.currentTrack;
-    if (previousTrack != null && previousTrack.id != track.id) {
-      unawaited(_logHistoryIfEligible(previousTrack));
-    }
     final nextAutoplayIds = <String>{
       if (contextTracks == null || contextTracks.isEmpty)
         for (final t in nextQueue.skip(nextIdx + 1)) t.id,
@@ -835,8 +877,8 @@ class PlayerNotifier extends Notifier<PlayerState> {
     unawaited(_storage.saveQueueState(nextQueue, nextIdx));
 
     final seq = _playRequestSeq;
-    final resolved = await _loadAudioSource(track);
-    if (seq + 1 < _playRequestSeq || state.currentTrack?.id != track.id) return;
+    final resolved = await _loadAudioSource(track, previousTrack: previousTrack);
+    if (_disposed || seq + 1 < _playRequestSeq) return;
     _sessionSeedTrack = resolved;
     if (shouldAppend && state.infiniteRadio) {
       unawaited(_extendQueueNearEnd(resolved, forceNow: true));
@@ -847,11 +889,14 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _userInitiated = true;
     if (index < 0 || index >= state.queue.length) return;
     final target = state.queue[index];
+    final previousTrack = state.currentTrack;
     _sessionSeedTrack ??= state.queue.firstOrNull ?? target;
-    state = state.copyWith(queueIndex: index);
+    state = state.copyWith(queueIndex: index, currentTrack: target);
     ref.read(libraryProvider.notifier).recordPlay(target);
     unawaited(_storage.saveQueueState(state.queue, index));
-    await _loadAudioSource(target);
+    final reqSeq = _playRequestSeq;
+    await _loadAudioSource(target, previousTrack: previousTrack);
+    if (_disposed || reqSeq + 1 < _playRequestSeq) return;
 
     final remaining = state.queue.length - 1 - index;
     if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= _tailExtendThreshold) {
@@ -1065,18 +1110,21 @@ class PlayerNotifier extends Notifier<PlayerState> {
             studioAudioOnly: radioSettings.studioAudioOnly,
             energyBias: radioSettings.autoplayEnergyBias,
           );
+    final previousTrack = state.currentTrack;
     state = state.copyWith(
       queue: initialQ,
       queueIndex: 0,
+      currentTrack: seedTrack,
       autoplayTrackIds: initialQ.skip(1).map((t) => t.id).toSet(),
+      clearPlaylistContext: true,
     );
     ref.read(libraryProvider.notifier).recordPlay(seedTrack);
     showToast('Starting radio from "${seedTrack.title}"');
-    await _loadAudioSource(seedTrack);
-    if (radioSeq + 1 < _playRequestSeq || state.currentTrack?.id != seedTrack.id) return;
+    await _loadAudioSource(seedTrack, previousTrack: previousTrack);
+    if (_disposed || radioSeq + 1 < _playRequestSeq) return;
 
     final fresh = await _api.fetchPersonalizedRecommendations(seedTrack, lib.activeMood);
-    if (radioSeq + 1 < _playRequestSeq || state.currentTrack?.id != seedTrack.id) return;
+    if (_disposed || radioSeq + 1 < _playRequestSeq) return;
     ref.read(libraryProvider.notifier).registerTracks(fresh);
     final updatedLib = ref.read(libraryProvider);
     final updatedSettings = ref.read(settingsProvider);
@@ -1125,10 +1173,18 @@ class PlayerNotifier extends Notifier<PlayerState> {
             studioAudioOnly: updatedSettings.studioAudioOnly,
             energyBias: updatedSettings.autoplayEnergyBias,
           ).map((s) => s.track).toList();
-    final enriched = [seedTrack, ...rankedTail];
+    final explicitQueued = state.queue
+        .skip(state.queueIndex + 1)
+        .where((t) => !state.autoplayTrackIds.contains(t.id) && t.id != seedTrack.id)
+        .toList();
+    final explicitIds = explicitQueued.map((t) => t.id).toSet();
+    final dedupedTail = rankedTail.where((t) => !explicitIds.contains(t.id)).toList();
+    final activeSeed = state.currentTrack ?? seedTrack;
+    final enriched = [activeSeed, ...explicitQueued, ...dedupedTail];
     state = state.copyWith(
       queue: enriched,
-      autoplayTrackIds: rankedTail.map((t) => t.id).toSet(),
+      queueIndex: 0,
+      autoplayTrackIds: dedupedTail.map((t) => t.id).toSet(),
     );
     _persistQueue();
   }
@@ -1360,6 +1416,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
       queue: nextQ,
       autoplayTrackIds: pivotedAutoplay.map((t) => t.id).toSet(),
     );
+    _persistQueue();
   }
 
   Future<void> nextTrack({bool userSkipped = false}) async {
@@ -1392,7 +1449,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
       } else if (state.infiniteRadio) {
         final seed = _effectiveSeedTrack;
         if (seed != null) {
+          final beforeSeq = _playRequestSeq;
           final fetched = await _extendQueueNearEnd(seed, forceNow: true);
+          if (beforeSeq != _playRequestSeq) return;
           workingQueue = state.queue;
           nextIdx = state.queueIndex + 1;
           if (fetched.isEmpty || nextIdx >= workingQueue.length) {
@@ -1419,12 +1478,15 @@ class PlayerNotifier extends Notifier<PlayerState> {
 
     final finalIdx = nextIdx < workingQueue.length ? nextIdx : 0;
     final target = workingQueue[finalIdx];
-    state = state.copyWith(queueIndex: finalIdx);
+    final previousTrack = state.currentTrack;
+    state = state.copyWith(queueIndex: finalIdx, currentTrack: target);
     ref.read(libraryProvider.notifier).recordPlay(target);
     unawaited(_storage.saveQueueState(workingQueue, finalIdx));
-    final resolved = await _loadAudioSource(target);
+    final reqSeq = _playRequestSeq;
+    final resolved = await _loadAudioSource(target, previousTrack: previousTrack);
+    if (_disposed || reqSeq + 1 < _playRequestSeq) return;
 
-    final remaining = workingQueue.length - 1 - finalIdx;
+    final remaining = state.queue.length - 1 - state.queueIndex;
     final seed = _tailSeedTrack ?? resolved;
     if (state.infiniteRadio && state.repeatMode == RepeatMode.off && remaining <= _tailExtendThreshold) {
       unawaited(_extendQueueNearEnd(seed));
@@ -1508,10 +1570,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
     final prevIdx = state.queueIndex > 0 ? state.queueIndex - 1 : state.queue.length - 1;
     final target = state.queue[prevIdx];
-    state = state.copyWith(queueIndex: prevIdx);
+    final previousTrack = state.currentTrack;
+    state = state.copyWith(queueIndex: prevIdx, currentTrack: target);
     ref.read(libraryProvider.notifier).recordPlay(target);
     unawaited(_storage.saveQueueState(state.queue, prevIdx));
-    await _loadAudioSource(target);
+    await _loadAudioSource(target, previousTrack: previousTrack);
   }
 }
 

@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -89,6 +90,7 @@ public final class RiVibeFlutterAudioBridge
     private String pendingBackupJson;
     private int pendingBackupOp = BACKUP_OP_NONE;
 
+    private final AtomicLong playCommandGen = new AtomicLong(0L);
     private volatile String activeTrackId = "";
     private volatile String activeVideoId = "";
     private volatile boolean currentIsLiveStream = false;
@@ -448,12 +450,16 @@ public final class RiVibeFlutterAudioBridge
             return;
         }
 
-        activeTrackId = mediaItem.mediaId;
-        activeVideoId = cleanVid;
-        currentIsLiveStream = isLive;
-
-        switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+        final long gen = playCommandGen.incrementAndGet();
         withController(result, controller -> {
+            if (gen != playCommandGen.get()) {
+                result.success(buildSnapshotMap(controller));
+                return;
+            }
+            activeTrackId = mediaItem.mediaId;
+            activeVideoId = cleanVid;
+            currentIsLiveStream = isLive;
+            switchGraceUntilMs = System.currentTimeMillis() + 3500L;
             controller.setVolume(currentMuted ? 0f : currentVolume);
             controller.setPlayWhenReady(true);
             controller.setMediaItem(mediaItem, true);
@@ -466,6 +472,7 @@ public final class RiVibeFlutterAudioBridge
 
     private void handleSetUpcomingQueue(MethodCall call, MethodChannel.Result result) {
         String anchorTrackId = strArg(call, "anchorTrackId", "");
+        final long gen = playCommandGen.get();
         List<Map<String, Object>> rawTracks = call.argument("tracks");
         List<MediaItem> upcomingItems = new ArrayList<>();
         String firstNextVid = "";
@@ -499,7 +506,16 @@ public final class RiVibeFlutterAudioBridge
         }
 
         withController(result, controller -> {
+            if (gen != playCommandGen.get()) {
+                result.success(null);
+                return;
+            }
             if (!anchorTrackId.isEmpty() && !anchorTrackId.equals(activeTrackId)) {
+                result.success(null);
+                return;
+            }
+            MediaItem currentItem = controller.getCurrentMediaItem();
+            if (currentItem != null && !anchorTrackId.isEmpty() && !anchorTrackId.equals(currentItem.mediaId)) {
                 result.success(null);
                 return;
             }
@@ -577,7 +593,12 @@ public final class RiVibeFlutterAudioBridge
 
     private void handleStop(MethodChannel.Result result) {
         switchGraceUntilMs = 0L;
+        final long gen = playCommandGen.incrementAndGet();
         withController(result, controller -> {
+            if (gen != playCommandGen.get()) {
+                result.success(null);
+                return;
+            }
             activeTrackId = "";
             activeVideoId = "";
             currentIsLiveStream = false;

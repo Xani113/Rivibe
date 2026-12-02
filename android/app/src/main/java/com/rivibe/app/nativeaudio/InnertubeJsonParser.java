@@ -217,11 +217,31 @@ public final class InnertubeJsonParser {
 
     public static String toHighResThumbnail(String url) {
         if (url == null || url.isEmpty()) return "";
-        if (url.contains("googleusercontent.com") && url.contains("=")) {
-            return url.substring(0, url.indexOf('=')) + "=w540-h540-l90-rj";
+        String clean = url.trim();
+        if (clean.startsWith("//")) {
+            clean = "https:" + clean;
+        } else if (clean.startsWith("http://")) {
+            clean = "https://" + clean.substring(7);
         }
-        // Keep hqdefault.jpg instead of rewriting to maxresdefault.jpg, which 404s on many tracks
-        return url;
+        if (clean.contains("googleusercontent.com")) {
+            int eqIdx = clean.indexOf('=');
+            if (eqIdx > 0) {
+                String suffix = clean.substring(eqIdx);
+                boolean isPortrait = suffix.contains("-p-");
+                return clean.substring(0, eqIdx)
+                        + (isPortrait ? "=w800-h800-p-l95-rj" : "=w800-h800-l95-rj");
+            }
+            return clean + "=w800-h800-l95-rj";
+        }
+        if (clean.contains("i.ytimg.com/vi/")) {
+            int qIdx = clean.indexOf('?');
+            String base = qIdx > 0 ? clean.substring(0, qIdx) : clean;
+            if (base.endsWith("/default.jpg") || base.endsWith("/mqdefault.jpg")) {
+                return base.substring(0, base.lastIndexOf('/') + 1) + "hqdefault.jpg";
+            }
+            return base;
+        }
+        return clean;
     }
 
     public static int parseDurationSeconds(String text) {
@@ -575,9 +595,21 @@ public final class InnertubeJsonParser {
 
     private static String extractLastThumbnail(JSONArray thumbs) {
         if (thumbs == null || thumbs.length() == 0) return "";
-        JSONObject last = thumbs.optJSONObject(thumbs.length() - 1);
-        if (last == null) return "";
-        return toHighResThumbnail(last.optString("url", ""));
+        JSONObject best = null;
+        int bestWidth = -1;
+        for (int i = 0; i < thumbs.length(); i++) {
+            JSONObject cand = thumbs.optJSONObject(i);
+            if (cand == null) continue;
+            String url = cand.optString("url", "").trim();
+            if (url.isEmpty()) continue;
+            int w = cand.optInt("width", 0);
+            if (best == null || w >= bestWidth) {
+                best = cand;
+                bestWidth = w;
+            }
+        }
+        if (best == null) return "";
+        return toHighResThumbnail(best.optString("url", ""));
     }
 
     private static boolean hasExplicitBadge(JSONArray badges) {

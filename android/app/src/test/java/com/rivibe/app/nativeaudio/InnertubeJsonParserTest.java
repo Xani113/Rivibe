@@ -37,7 +37,7 @@ public class InnertubeJsonParserTest {
         assertEquals("Troye Sivan", t.getString("artist"));
         assertEquals("Blue Neighbourhood", t.getString("album"));
         assertEquals(215, t.getInt("durationSec"));
-        assertTrue(t.getString("artworkUrl").contains("w540-h540-l90-rj"));
+        assertTrue(t.getString("artworkUrl").contains("w800-h800-l95-rj"));
         assertTrue(t.getBoolean("explicit"));
     }
 
@@ -394,5 +394,21 @@ public class InnertubeJsonParserTest {
         assertEquals(1, songs.length());
         assertEquals("vid_song_1", songs.getJSONObject(0).getString("youtubeVideoId"));
         assertEquals("Hamza Malik", songs.getJSONObject(0).getString("artist"));
+    }
+
+    @Test
+    public void toHighResThumbnail_upgradesGoogleUserContentAndLowResYtimg() {
+        assertEquals(
+                "https://lh3.googleusercontent.com/art=w800-h800-l95-rj",
+                InnertubeJsonParser.toHighResThumbnail("https://lh3.googleusercontent.com/art=w120-h120-l90-rj")
+        );
+        assertEquals(
+                "https://lh3.googleusercontent.com/avatar=w800-h800-p-l95-rj",
+                InnertubeJsonParser.toHighResThumbnail("https://lh3.googleusercontent.com/avatar=w120-h120-p-l90-rj")
+        );
+        assertEquals(
+                "https://i.ytimg.com/vi/abc123/hqdefault.jpg",
+                InnertubeJsonParser.toHighResThumbnail("https://i.ytimg.com/vi/abc123/mqdefault.jpg?sqp=-oaymwE")
+        );
     }
 }

@@ -3013,7 +3013,91 @@ void main() {
       await player.playQueueIndex(2);
       await Future<void>.delayed(const Duration(milliseconds: 60));
       expect(qBridge.lastRecArtist, 'Artist Three');
-      expect(externalFallbackCalled, isTrue); // mock native returned 3 (< 6), so fallback check exercised cleanly
+      expect(externalFallbackCalled, isFalse);
+    });
+
+    test('Catalog is strictly YT Music + Local (no iTunes/Audius/seed) and artwork normalizes to high-res',
+        () async {
+      final qBridge = _QueueNativeMockBridge();
+      addTearDown(qBridge.controller.close);
+      qBridge.scannedLocalTracks = [
+        const Track(
+          id: 'local-1',
+          title: 'Muskurahat',
+          artist: 'Mitraz',
+          album: 'Local Phone',
+          artworkUrl: 'file:///cache/local_art/alb_hd_1.jpg',
+          audioUrl: 'content://media/external/audio/media/1',
+          streamType: StreamType.full,
+          durationSec: 192,
+          genres: [],
+          moods: [],
+          source: MusicProviderId.local,
+        ),
+      ];
+
+      var externalCatalogHit = false;
+      final client = MockClient((req) async {
+        final u = req.url.toString();
+        if (u.contains('itunes.apple.com') || u.contains('audius')) {
+          externalCatalogHit = true;
+        }
+        return http.Response('{}', 200);
+      });
+      final api = MusicApiService(qBridge, client);
+
+      expect(await api.searchAllMusic('Mitraz'), isEmpty);
+      expect(await api.fetchDiscoveryTracks(MoodId.all), isEmpty);
+      expect(externalCatalogHit, isFalse);
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final storage = StorageService(prefs);
+      expect(storage.loadSavedTracks(), isEmpty);
+
+      final c = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(storage),
+          nativeAudioBridgeProvider.overrideWithValue(qBridge),
+          musicApiServiceProvider.overrideWithValue(api),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.read(settingsProvider.notifier).setDynamicAlbumTint(false);
+      await c.read(libraryProvider.notifier).refreshLocalMusic();
+
+      // Local match keeps queue item ID and currentTrack synced while clearing youtubeVideoId
+      const ytSong = Track(
+        id: 'yt-seed-local',
+        title: 'Muskurahat',
+        artist: 'Mitraz',
+        album: 'YouTube Music',
+        artworkUrl: 'https://lh3.googleusercontent.com/abc=w120-h120-l90-rj',
+        youtubeVideoId: 'seed-vid',
+        streamType: StreamType.youtube,
+        durationSec: 190,
+        genres: ['Indie'],
+        moods: [],
+        source: MusicProviderId.youtube,
+      );
+      final player = c.read(playerProvider.notifier);
+      await player.playTrack(ytSong);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      final state = c.read(playerProvider);
+      expect(state.currentTrack?.id, 'local-1');
+      expect(state.queue[state.queueIndex].id, 'local-1');
+      expect(state.currentTrack?.source, MusicProviderId.local);
+      expect(state.currentTrack?.audioUrl, 'content://media/external/audio/media/1');
+
+      // High-res artwork URL normalization
+      expect(
+        normalizeArtworkUrl('https://lh3.googleusercontent.com/xyz=w120-h120-l90-rj'),
+        'https://lh3.googleusercontent.com/xyz=w800-h800-l95-rj',
+      );
+      expect(
+        normalizeArtworkUrl('https://i.ytimg.com/vi/abc123/mqdefault.jpg?sqp=-oaymwE'),
+        'https://i.ytimg.com/vi/abc123/hqdefault.jpg',
+      );
     });
   });
 }

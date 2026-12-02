@@ -32,16 +32,25 @@ class ArtworkImage extends StatelessWidget {
     final normalized = normalizeArtworkUrl(src, youtubeVideoId);
     final vid = (youtubeVideoId ?? '').replaceFirst(RegExp(r'^yt-'), '').trim();
     final fallbackYt = vid.isNotEmpty ? 'https://i.ytimg.com/vi/$vid/hqdefault.jpg' : '';
-    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 2.5);
+    final dpr = MediaQuery.devicePixelRatioOf(context).clamp(1.0, 3.0);
     final targetDim = maxCacheDimension ??
         ((width != null && width!.isFinite)
-            ? (width! * dpr).round().clamp(96, 512)
-            : (borderRadius != BorderRadius.zero ? 360 : 720));
+            ? (width! * dpr).round().clamp(96, 720)
+            : (borderRadius != BorderRadius.zero ? 480 : 1080));
 
-    Widget child;
-    if (normalized.startsWith('http')) {
-      child = CachedNetworkImage(
-        imageUrl: normalized,
+    final isYtThumb = normalized.contains('i.ytimg.com/vi/');
+    final primaryUrl = (isYtThumb &&
+            targetDim >= 400 &&
+            (normalized.endsWith('/hqdefault.jpg') || normalized.endsWith('/sddefault.jpg')))
+        ? normalized.replaceFirst(RegExp(r'/(?:hq|sd)default\.jpg$'), '/maxresdefault.jpg')
+        : normalized;
+    final sdYt = primaryUrl.endsWith('/maxresdefault.jpg')
+        ? primaryUrl.replaceFirst('/maxresdefault.jpg', '/sddefault.jpg')
+        : '';
+
+    Widget buildNetImage(String url, Widget Function(BuildContext, String, Object) onErr) {
+      return CachedNetworkImage(
+        imageUrl: url,
         width: width,
         height: height,
         memCacheWidth: targetDim,
@@ -54,28 +63,32 @@ class ArtworkImage extends StatelessWidget {
         fadeOutDuration: Duration.zero,
         placeholderFadeInDuration: Duration.zero,
         placeholder: (_, _) => _FallbackArtworkBox(width: width, height: height),
-        errorWidget: (_, _, _) {
-          if (fallbackYt.isNotEmpty && normalized != fallbackYt) {
-            return CachedNetworkImage(
-              imageUrl: fallbackYt,
-              width: width,
-              height: height,
-              memCacheWidth: targetDim,
-              memCacheHeight: targetDim,
-              maxWidthDiskCache: targetDim,
-              maxHeightDiskCache: targetDim,
-              fit: fit,
-              useOldImageOnUrlChange: keepPreviousImage,
-              fadeInDuration: Duration.zero,
-              fadeOutDuration: Duration.zero,
-              placeholderFadeInDuration: Duration.zero,
-              placeholder: (_, _) => _FallbackArtworkBox(width: width, height: height),
-              errorWidget: (_, _, _) => _FallbackArtworkBox(width: width, height: height),
-            );
-          }
-          return _FallbackArtworkBox(width: width, height: height);
-        },
+        errorWidget: onErr,
       );
+    }
+
+    Widget child;
+    if (primaryUrl.startsWith('http')) {
+      child = buildNetImage(primaryUrl, (_, _, _) {
+        if (sdYt.isNotEmpty && primaryUrl != sdYt) {
+          return buildNetImage(sdYt, (_, _, _) {
+            if (fallbackYt.isNotEmpty && sdYt != fallbackYt) {
+              return buildNetImage(
+                fallbackYt,
+                (_, _, _) => _FallbackArtworkBox(width: width, height: height),
+              );
+            }
+            return _FallbackArtworkBox(width: width, height: height);
+          });
+        }
+        if (fallbackYt.isNotEmpty && primaryUrl != fallbackYt) {
+          return buildNetImage(
+            fallbackYt,
+            (_, _, _) => _FallbackArtworkBox(width: width, height: height),
+          );
+        }
+        return _FallbackArtworkBox(width: width, height: height);
+      });
     } else if (!kIsWeb && normalized.startsWith('file://')) {
       child = Image.file(
         File(Uri.parse(normalized).toFilePath()),
