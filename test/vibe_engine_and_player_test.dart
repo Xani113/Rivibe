@@ -2488,8 +2488,96 @@ void main() {
       // Plain-text batch parser handles > 100 lines cleanly (109 lines)
       final lines109 = [for (var i = 1; i <= 109; i++) '$i. Song $i - Artist $i'].join('\n');
       expect(PlaylistImporter.parseTracklistLines(lines109).length, 109);
+
+      // Strict artist accuracy: ignores higher-index cover / slowed versions and picks exact artist
+      final accuracyApi = _PerQueryFakeApi(
+        bridge,
+        byQuery: {
+          'tum hi ho arijit singh': [
+            _makeTrack('cov-1', title: 'Tum Hi Ho (Lofi Cover)', artist: 'Neha Kakkar', durationSec: 210),
+            _makeTrack('slow-1', title: 'Tum Hi Ho (Slowed + Reverb)', artist: 'Arijit Singh', durationSec: 300),
+            const Track(
+              id: 'orig-1',
+              title: 'Tum Hi Ho (From "Aashiqui 2")',
+              artist: 'Arijit Singh, Mithoon',
+              album: 'Aashiqui 2',
+              artworkUrl: '',
+              youtubeVideoId: 'orig-yt-1',
+              streamType: StreamType.youtube,
+              durationSec: 262,
+              genres: ['Bollywood'],
+              moods: ['chill'],
+              source: MusicProviderId.youtube,
+            ),
+          ],
+          'arijit singh tum hi ho': [
+            const Track(
+              id: 'orig-1',
+              title: 'Tum Hi Ho (From "Aashiqui 2")',
+              artist: 'Arijit Singh, Mithoon',
+              album: 'Aashiqui 2',
+              artworkUrl: '',
+              youtubeVideoId: 'orig-yt-1',
+              streamType: StreamType.youtube,
+              durationSec: 262,
+              genres: ['Bollywood'],
+              moods: ['chill'],
+              source: MusicProviderId.youtube,
+            ),
+          ],
+        },
+      );
+
+      final exactArtistClient = MockClient((_) async {
+        final nextData = jsonEncode({
+          'props': {
+            'pageProps': {
+              'state': {
+                'data': {
+                  'entity': {
+                    'name': 'Exact Artist Check',
+                    'trackList': [
+                      {'title': 'Tum Hi Ho', 'subtitle': 'Arijit Singh', 'duration': 262000},
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        });
+        return http.Response(
+          '<script id="__NEXT_DATA__" type="application/json">$nextData</script>',
+          200,
+        );
+      });
+
+      final exactImport = await PlaylistImporter.importFromInput(
+        'https://open.spotify.com/playlist/37i9dQZF1DX0XUfTFmNBRM',
+        api: accuracyApi,
+        httpClient: exactArtistClient,
+      );
+      expect(exactImport.tracks.length, 1);
+      expect(exactImport.tracks.single.id, 'orig-1');
+
+      // Reversed "Artist - Song" plain text also selects exact artist
+      final reversedImport = await PlaylistImporter.importFromInput(
+        'Arijit Singh - Tum Hi Ho',
+        api: accuracyApi,
+      );
+      expect(reversedImport.tracks.single.id, 'orig-1');
     });
   });
+}
+
+class _PerQueryFakeApi extends _UnitFakeApi {
+  _PerQueryFakeApi(super.bridge, {required this.byQuery});
+  final Map<String, List<Track>> byQuery;
+
+  @override
+  Future<List<Track>> searchAllMusic(String query) async {
+    final norm = normalizeText(query).replaceAll(RegExp(r'[^a-z0-9\s]+'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    return byQuery[norm] ?? const [];
+  }
 }
 
 class _RealLocalHttpOverrides extends HttpOverrides {}
