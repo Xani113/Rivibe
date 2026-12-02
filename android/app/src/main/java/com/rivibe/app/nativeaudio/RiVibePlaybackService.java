@@ -102,14 +102,18 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 }
             }
             if (enhancer != null) {
-                try {
-                    int gainMb = AudioQualityConfig.clampLoudnessGainMb(
-                            loudnessEnabled ? AudioQualityConfig.MAX_LOUDNESS_GAIN_MB : 0
-                    );
-                    enhancer.setTargetGain(gainMb);
-                    enhancer.setEnabled(loudnessEnabled);
-                } catch (RuntimeException ignored) {
-                    // Some OEM HALs fail on effect updates; fail safely without stopping playback.
+                if (!loudnessEnabled) {
+                    releaseEnhancer();
+                } else {
+                    try {
+                        int gainMb = AudioQualityConfig.clampLoudnessGainMb(
+                                AudioQualityConfig.MAX_LOUDNESS_GAIN_MB
+                        );
+                        enhancer.setTargetGain(gainMb);
+                        enhancer.setEnabled(true);
+                    } catch (RuntimeException ignored) {
+                        // Some OEM HALs fail on effect updates; fail safely without stopping playback.
+                    }
                 }
             }
 
@@ -122,10 +126,14 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 }
             }
             if (bassBoost != null) {
-                try {
-                    bassBoost.setStrength((short) clampedBass);
-                    bassBoost.setEnabled(clampedBass > 0);
-                } catch (RuntimeException ignored) {}
+                if (clampedBass <= 0) {
+                    releaseBassBoost();
+                } else {
+                    try {
+                        bassBoost.setStrength((short) clampedBass);
+                        bassBoost.setEnabled(true);
+                    } catch (RuntimeException ignored) {}
+                }
             }
 
             int clampedReverb = AudioQualityConfig.clampReverbPreset(reverbPreset);
@@ -137,14 +145,18 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 }
             }
             if (presetReverb != null) {
-                try {
-                    presetReverb.setPreset((short) clampedReverb);
-                    presetReverb.setEnabled(clampedReverb > 0);
-                } catch (RuntimeException ignored) {}
+                if (clampedReverb <= 0) {
+                    releasePresetReverb();
+                } else {
+                    try {
+                        presetReverb.setPreset((short) clampedReverb);
+                        presetReverb.setEnabled(true);
+                    } catch (RuntimeException ignored) {}
+                }
             }
         }
 
-        void release() {
+        private void releaseEnhancer() {
             if (enhancer != null) {
                 try {
                     enhancer.setEnabled(false);
@@ -154,6 +166,9 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 } catch (RuntimeException ignored) {}
                 enhancer = null;
             }
+        }
+
+        private void releaseBassBoost() {
             if (bassBoost != null) {
                 try {
                     bassBoost.setEnabled(false);
@@ -163,6 +178,9 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 } catch (RuntimeException ignored) {}
                 bassBoost = null;
             }
+        }
+
+        private void releasePresetReverb() {
             if (presetReverb != null) {
                 try {
                     presetReverb.setEnabled(false);
@@ -172,6 +190,12 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 } catch (RuntimeException ignored) {}
                 presetReverb = null;
             }
+        }
+
+        void release() {
+            releaseEnhancer();
+            releaseBassBoost();
+            releasePresetReverb();
             boundSessionId = C.AUDIO_SESSION_ID_UNSET;
         }
     }
@@ -436,13 +460,40 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
     private void applyAudioConfigLive(@NonNull AudioQualityConfig.AudioEngineConfig next) {
         AudioQualityConfig.AudioEngineConfig prev = this.currentConfig;
+        boolean configChanged = !next.equals(prev);
         this.currentConfig = next;
 
         PlaybackParameters params = new PlaybackParameters(next.playbackSpeed, next.pitchRatio);
+        boolean largeSpeedOrPitchShift =
+                Math.abs(prev.playbackSpeed - next.playbackSpeed) >= 0.04f
+                        || Math.abs(prev.pitchRatio - next.pitchRatio) >= 0.04f;
+        boolean resetToNormalSpeedPitch =
+                (Math.abs(next.playbackSpeed - 1.0f) < 0.001f && Math.abs(prev.playbackSpeed - 1.0f) >= 0.001f)
+                        || (Math.abs(next.pitchRatio - 1.0f) < 0.001f && Math.abs(prev.pitchRatio - 1.0f) >= 0.001f);
+        boolean effectTurnedOff =
+                (prev.reverbPreset > 0 && next.reverbPreset <= 0)
+                        || (prev.bassBoostStrength > 0 && next.bassBoostStrength <= 0);
+        boolean shouldFlushAudioPipeline =
+                configChanged && (largeSpeedOrPitchShift || resetToNormalSpeedPitch || effectTurnedOff);
+
+        if (shouldFlushAudioPipeline && crossfadeMachine.isCrossfading()) {
+            cancelCrossfade(false);
+        }
         if (primary != null) {
             primary.setSkipSilenceEnabled(next.skipSilence);
             primary.setPlaybackParameters(params);
             primaryLoudnessSlot.apply(primary.getAudioSessionId(), next);
+            // Flush queued SonicAudioProcessor + DefaultAudioSink buffers so preset resets
+            // (especially returning to Original) take effect immediately rather than trailing 1-2s.
+            if (shouldFlushAudioPipeline
+                    && primary.isPlaying()
+                    && primary.getPlaybackState() == Player.STATE_READY
+                    && primary.isCurrentMediaItemSeekable()) {
+                long posMs = primary.getCurrentPosition();
+                if (posMs >= 0L) {
+                    primary.seekTo(posMs);
+                }
+            }
         }
         if (standby != null) {
             standby.setSkipSilenceEnabled(next.skipSilence);
@@ -569,6 +620,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
         target.setPlaybackParameters(
                 new PlaybackParameters(currentConfig.playbackSpeed, currentConfig.pitchRatio)
         );
+        standbyLoudnessSlot.apply(target.getAudioSessionId(), currentConfig);
         target.setPlayWhenReady(false);
         target.setMediaItem(nextItem, true);
         target.prepare();
@@ -715,6 +767,9 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 standby.release();
                 standby = null;
             }
+        }
+        if (!releaseStandby && primary != null && currentConfig.crossfadeSec > 0 && primary.isPlaying()) {
+            scheduleMonitor();
         }
     }
 

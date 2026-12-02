@@ -58,9 +58,6 @@ class PlayerState {
   final LyricsResult? lyrics;
   final bool isLoadingLyrics;
 
-  Track? get upcomingTrack =>
-      queueIndex >= 0 && queueIndex + 1 < queue.length ? queue[queueIndex + 1] : null;
-
   PlayerState copyWith({
     Track? currentTrack,
     bool clearCurrentTrack = false,
@@ -147,7 +144,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
   Timer? _sleepTimer;
 
   bool _userInitiated = false;
-  bool _isExtendingTail = false;
+  Future<List<Track>>? _inFlightTailExtend;
   int _playRequestSeq = 0;
   int _lyricsRequestSeq = 0;
   int _tintRequestSeq = 0;
@@ -197,7 +194,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
       (prev, next) {
         if (prev?.trackAudioPresets != next.trackAudioPresets ||
             prev?.playlistAudioPresets != next.playlistAudioPresets ||
-            prev?.smartCrossfade != next.smartCrossfade) {
+            prev?.smartCrossfade != next.smartCrossfade ||
+            prev?.autoSwitchDeviceProfile != next.autoSwitchDeviceProfile ||
+            prev?.deviceProfiles != next.deviceProfiles) {
           _syncEffectiveAudioConfig(state.currentTrack);
         }
       },
@@ -467,6 +466,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
           _refreshTint(nextTrack);
           _loadLyricsForTrack(nextTrack);
           _syncEffectiveAudioConfig(nextTrack);
+          final nextTrim = ref.read(settingsProvider).trackTrims[nextTrack.id];
+          final nextDur = (nextTrack.durationSec > 0 ? nextTrack.durationSec : 200).toDouble();
+          if (nextTrim != null && nextTrim.startSec > 0.2 && nextTrim.startSec < nextDur - 1.0) {
+            seekTo(nextTrim.startSec);
+          }
           _persistQueue();
 
           final remaining = state.queue.length - 1 - matchIdx;
@@ -582,7 +586,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
     Track seedTrack, {
     bool forceNow = false,
   }) async {
-    if (_isExtendingTail) return const [];
+    final activeExtend = _inFlightTailExtend;
+    if (activeExtend != null) {
+      return forceNow ? activeExtend : const [];
+    }
     final now = DateTime.now();
     if (!forceNow &&
         _lastTopUpTrackId == seedTrack.id &&
@@ -590,13 +597,26 @@ class PlayerNotifier extends Notifier<PlayerState> {
       return const [];
     }
 
-    _isExtendingTail = true;
     _lastTopUpTrackId = seedTrack.id;
     _lastTopUpTs = now;
+    final future = _runTailExtend(seedTrack, forceNow: forceNow);
+    _inFlightTailExtend = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightTailExtend, future)) {
+        _inFlightTailExtend = null;
+      }
+    }
+  }
+
+  Future<List<Track>> _runTailExtend(
+    Track seedTrack, {
+    required bool forceNow,
+  }) async {
     final startSeq = _playRequestSeq;
 
-    try {
-      final lib = ref.read(libraryProvider);
+    final lib = ref.read(libraryProvider);
       final settings = ref.read(settingsProvider);
       final hideExplicit = settings.hideExplicit;
       final allowSeedProvider = seedTrack.source == MusicProviderId.seed;
@@ -723,9 +743,6 @@ class PlayerNotifier extends Notifier<PlayerState> {
       );
       _persistQueue();
       return ordered;
-    } finally {
-      _isExtendingTail = false;
-    }
   }
 
   Future<void> playTrack(
@@ -772,6 +789,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
       _unshuffledQueue = null;
     }
 
+    final previousTrack = state.currentTrack;
+    if (previousTrack != null && previousTrack.id != track.id) {
+      unawaited(_logHistoryIfEligible(previousTrack));
+    }
     final nextAutoplayIds = <String>{
       if (contextTracks == null || contextTracks.isEmpty)
         for (final t in nextQueue.skip(nextIdx + 1)) t.id,
@@ -1261,7 +1282,9 @@ class PlayerNotifier extends Notifier<PlayerState> {
     }
 
     if (!userSkipped && state.repeatMode == RepeatMode.one && active != null) {
-      seekTo(0);
+      final loopTrim = ref.read(settingsProvider).trackTrims[active.id];
+      _trimAutoSkippedTrackId = null;
+      seekTo(loopTrim != null && loopTrim.startSec > 0.2 ? loopTrim.startSec : 0);
       await _bridge.resume();
       state = state.copyWith(isPlaying: true);
       return;

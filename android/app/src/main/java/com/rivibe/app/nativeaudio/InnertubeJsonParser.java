@@ -331,9 +331,7 @@ public final class InnertubeJsonParser {
                 "text",
                 "runs"
         );
-        String title = (titleRuns != null && titleRuns.length() > 0 && titleRuns.optJSONObject(0) != null)
-                ? titleRuns.optJSONObject(0).optString("text", "")
-                : "";
+        String title = joinRunsText(titleRuns);
         if (title.isEmpty()) return null;
 
         JSONArray metaRuns = flexColumns.length() > 1
@@ -341,6 +339,32 @@ public final class InnertubeJsonParser {
                 : null;
 
         ParsedMetadata meta = parseRunsMetadata(metaRuns);
+        String album = meta.album;
+        if (flexColumns.length() > 2 && ("YouTube Music".equals(album) || album.isEmpty())) {
+            String col3 = joinRunsText(optArray(
+                    flexColumns.optJSONObject(2),
+                    "musicResponsiveListItemFlexColumnRenderer",
+                    "text",
+                    "runs"
+            ));
+            String lowerCol3 = col3.toLowerCase(Locale.US);
+            if (!col3.isEmpty() && !lowerCol3.endsWith("plays") && !lowerCol3.endsWith("views")) {
+                album = col3;
+            }
+        }
+        int durationSec = meta.durationSec;
+        if (durationSec <= 0) {
+            JSONArray fixedColumns = renderer.optJSONArray("fixedColumns");
+            if (fixedColumns != null && fixedColumns.length() > 0) {
+                String fixedDur = joinRunsText(optArray(
+                        fixedColumns.optJSONObject(0),
+                        "musicResponsiveListItemFixedColumnRenderer",
+                        "text",
+                        "runs"
+                ));
+                durationSec = parseDurationSeconds(fixedDur);
+            }
+        }
         String thumb = extractLastThumbnail(optArray(renderer, "thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails"));
         boolean explicit = hasExplicitBadge(renderer.optJSONArray("badges"));
 
@@ -348,9 +372,9 @@ public final class InnertubeJsonParser {
                 videoId,
                 title,
                 meta.artist,
-                meta.album,
+                album,
                 thumb,
-                meta.durationSec,
+                durationSec,
                 explicit,
                 meta.popularity
         );
@@ -364,9 +388,7 @@ public final class InnertubeJsonParser {
         if (videoId.isEmpty()) return null;
 
         JSONArray titleRuns = optArray(renderer, "title", "runs");
-        String title = (titleRuns != null && titleRuns.length() > 0 && titleRuns.optJSONObject(0) != null)
-                ? titleRuns.optJSONObject(0).optString("text", "")
-                : "";
+        String title = joinRunsText(titleRuns);
         if (title.isEmpty()) return null;
 
         JSONArray bylineRuns = optArray(renderer, "longBylineText", "runs");
@@ -423,12 +445,13 @@ public final class InnertubeJsonParser {
             JSONObject r = runs.optJSONObject(i);
             if (r == null) continue;
             String text = r.optString("text", "");
-            if (" \u2022 ".equals(text) || "•".equals(text.trim())) {
+            String trimmedText = text.trim();
+            if ("•".equals(trimmedText) || "·".equals(trimmedText)) {
                 if (!current.isEmpty()) {
                     groups.add(current);
                     current = new ArrayList<>();
                 }
-            } else if (!text.trim().isEmpty()) {
+            } else if (!trimmedText.isEmpty()) {
                 current.add(r);
             }
         }
@@ -774,10 +797,16 @@ public final class InnertubeJsonParser {
                 }
             }
         }
+        if (browseId.startsWith("MPREb")
+                || browseId.startsWith("OLAK")
+                || browseId.startsWith("UC")
+                || playlistId.startsWith("OLAK")
+                || playlistId.startsWith("RDAMVM")) {
+            return null;
+        }
         boolean looksLikePlaylist = !playlistId.isEmpty()
                 || browseId.startsWith("VL")
-                || browseId.startsWith("RDCLAK")
-                || browseId.startsWith("OLAK");
+                || browseId.startsWith("RDCLAK");
         if (!looksLikePlaylist || (browseId.isEmpty() && playlistId.isEmpty())) {
             return null;
         }
@@ -800,6 +829,9 @@ public final class InnertubeJsonParser {
                         "runs"
                 ))
                 : "Playlist";
+        if (isLikelyNonPlaylistSubtitle(subtitle)) {
+            return null;
+        }
         String thumb = extractLastThumbnail(
                 optArray(renderer, "thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails")
         );
@@ -1025,8 +1057,24 @@ public final class InnertubeJsonParser {
             playlistId = browseId.substring(2);
         }
 
-        if (playlistsOnly && browseId.isEmpty() && playlistId.isEmpty()) {
-            return null;
+        if (playlistsOnly) {
+            if (browseId.isEmpty() && playlistId.isEmpty()) {
+                return null;
+            }
+            if (browseId.startsWith("MPREb")
+                    || browseId.startsWith("OLAK")
+                    || browseId.startsWith("UC")
+                    || playlistId.startsWith("OLAK")
+                    || playlistId.startsWith("RDAMVM")
+                    || isLikelyNonPlaylistSubtitle(subtitle)) {
+                return null;
+            }
+            boolean hasPlaylistRoute = browseId.startsWith("VL")
+                    || browseId.startsWith("RDCLAK")
+                    || !playlistId.isEmpty();
+            if (!hasPlaylistRoute) {
+                return null;
+            }
         }
         if (videoId.isEmpty() && browseId.isEmpty() && playlistId.isEmpty()) {
             return null;
@@ -1095,26 +1143,53 @@ public final class InnertubeJsonParser {
         }
     }
 
+    private static boolean isLikelyNonPlaylistSubtitle(String subtitle) {
+        if (subtitle == null) return false;
+        String lower = subtitle.trim().toLowerCase(Locale.US);
+        if (lower.isEmpty()) return false;
+        return lower.startsWith("single")
+                || lower.startsWith("album")
+                || lower.equals("ep")
+                || lower.startsWith("ep ")
+                || lower.startsWith("ep•")
+                || lower.startsWith("ep·")
+                || lower.startsWith("song")
+                || lower.startsWith("video")
+                || lower.startsWith("podcast")
+                || lower.startsWith("artist")
+                || lower.contains("• single")
+                || lower.contains("· single")
+                || lower.contains("• album")
+                || lower.contains("· album")
+                || lower.contains("• ep")
+                || lower.contains("· ep");
+    }
+
     public static String extractArtistBrowseId(JSONObject searchRoot, String artistName) {
         if (searchRoot == null) return "";
         List<String[]> candidates = new ArrayList<>();
         collectArtistBrowseCandidatesRecursive(searchRoot, candidates);
         if (candidates.isEmpty()) return "";
-        String normTarget = artistName == null ? "" : artistName.trim().toLowerCase(Locale.US);
-        if (!normTarget.isEmpty()) {
-            for (String[] pair : candidates) {
-                if (pair[0].toLowerCase(Locale.US).equals(normTarget)) {
-                    return pair[1];
-                }
-            }
-            for (String[] pair : candidates) {
-                String lc = pair[0].toLowerCase(Locale.US);
-                if (lc.contains(normTarget) || normTarget.contains(lc)) {
-                    return pair[1];
-                }
+        String normTarget = artistName == null
+                ? ""
+                : artistName.trim().toLowerCase(Locale.US).replaceAll("\\s+", " ");
+        if (normTarget.isEmpty()) return "";
+
+        for (String[] pair : candidates) {
+            String lc = pair[0].trim().toLowerCase(Locale.US).replaceAll("\\s+", " ");
+            if (lc.equals(normTarget)) {
+                return pair[1];
             }
         }
-        return candidates.get(0)[1];
+        for (String[] pair : candidates) {
+            String lc = pair[0].trim().toLowerCase(Locale.US).replaceAll("\\s+", " ");
+            if (lc.isEmpty()) continue;
+            if (lc.startsWith(normTarget + " ")
+                    || (normTarget.length() >= 4 && lc.contains(normTarget))) {
+                return pair[1];
+            }
+        }
+        return "";
     }
 
     private static void collectArtistBrowseCandidatesRecursive(Object node, List<String[]> out) {
@@ -1134,7 +1209,9 @@ public final class InnertubeJsonParser {
                         ));
                     }
                 }
-                out.add(new String[] { title, browseId });
+                if (!title.trim().isEmpty()) {
+                    out.add(new String[] { title.trim(), browseId });
+                }
             }
             JSONArray names = obj.names();
             if (names != null) {

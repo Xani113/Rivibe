@@ -8,8 +8,8 @@ import okhttp3.Request;
 import okhttp3.Response;
 
 /**
- * Process-wide singleton providing shared OkHttp clients and InnertubeMusicClient
- * for both the Capacitor plugin and ExoPlayer background service.
+ * Process-wide singleton providing shared OkHttp clients, InnertubeMusicClient,
+ * audio configuration, and transport callbacks for the ExoPlayer background service.
  */
 public final class NativeStreamRegistry {
 
@@ -112,11 +112,13 @@ public final class NativeStreamRegistry {
         this.transportListener = listener;
     }
 
-    public void dispatchNextRequested() {
+    public boolean dispatchNextRequested() {
         MediaTransportActionListener listener = this.transportListener;
         if (listener != null) {
             listener.onNextRequested();
+            return true;
         }
+        return false;
     }
 
     public boolean dispatchPreviousRequested() {

@@ -298,4 +298,55 @@ public class InnertubeJsonParserTest {
         String modernContJson = "{\"onResponseReceivedActions\":[{\"appendContinuationItemsAction\":{\"continuationItems\":[{\"continuationItemRenderer\":{\"continuationEndpoint\":{\"continuationCommand\":{\"token\":\"MODERN_PAGE_3\"}}}}]}}]}";
         assertEquals("MODERN_PAGE_3", InnertubeJsonParser.extractPlaylistContinuationToken(new JSONObject(modernContJson)));
     }
+
+    @Test
+    public void parseSearchPlaylists_excludesSinglesAlbumsAndArtistBrowseIds() throws Exception {
+        String mixedSearchJson = "{"
+                + "\"contents\":{\"tabbedSearchResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{\"content\":{\"sectionListRenderer\":{\"contents\":[{\"musicCarouselShelfRenderer\":{\"contents\":["
+                + "{\"musicTwoRowItemRenderer\":{"
+                + "\"title\":{\"runs\":[{\"text\":\"Alfaaz - Acoustic\"}]},"
+                + "\"subtitle\":{\"runs\":[{\"text\":\"Single • Hamza Malik\"}]},"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"MPREb_single1\"}}"
+                + "}},"
+                + "{\"musicTwoRowItemRenderer\":{"
+                + "\"title\":{\"runs\":[{\"text\":\"Alfaaz Album\"}]},"
+                + "\"subtitle\":{\"runs\":[{\"text\":\"Album • Artist\"}]},"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"OLAK5uy_alb1\"}}"
+                + "}},"
+                + "{\"musicTwoRowItemRenderer\":{"
+                + "\"title\":{\"runs\":[{\"text\":\"Alfaaz Mix\"}]},"
+                + "\"subtitle\":{\"runs\":[{\"text\":\"Playlist • YouTube Music\"}]},"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"VLPL_valid1\"}}"
+                + "}}"
+                + "]}}]}}}}]}}}";
+
+        JSONArray playlists = InnertubeJsonParser.parseSearchPlaylists(new JSONObject(mixedSearchJson), 10);
+        assertEquals(1, playlists.length());
+        assertEquals("Alfaaz Mix", playlists.getJSONObject(0).getString("title"));
+        assertEquals("PL_valid1", playlists.getJSONObject(0).getString("playlistId"));
+    }
+
+    @Test
+    public void extractArtistBrowseId_requiresMatchingNameInsteadOfBlindFallback() throws Exception {
+        String unrelatedSearchJson = "{"
+                + "\"contents\":{\"musicShelfRenderer\":{\"contents\":["
+                + "{\"musicResponsiveListItemRenderer\":{"
+                + "\"flexColumns\":[{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"\"}]}}}],"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"UC_empty_title\"}}"
+                + "}},"
+                + "{\"musicResponsiveListItemRenderer\":{"
+                + "\"flexColumns\":[{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Hamza Malik\"}]}}}],"
+                + "\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"UC_hamza_malik\"}}"
+                + "}}"
+                + "]}}}";
+
+        assertEquals(
+                "",
+                InnertubeJsonParser.extractArtistBrowseId(new JSONObject(unrelatedSearchJson), "Alfaaz")
+        );
+        assertEquals(
+                "UC_hamza_malik",
+                InnertubeJsonParser.extractArtistBrowseId(new JSONObject(unrelatedSearchJson), "Hamza Malik")
+        );
+    }
 }

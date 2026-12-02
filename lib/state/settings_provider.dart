@@ -131,9 +131,6 @@ class SettingsNotifier extends Notifier<PlayerSettings> {
   void setBassBoostStrength(int strength) =>
       _applyUpdate(state.copyWith(bassBoostStrength: strength));
 
-  void setReverbPreset(int preset) =>
-      _applyUpdate(state.copyWith(reverbPreset: preset));
-
   void setSmartCrossfade(bool enabled) =>
       _applyUpdate(state.copyWith(smartCrossfade: enabled));
 
@@ -156,16 +153,6 @@ class SettingsNotifier extends Notifier<PlayerSettings> {
     _applyUpdate(state.copyWith(trackAudioPresets: nextMap));
   }
 
-  void setPlaylistAudioPreset(String playlistId, AudioEffectPreset? preset) {
-    final nextMap = Map<String, AudioEffectPreset>.from(state.playlistAudioPresets);
-    if (preset == null) {
-      nextMap.remove(playlistId);
-    } else {
-      nextMap[playlistId] = preset;
-    }
-    _applyUpdate(state.copyWith(playlistAudioPresets: nextMap));
-  }
-
   void setTrackTrim(String trackId, TrackTrimRange? trim) {
     final nextMap = Map<String, TrackTrimRange>.from(state.trackTrims);
     if (trim == null || !trim.isActive) {
@@ -181,9 +168,6 @@ class SettingsNotifier extends Notifier<PlayerSettings> {
 
   void setAutoplayEnergyBias(double bias) =>
       _applyUpdate(state.copyWith(autoplayEnergyBias: bias));
-
-  void setPreferLocalFiles(bool enabled) =>
-      _applyUpdate(state.copyWith(preferLocalFiles: enabled));
 
   void reloadFromStorage() {
     final reloaded = _storage.loadPlayerSettings();

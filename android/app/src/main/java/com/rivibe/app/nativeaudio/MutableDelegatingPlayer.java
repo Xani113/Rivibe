@@ -697,13 +697,17 @@ final class MutableDelegatingPlayer implements Player {
     @Override
     public void seekToNextMediaItem() {
         hooks.onSeekInitiated();
-        NativeStreamRegistry.getInstance().dispatchNextRequested();
+        if (!NativeStreamRegistry.getInstance().dispatchNextRequested() && delegate.hasNextMediaItem()) {
+            delegate.seekToNextMediaItem();
+        }
     }
 
     @Override
     public void seekToNext() {
         hooks.onSeekInitiated();
-        NativeStreamRegistry.getInstance().dispatchNextRequested();
+        if (!NativeStreamRegistry.getInstance().dispatchNextRequested() && delegate.hasNextMediaItem()) {
+            delegate.seekToNext();
+        }
     }
 
     @Override

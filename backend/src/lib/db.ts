@@ -318,6 +318,7 @@ export function replaceUserCustomPlaylists(
   userId: string,
   playlists: CloudPlaylist[],
 ): void {
+  const checkOwner = db.prepare('SELECT user_id FROM playlists WHERE id = ?');
   const insertPlaylist = db.prepare(
     'INSERT INTO playlists (id, user_id, name, description, cover_url, is_system, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
   );
@@ -328,11 +329,18 @@ export function replaceUserCustomPlaylists(
   db.exec('BEGIN');
   try {
     db.prepare('DELETE FROM playlists WHERE user_id = ? AND is_system = 0').run(userId);
+    const seenIds = new Set<string>();
     for (const pl of playlists) {
       if (pl.isSystem || pl.id === 'pl-liked') continue;
+      let targetId = pl.id;
+      const existing = checkOwner.get(targetId) as { user_id: string } | undefined;
+      if ((existing && existing.user_id !== userId) || seenIds.has(targetId)) {
+        targetId = `${pl.id}-${userId.slice(0, 8)}`.slice(0, 160);
+      }
+      seenIds.add(targetId);
       const coverUrl = pl.coverUrl || pl.tracks[0]?.artworkUrl || '';
       insertPlaylist.run(
-        pl.id,
+        targetId,
         userId,
         pl.name.trim(),
         (pl.description ?? '').trim(),
@@ -340,7 +348,7 @@ export function replaceUserCustomPlaylists(
         pl.createdAt || Date.now(),
       );
       pl.tracks.forEach((track, idx) => {
-        insertTrack.run(pl.id, idx, track.id, JSON.stringify(track));
+        insertTrack.run(targetId, idx, track.id, JSON.stringify(track));
       });
     }
     db.exec('COMMIT');

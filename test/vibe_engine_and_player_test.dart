@@ -370,6 +370,7 @@ Track _makeTrack(
   List<String> genres = const ['Indie'],
   List<String> moods = const ['chill'],
   bool explicit = false,
+  int popularity = 80,
 }) {
   return Track(
     id: id,
@@ -384,7 +385,7 @@ Track _makeTrack(
     moods: moods,
     source: MusicProviderId.audius,
     explicit: explicit,
-    popularity: 80,
+    popularity: popularity,
   );
 }
 
@@ -2614,6 +2615,96 @@ void main() {
       for (final id in reloadedPl.trackIds) {
         expect(c2.read(libraryProvider).catalog.any((t) => t.id == id), isTrue);
       }
+    });
+
+    test('search suppresses fake verified artists, noisy channel wrappers, and singles in playlists', () async {
+      final results = MusicApiService.buildUnifiedSearchResults(
+        query: 'Alfaaz',
+        tracks: [
+          _makeTrack('t-1', title: 'Alfaaz', artist: 'Hamza Malik & Zain Zohaib', popularity: 90),
+          _makeTrack('t-2', title: 'Alfaaz', artist: 'Alfaaz Music', popularity: 88),
+          _makeTrack('t-3', title: 'Laal Pari', artist: 'Yo Yo Honey Singh, Alfaaz', popularity: 92),
+        ],
+      );
+
+      final artistRows = results.whereType<UnifiedArtistSearchItem>().toList();
+      // Noisy uploader variant like "Alfaaz Music" must never appear as a fake verified artist.
+      expect(artistRows.any((a) => a.artist.name == 'Alfaaz Music'), isFalse);
+      // Unverified synthetic buckets must never get verified badge.
+      for (final row in artistRows) {
+        expect(row.artist.isVerified, isFalse);
+      }
+
+      // Only verified ArtistProfileInfo promotes a verified artist badge.
+      final verifiedResults = MusicApiService.buildUnifiedSearchResults(
+        query: 'Alfaaz',
+        tracks: [
+          _makeTrack('t-3', title: 'Laal Pari', artist: 'Yo Yo Honey Singh, Alfaaz', popularity: 92),
+        ],
+        matchedProfile: const ArtistProfileInfo(
+          name: 'Alfaaz',
+          subtitle: '2.1M monthly audience',
+          bio: 'Punjabi singer',
+          artworkUrl: 'https://cdn-images.dzcdn.net/images/artist/alfaaz/500x500-000000-80-0-0.jpg',
+          genres: ['Punjabi'],
+          topTracks: [],
+          monthlyAudience: '2.1M monthly audience',
+          isVerified: true,
+        ),
+      );
+      final verifiedAlfaaz = verifiedResults.whereType<UnifiedArtistSearchItem>().single;
+      expect(verifiedAlfaaz.artist.name, 'Alfaaz');
+      expect(verifiedAlfaaz.artist.isVerified, isTrue);
+
+      // Playlist search filter rejects singles/albums
+      expect(
+        MusicApiService.isPlaylistSummary(
+          const RemotePlaylistSummary(
+            id: 's1',
+            title: 'Alfaaz - Acoustic',
+            subtitle: 'Single • Hamza Malik',
+            browseId: 'MPREb_abc',
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        MusicApiService.isPlaylistSummary(
+          const RemotePlaylistSummary(
+            id: 'p1',
+            title: 'Alfaaz Hits Mix',
+            subtitle: 'Playlist • YouTube Music',
+            browseId: 'VLPL_123',
+            playlistId: 'PL_123',
+          ),
+        ),
+        isTrue,
+      );
+
+      // Audio FX preset reset to Original immediately restores 1.0x speed, 0st pitch, 0 bass, 0 reverb
+      SharedPreferences.setMockInitialValues({});
+      final fxPrefs = await SharedPreferences.getInstance();
+      final fxBridge = _UnitFakeBridge();
+      addTearDown(fxBridge.controller.close);
+      final fxContainer = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(fxPrefs)),
+          nativeAudioBridgeProvider.overrideWithValue(fxBridge),
+        ],
+      );
+      addTearDown(fxContainer.dispose);
+      final settingsNotifier = fxContainer.read(settingsProvider.notifier);
+      settingsNotifier.applyAudioPreset(AudioEffectPreset.slowedReverb);
+      expect(fxContainer.read(settingsProvider).activePreset, AudioEffectPreset.slowedReverb);
+      expect(fxContainer.read(settingsProvider).reverbPreset, greaterThan(0));
+
+      settingsNotifier.applyAudioPreset(AudioEffectPreset.original);
+      final restored = fxContainer.read(settingsProvider);
+      expect(restored.activePreset, AudioEffectPreset.original);
+      expect(restored.playbackSpeed, 1.0);
+      expect(restored.pitchSemitones, 0);
+      expect(restored.bassBoostStrength, 0);
+      expect(restored.reverbPreset, 0);
     });
   });
 }

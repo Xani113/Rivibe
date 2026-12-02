@@ -95,7 +95,7 @@ public final class RiVibeFlutterAudioBridge
     private volatile float currentVolume = 0.85f;
     private volatile boolean currentMuted = false;
     private volatile long switchGraceUntilMs = 0L;
-    private boolean tickerRunning = false;
+    private volatile boolean disposed = false;
     private volatile String lastEmittedAudioRoute = "";
     @Nullable
     private final AudioManager audioManager;
@@ -118,7 +118,6 @@ public final class RiVibeFlutterAudioBridge
                     return;
                 }
             }
-            tickerRunning = false;
         }
     };
 
@@ -163,7 +162,6 @@ public final class RiVibeFlutterAudioBridge
             if (playbackState == Player.STATE_BUFFERING || controller.isPlaying()) {
                 startProgressTicker();
             } else if (playbackState == Player.STATE_ENDED) {
-                tickerRunning = false;
                 Map<String, Object> ended = new HashMap<>();
                 ended.put("type", "playbackEnded");
                 ended.put("trackId", activeTrackId);
@@ -173,7 +171,6 @@ public final class RiVibeFlutterAudioBridge
 
         @Override
         public void onPlayerError(@NonNull PlaybackException error) {
-            tickerRunning = false;
             String vid = activeVideoId;
             if (vid != null && !vid.isEmpty()) {
                 NativeStreamRegistry.getInstance().getInnertubeClient().invalidateStream(vid);
@@ -581,7 +578,9 @@ public final class RiVibeFlutterAudioBridge
     private void handleStop(MethodChannel.Result result) {
         switchGraceUntilMs = 0L;
         withController(result, controller -> {
-            tickerRunning = false;
+            activeTrackId = "";
+            activeVideoId = "";
+            currentIsLiveStream = false;
             controller.stop();
             controller.clearMediaItems();
             emitPlaybackState(controller);
@@ -1084,11 +1083,17 @@ public final class RiVibeFlutterAudioBridge
     }
 
     public void dispose() {
+        disposed = true;
         NativeStreamRegistry.getInstance().setMediaTransportListener(null);
         if (audioManager != null
                 && audioDeviceCallback != null
                 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             audioManager.unregisterAudioDeviceCallback(audioDeviceCallback);
+        }
+        MethodChannel.Result pendingPerm = pendingAudioPermissionResult;
+        pendingAudioPermissionResult = null;
+        if (pendingPerm != null) {
+            pendingPerm.success(false);
         }
         MethodChannel.Result pending = pendingBackupResult;
         int op = pendingBackupOp;
@@ -1102,7 +1107,6 @@ public final class RiVibeFlutterAudioBridge
                 pending.success(null);
             }
         }
-        tickerRunning = false;
         mainHandler.removeCallbacks(progressTicker);
         if (mediaController != null) {
             mediaController.removeListener(playerListener);
@@ -1201,6 +1205,10 @@ public final class RiVibeFlutterAudioBridge
 
     private void withController(MethodChannel.Result result, ControllerAction action) {
         mainHandler.post(() -> {
+            if (disposed) {
+                result.error("DISPOSED", "Audio bridge disposed", null);
+                return;
+            }
             if (mediaController != null) {
                 if (mediaController.isConnected()) {
                     action.run(mediaController);
@@ -1227,6 +1235,13 @@ public final class RiVibeFlutterAudioBridge
             future.addListener(() -> {
                 if (controllerFuture == future) {
                     controllerFuture = null;
+                }
+                if (disposed) {
+                    try {
+                        MediaController connected = future.get();
+                        connected.release();
+                    } catch (Exception ignored) {}
+                    return;
                 }
                 try {
                     MediaController connected = future.get();
@@ -1261,8 +1276,9 @@ public final class RiVibeFlutterAudioBridge
 
     private void startProgressTicker() {
         mainHandler.removeCallbacks(progressTicker);
-        tickerRunning = true;
-        mainHandler.postDelayed(progressTicker, PROGRESS_INTERVAL_MS);
+        if (!disposed) {
+            mainHandler.postDelayed(progressTicker, PROGRESS_INTERVAL_MS);
+        }
     }
 
     private void emitPlaybackState(MediaController controller) {

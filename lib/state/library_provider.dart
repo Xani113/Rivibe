@@ -26,14 +26,11 @@ class LibraryState {
     required this.recentSearches,
     required this.activeMood,
     required this.searchQuery,
-    this.vibeQuery = '',
     this.correctedSearchQuery,
-    this.semanticSearchResult,
     required this.searchResults,
     this.searchSuggestions = const [],
     this.searchPlaylists = const [],
     required this.isSearching,
-    this.isSearchingVibe = false,
     required this.isLoadingCatalog,
     this.matchedArtistProfile,
     this.isLoadingArtistProfile = false,
@@ -57,14 +54,11 @@ class LibraryState {
   final List<String> recentSearches;
   final MoodId activeMood;
   final String searchQuery;
-  final String vibeQuery;
   final String? correctedSearchQuery;
-  final SemanticHybridResult? semanticSearchResult;
   final List<Track> searchResults;
   final List<String> searchSuggestions;
   final List<RemotePlaylistSummary> searchPlaylists;
   final bool isSearching;
-  final bool isSearchingVibe;
   final bool isLoadingCatalog;
   final ArtistProfileInfo? matchedArtistProfile;
   final bool isLoadingArtistProfile;
@@ -88,16 +82,12 @@ class LibraryState {
     List<String>? recentSearches,
     MoodId? activeMood,
     String? searchQuery,
-    String? vibeQuery,
     String? correctedSearchQuery,
     bool clearCorrectedSearchQuery = false,
-    SemanticHybridResult? semanticSearchResult,
-    bool clearSemanticSearchResult = false,
     List<Track>? searchResults,
     List<String>? searchSuggestions,
     List<RemotePlaylistSummary>? searchPlaylists,
     bool? isSearching,
-    bool? isSearchingVibe,
     bool? isLoadingCatalog,
     ArtistProfileInfo? matchedArtistProfile,
     bool clearMatchedArtistProfile = false,
@@ -122,18 +112,13 @@ class LibraryState {
       recentSearches: recentSearches ?? this.recentSearches,
       activeMood: activeMood ?? this.activeMood,
       searchQuery: searchQuery ?? this.searchQuery,
-      vibeQuery: vibeQuery ?? this.vibeQuery,
       correctedSearchQuery: clearCorrectedSearchQuery
           ? null
           : (correctedSearchQuery ?? this.correctedSearchQuery),
-      semanticSearchResult: clearSemanticSearchResult
-          ? null
-          : (semanticSearchResult ?? this.semanticSearchResult),
       searchResults: searchResults ?? this.searchResults,
       searchSuggestions: searchSuggestions ?? this.searchSuggestions,
       searchPlaylists: searchPlaylists ?? this.searchPlaylists,
       isSearching: isSearching ?? this.isSearching,
-      isSearchingVibe: isSearchingVibe ?? this.isSearchingVibe,
       isLoadingCatalog: isLoadingCatalog ?? this.isLoadingCatalog,
       matchedArtistProfile: clearMatchedArtistProfile
           ? null
@@ -397,20 +382,6 @@ class LibraryNotifier extends Notifier<LibraryState> {
     final visibleSearch = hideExplicit
         ? _rawSearchResults.where((t) => !t.explicit).toList(growable: false)
         : _rawSearchResults;
-    final prevHybrid = state.semanticSearchResult;
-    final filteredHybrid = prevHybrid != null
-        ? SemanticSearchEngine.analyzeAndRank(
-            query: state.searchQuery,
-            vibeQuery: state.vibeQuery,
-            tracks: hideExplicit
-                ? state.catalog.where((t) => !t.explicit).toList(growable: false)
-                : state.catalog,
-            matchedProfile: state.matchedArtistProfile,
-            userPlaylists: state.playlists,
-            exploreCategories: state.exploreCategories,
-            tasteProfile: state.tasteProfile,
-          )
-        : null;
     state = state.copyWith(
       homeTracks: _computeHomeTracks(
         state.catalog,
@@ -419,7 +390,6 @@ class LibraryNotifier extends Notifier<LibraryState> {
         hideExplicit: hideExplicit,
       ),
       searchResults: visibleSearch,
-      semanticSearchResult: filteredHybrid,
     );
   }
 
@@ -566,7 +536,9 @@ class LibraryNotifier extends Notifier<LibraryState> {
         }
         for (final rawArtist in splitArtistNames(t.artist)) {
           final na = normalizeText(rawArtist);
-          if (na.isEmpty) continue;
+          if (na.isEmpty || MusicApiService.isNoisyChannelVariant(rawArtist, query)) {
+            continue;
+          }
           var pts = 0;
           if (na == nq) {
             pts = 12 * weight;
@@ -598,8 +570,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
   void setSearchQuery(String query) {
     _searchDebounce?.cancel();
     final trimmed = query.trim();
-    final cleanVibe = state.vibeQuery.trim();
-    if (trimmed.isEmpty && cleanVibe.isEmpty) {
+    if (trimmed.isEmpty) {
       _searchRequestSeq++;
       _rawSearchResults = const [];
       if (state.searchQuery.isNotEmpty ||
@@ -607,7 +578,6 @@ class LibraryNotifier extends Notifier<LibraryState> {
           state.searchSuggestions.isNotEmpty ||
           state.searchPlaylists.isNotEmpty ||
           state.correctedSearchQuery != null ||
-          state.semanticSearchResult != null ||
           state.isSearching ||
           state.matchedArtistProfile != null ||
           state.isLoadingArtistProfile) {
@@ -617,7 +587,6 @@ class LibraryNotifier extends Notifier<LibraryState> {
           searchSuggestions: const [],
           searchPlaylists: const [],
           clearCorrectedSearchQuery: true,
-          clearSemanticSearchResult: true,
           isSearching: false,
           clearMatchedArtistProfile: true,
           isLoadingArtistProfile: false,
@@ -626,25 +595,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
       return;
     }
 
-    if (trimmed.isEmpty && cleanVibe.isNotEmpty) {
-      state = state.copyWith(
-        searchQuery: '',
-        clearCorrectedSearchQuery: true,
-        clearMatchedArtistProfile: true,
-        isSearching: false,
-        isLoadingArtistProfile: false,
-      );
-      setVibeQuery(cleanVibe);
-      return;
-    }
-
     final initialCatalog = _hideExplicit
         ? state.catalog.where((t) => !t.explicit).toList(growable: false)
         : state.catalog;
-    // Neural Instant Search: compute local BM25 + typo auto-correction + categorized preview immediately
     final instantHybrid = SemanticSearchEngine.analyzeAndRank(
       query: trimmed,
-      vibeQuery: cleanVibe,
       tracks: initialCatalog,
       userPlaylists: state.playlists,
       exploreCategories: state.exploreCategories,
@@ -655,10 +610,8 @@ class LibraryNotifier extends Notifier<LibraryState> {
       searchQuery: query,
       correctedSearchQuery: instantHybrid.correctedQuery,
       clearCorrectedSearchQuery: instantHybrid.correctedQuery == null,
-      semanticSearchResult: instantHybrid,
       searchSuggestions: instantHybrid.suggestions,
       searchPlaylists: instantPlaylists,
-      isSearchingVibe: false,
     );
 
     final seq = ++_searchRequestSeq;
@@ -666,7 +619,6 @@ class LibraryNotifier extends Notifier<LibraryState> {
       state = state.copyWith(
         searchQuery: query,
         isSearching: true,
-        isSearchingVibe: false,
         clearMatchedArtistProfile: true,
         isLoadingArtistProfile: false,
       );
@@ -706,7 +658,6 @@ class LibraryNotifier extends Notifier<LibraryState> {
 
       final refreshedHybrid = SemanticSearchEngine.analyzeAndRank(
         query: trimmed,
-        vibeQuery: state.vibeQuery,
         tracks: rankPool,
         userPlaylists: state.playlists,
         exploreCategories: state.exploreCategories,
@@ -725,7 +676,6 @@ class LibraryNotifier extends Notifier<LibraryState> {
         searchPlaylists: combinedPlaylists,
         correctedSearchQuery: resolvedQuery,
         clearCorrectedSearchQuery: resolvedQuery == null,
-        semanticSearchResult: refreshedHybrid,
         isSearching: false,
         isLoadingArtistProfile: artistCandidate != null,
       );
@@ -737,118 +687,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
         );
         if (seq != _searchRequestSeq) return;
         registerTracks(profile.topTracks);
-        final finalPool = _hideExplicit
-            ? [
-                ...visibleResults,
-                ...profile.topTracks.where((t) => !t.explicit),
-                ...state.catalog.where((t) => !t.explicit),
-              ]
-            : [...visibleResults, ...profile.topTracks, ...state.catalog];
-        final finalHybrid = SemanticSearchEngine.analyzeAndRank(
-          query: trimmed,
-          vibeQuery: state.vibeQuery,
-          tracks: finalPool,
-          matchedProfile: profile,
-          userPlaylists: state.playlists,
-          exploreCategories: state.exploreCategories,
-          tasteProfile: state.tasteProfile,
-        );
         state = state.copyWith(
           matchedArtistProfile: profile,
-          semanticSearchResult: finalHybrid,
           isLoadingArtistProfile: false,
         );
       }
-    });
-  }
-
-  void setVibeQuery(String vibe) {
-    _searchDebounce?.cancel();
-    final cleanVibe = vibe.trim();
-    final cleanText = state.searchQuery.trim();
-    if (cleanVibe.isEmpty && cleanText.isEmpty) {
-      _searchRequestSeq++;
-      _rawSearchResults = const [];
-      state = state.copyWith(
-        vibeQuery: '',
-        searchResults: const [],
-        searchSuggestions: const [],
-        searchPlaylists: const [],
-        clearCorrectedSearchQuery: true,
-        clearSemanticSearchResult: true,
-        isSearching: false,
-        isSearchingVibe: false,
-        clearMatchedArtistProfile: true,
-        isLoadingArtistProfile: false,
-      );
-      return;
-    }
-
-    if (cleanVibe.isEmpty && cleanText.isNotEmpty) {
-      state = state.copyWith(vibeQuery: '', isSearchingVibe: false);
-      setSearchQuery(state.searchQuery);
-      return;
-    }
-
-    final basePool = _hideExplicit
-        ? state.catalog.where((t) => !t.explicit).toList(growable: false)
-        : state.catalog;
-    final localHybrid = SemanticSearchEngine.analyzeAndRank(
-      query: cleanText,
-      vibeQuery: cleanVibe,
-      tracks: basePool,
-      userPlaylists: state.playlists,
-      exploreCategories: state.exploreCategories,
-      tasteProfile: state.tasteProfile,
-      limit: 20,
-    );
-    final initialVisible = localHybrid.songs.map((s) => s.track).toList(growable: false);
-    _rawSearchResults = initialVisible;
-    state = state.copyWith(
-      vibeQuery: vibe,
-      semanticSearchResult: localHybrid,
-      searchResults: initialVisible,
-      isSearching: false,
-      isLoadingArtistProfile: false,
-      isSearchingVibe: true,
-      clearMatchedArtistProfile: cleanText.isEmpty,
-      clearCorrectedSearchQuery: cleanText.isEmpty,
-    );
-
-    final seq = ++_searchRequestSeq;
-    _searchDebounce = Timer(const Duration(milliseconds: 220), () async {
-      final (backendTracks, remoteTracks) = await (
-        state.apiVault.backendUrl.trim().isNotEmpty
-            ? _api.fetchBackendSemanticSearch(state.apiVault.backendUrl, cleanVibe, topK: 20)
-            : Future<List<Track>>.value(const <Track>[]),
-        _api.searchAllMusic(cleanVibe),
-      ).wait;
-      if (seq != _searchRequestSeq) return;
-
-      final combined = <Track>[...backendTracks, ...remoteTracks];
-      registerTracks(combined);
-      final rankPool = _hideExplicit
-          ? [...combined.where((t) => !t.explicit), ...state.catalog.where((t) => !t.explicit)]
-          : [...combined, ...state.catalog];
-      final updatedHybrid = SemanticSearchEngine.analyzeAndRank(
-        query: cleanText,
-        vibeQuery: cleanVibe,
-        tracks: rankPool,
-        userPlaylists: state.playlists,
-        exploreCategories: state.exploreCategories,
-        tasteProfile: state.tasteProfile,
-        limit: 20,
-      );
-      _rawSearchResults = updatedHybrid.songs.map((s) => s.track).toList(growable: false);
-      final visibleSongs = _hideExplicit
-          ? _rawSearchResults.where((t) => !t.explicit).toList(growable: false)
-          : _rawSearchResults;
-      state = state.copyWith(
-        vibeQuery: vibe,
-        semanticSearchResult: updatedHybrid,
-        searchResults: visibleSongs,
-        isSearchingVibe: false,
-      );
     });
   }
 
@@ -1157,6 +1000,18 @@ class LibraryNotifier extends Notifier<LibraryState> {
         ...state.tasteProfile.seedArtists,
       }.take(30).toList(growable: false),
       preferredMood: snapshot.tasteProfile.preferredMood,
+      blockedTrackIds: {
+        ...snapshot.tasteProfile.blockedTrackIds,
+        ...state.tasteProfile.blockedTrackIds,
+      }.toList(growable: false),
+      blockedArtists: {
+        ...snapshot.tasteProfile.blockedArtists,
+        ...state.tasteProfile.blockedArtists,
+      }.toList(growable: false),
+      blockedKeywords: {
+        ...snapshot.tasteProfile.blockedKeywords,
+        ...state.tasteProfile.blockedKeywords,
+      }.toList(growable: false),
     );
 
     final trackById = {for (final t in state.catalog) t.id: t};
@@ -1171,6 +1026,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
     );
 
     final mergedRawPlaylists = [likedPlaylist, ...byId.values];
+    final prevCatalogLength = state.catalog.length;
     final hydrated = _hydratePlaylistsAndCatalog(mergedRawPlaylists, state.catalog);
     final mergedPlaylists = hydrated.playlists;
     final updatedCatalog = hydrated.catalog;
@@ -1190,7 +1046,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
     );
     unawaited(_storage.saveTasteProfile(mergedTaste));
     unawaited(_storage.savePlaylists(mergedPlaylists));
-    if (updatedCatalog.length != state.catalog.length) {
+    if (updatedCatalog.length != prevCatalogLength) {
       _scheduleTracksSave(updatedCatalog);
     }
   }
@@ -1306,7 +1162,12 @@ class LibraryNotifier extends Notifier<LibraryState> {
     }
 
     for (final pl in state.playlists) {
-      if (!textMatches('${pl.name} ${pl.description}')) continue;
+      final searchableDesc = (pl.description == 'Created in RiVibe' ||
+              pl.description == 'Imported into RiVibe' ||
+              pl.description == 'Tracks you liked across RiVibe.')
+          ? ''
+          : pl.description;
+      if (!textMatches('${pl.name} $searchableDesc')) continue;
       if (!seen.add('local:${pl.id}')) continue;
       matches.add(
         RemotePlaylistSummary(
@@ -1323,8 +1184,11 @@ class LibraryNotifier extends Notifier<LibraryState> {
     for (final shelf in state.homeShelves) {
       for (final item in shelf.items) {
         if (item.itemType == 'track') continue;
+        if (!MusicApiService.isPlaylistSummary(item)) continue;
         if (!textMatches('${item.title} ${item.subtitle}')) continue;
-        final key = item.playlistId.isNotEmpty ? item.playlistId : item.id;
+        final key = item.playlistId.isNotEmpty
+            ? item.playlistId
+            : (item.browseId.isNotEmpty ? item.browseId : item.id);
         if (key.isEmpty || !seen.add(key)) continue;
         matches.add(item);
       }

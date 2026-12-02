@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import '../core/format_utils.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart';
 import 'artwork_image.dart';
@@ -140,19 +139,6 @@ class TrackRow extends StatelessWidget {
           ),
         ),
       ),
-    );
-  }
-}
-
-class CompactDurationLabel extends StatelessWidget {
-  const CompactDurationLabel({super.key, required this.seconds});
-  final int seconds;
-
-  @override
-  Widget build(BuildContext context) {
-    return Text(
-      formatDuration(seconds.toDouble()),
-      style: const TextStyle(fontSize: 12, color: RiVibeColors.textMuted),
     );
   }
 }

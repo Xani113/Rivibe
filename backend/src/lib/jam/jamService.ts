@@ -11,7 +11,7 @@ import {
   type JamSessionCreated,
   type JamSessionPublic,
 } from '../db';
-import { TrackSchema } from '../validation';
+import { JamTrackSchema, TrackSchema } from '../validation';
 
 export const CreateJamSchema = z.object({
   hostName: z.string().trim().min(1).max(60).default('RiVibe Host'),
@@ -28,7 +28,7 @@ export const JamHostSyncSchema = z.object({
 
 export const JamContributeSchema = z.object({
   guestName: z.string().trim().min(1).max(40).default('Guest'),
-  track: TrackSchema,
+  track: JamTrackSchema,
 });
 
 export class JamService {

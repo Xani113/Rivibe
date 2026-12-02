@@ -685,6 +685,7 @@ class ArtistProfileInfo {
     this.albumsMoreBrowseId = '',
     this.singlesMoreBrowseId = '',
     this.playlistsMoreBrowseId = '',
+    this.isVerified = true,
   });
 
   final String name;
@@ -701,6 +702,7 @@ class ArtistProfileInfo {
   final String albumsMoreBrowseId;
   final String singlesMoreBrowseId;
   final String playlistsMoreBrowseId;
+  final bool isVerified;
 }
 
 @immutable

@@ -591,10 +591,7 @@ class _SpotifyArtistResultTile extends ConsumerWidget {
         ? fetchedUrl
         : hasDedicatedPortrait
             ? artist.artworkUrl
-            : (asyncImg.isLoading ? '' : artist.artworkUrl);
-    final seedTrack = artist.tracks.isNotEmpty ? artist.tracks.first : null;
-    final fallbackYt =
-        effectiveImg.isEmpty && !asyncImg.isLoading ? seedTrack?.youtubeVideoId : null;
+            : '';
 
     return InkWell(
       onTap: onTap,
@@ -604,14 +601,30 @@ class _SpotifyArtistResultTile extends ConsumerWidget {
         child: Row(
           children: [
             ClipOval(
-              child: ArtworkImage(
-                src: effectiveImg,
-                youtubeVideoId: fallbackYt,
-                width: 50,
-                height: 50,
-                keepPreviousImage: true,
-                maxCacheDimension: 160,
-              ),
+              child: effectiveImg.isNotEmpty
+                  ? ArtworkImage(
+                      src: effectiveImg,
+                      width: 50,
+                      height: 50,
+                      keepPreviousImage: true,
+                      maxCacheDimension: 160,
+                    )
+                  : Container(
+                      width: 50,
+                      height: 50,
+                      color: RiVibeColors.bgElevated,
+                      alignment: Alignment.center,
+                      child: Text(
+                        artist.name.trim().isNotEmpty
+                            ? artist.name.trim()[0].toUpperCase()
+                            : '♪',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: RiVibeColors.textSecondary,
+                        ),
+                      ),
+                    ),
             ),
             const SizedBox(width: 12),
             Expanded(

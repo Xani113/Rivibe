@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 class RiVibeColors {
   const RiVibeColors._();
@@ -45,23 +44,4 @@ ThemeData buildRiVibeTheme() {
     splashFactory: InkSparkle.splashFactory,
     dividerColor: RiVibeColors.borderSubtle,
   );
-}
-
-TextStyle brandCursiveStyle({double fontSize = 22, Color color = RiVibeColors.textPrimary}) {
-  try {
-    return GoogleFonts.dancingScript(
-      fontSize: fontSize,
-      fontWeight: FontWeight.w700,
-      color: color,
-      letterSpacing: 0.3,
-    );
-  } catch (_) {
-    return TextStyle(
-      fontSize: fontSize,
-      fontWeight: FontWeight.w700,
-      fontStyle: FontStyle.italic,
-      color: color,
-      letterSpacing: 0.3,
-    );
-  }
 }

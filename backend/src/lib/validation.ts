@@ -11,6 +11,16 @@ export const LoginSchema = z.object({
   password: z.string().min(1).max(128),
 });
 
+const isSafeHttpOrEmpty = (v: string) => {
+  if (!v) return true;
+  try {
+    const parsed = new URL(v);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+};
+
 export const TrackSchema = z.object({
   id: z.string().min(1).max(200),
   title: z.string().min(1).max(240),
@@ -27,6 +37,25 @@ export const TrackSchema = z.object({
   source: z.string().max(40).default('seed'),
   externalUrl: z.string().max(1000).optional(),
   popularity: z.number().min(0).max(100).optional(),
+});
+
+export const JamTrackSchema = TrackSchema.extend({
+  artworkUrl: z
+    .string()
+    .max(1000)
+    .refine(isSafeHttpOrEmpty, 'Invalid artwork URL scheme')
+    .default(''),
+  audioUrl: z
+    .string()
+    .max(1000)
+    .refine(isSafeHttpOrEmpty, 'Invalid audio URL scheme')
+    .nullable()
+    .default(null),
+  externalUrl: z
+    .string()
+    .max(1000)
+    .refine(isSafeHttpOrEmpty, 'Invalid external URL scheme')
+    .optional(),
 });
 
 export const CloudPlaylistSyncSchema = z.object({

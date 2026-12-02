@@ -85,26 +85,19 @@ public final class InnertubeMusicClient {
         }
     }
 
-    public String getContentCountry() {
-        return contentCountry;
-    }
-
     public void clearStreamCache() {
         streamCache.clear();
     }
 
     public void invalidateStream(String videoId) {
         if (videoId == null) return;
-        String clean = videoId.trim();
+        String clean = videoId.replace("yt-", "").trim();
+        if (clean.isEmpty()) return;
         for (String key : streamCache.keySet()) {
             if (key.startsWith(clean + ":")) {
                 streamCache.remove(key);
             }
         }
-    }
-
-    public ResolvedStream getCachedStream(String videoId) {
-        return getCachedStream(videoId, null);
     }
 
     public ResolvedStream getCachedStream(String videoId, String quality) {
@@ -433,7 +426,7 @@ public final class InnertubeMusicClient {
                     .put("isAudioOnly", true);
             JSONObject radioRes = safePostInnertube("next", YouTubeClientConfig.WEB_REMIX, radioBody);
             if (radioRes != null) {
-                appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(radioRes, seen, targetLimit), targetLimit);
+                appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(radioRes, seen, targetLimit), seen, targetLimit);
             }
 
             // 2. Fallback to standard next queue, automix playlist, and related browse tab
@@ -445,7 +438,7 @@ public final class InnertubeMusicClient {
 
                 JSONObject nextRes = safePostInnertube("next", YouTubeClientConfig.WEB_REMIX, nextBody);
                 if (nextRes != null) {
-                    appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(nextRes, seen, targetLimit), targetLimit);
+                    appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(nextRes, seen, targetLimit), seen, targetLimit);
 
                     if (out.length() < targetLimit) {
                         String automixId = InnertubeJsonParser.extractAutomixPlaylistId(nextRes);
@@ -456,7 +449,7 @@ public final class InnertubeMusicClient {
                                     .put("isAudioOnly", true);
                             JSONObject mixRes = safePostInnertube("next", YouTubeClientConfig.WEB_REMIX, mixBody);
                             if (mixRes != null) {
-                                appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(mixRes, seen, targetLimit), targetLimit);
+                                appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(mixRes, seen, targetLimit), seen, targetLimit);
                             }
                         }
                     }
@@ -469,7 +462,7 @@ public final class InnertubeMusicClient {
                                     .put("browseId", relatedBrowseId);
                             JSONObject browseRes = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, browseBody);
                             if (browseRes != null) {
-                                appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(browseRes, seen, targetLimit), targetLimit);
+                                appendUnique(out, InnertubeJsonParser.parseNextQueueAndRelated(browseRes, seen, targetLimit), seen, targetLimit);
                             }
                         }
                     }
@@ -487,13 +480,13 @@ public final class InnertubeMusicClient {
                 fallbackQuery = MOOD_QUERY_MAP.getOrDefault(moodKey, MOOD_QUERY_MAP.get("all"));
             }
             JSONArray searched = searchSongs(fallbackQuery, Math.min(targetLimit, 25));
-            appendUnique(out, searched, targetLimit);
+            appendUnique(out, searched, seen, targetLimit);
 
             if (out.length() < Math.min(targetLimit, 32)) {
                 String moodKey = mood == null ? "all" : mood.trim().toLowerCase(Locale.US);
                 String moodQuery = MOOD_QUERY_MAP.getOrDefault(moodKey, MOOD_QUERY_MAP.get("all"));
                 JSONArray moodSearched = searchSongs(moodQuery, Math.min(targetLimit - out.length(), 25));
-                appendUnique(out, moodSearched, targetLimit);
+                appendUnique(out, moodSearched, seen, targetLimit);
             }
         }
 
@@ -518,15 +511,6 @@ public final class InnertubeMusicClient {
         Integer signatureTimestamp = NewPipeBridge.getSignatureTimestampOrNull(apiClient, videoId);
 
         long expectedDurationMs = 0L;
-        try {
-            JSONObject metaRes = postPlayer(videoId, YouTubeClientConfig.IOS, signatureTimestamp, null);
-            JSONObject details = metaRes.optJSONObject("videoDetails");
-            if (details != null) {
-                long lenSec = details.optLong("lengthSeconds", 0L);
-                if (lenSec > 0L) expectedDurationMs = lenSec * 1000L;
-            }
-        } catch (Exception ignored) {}
-
         boolean sawBotDetection = false;
         ReCaptchaException reCaptchaError = null;
         long now = System.currentTimeMillis();
@@ -563,17 +547,21 @@ public final class InnertubeMusicClient {
                 continue;
             }
 
+            int detailsDuration = 0;
+            JSONObject videoDetails = playerRes.optJSONObject("videoDetails");
+            if (videoDetails != null) {
+                detailsDuration = videoDetails.optInt("lengthSeconds", 0);
+                if (expectedDurationMs == 0L && detailsDuration > 0) {
+                    expectedDurationMs = detailsDuration * 1000L;
+                }
+            }
+
             List<InnertubeJsonParser.StreamCandidate> candidates =
                     InnertubeJsonParser.selectAudioCandidates(playerRes, normalizedQuality);
             if (candidates.isEmpty()) continue;
 
             JSONObject streamingData = playerRes.optJSONObject("streamingData");
             int expiresInSeconds = streamingData != null ? streamingData.optInt("expiresInSeconds", 18000) : 18000;
-            int detailsDuration = 0;
-            JSONObject videoDetails = playerRes.optJSONObject("videoDetails");
-            if (videoDetails != null) {
-                detailsDuration = videoDetails.optInt("lengthSeconds", 0);
-            }
 
             int limit = Math.min(candidates.size(), 6);
             for (int i = 0; i < limit; i++) {
@@ -747,11 +735,16 @@ public final class InnertubeMusicClient {
                 || (lower.contains("verify") && lower.contains("human"));
     }
 
-    private static void appendUnique(JSONArray target, JSONArray incoming, int limit) {
+    private static void appendUnique(JSONArray target, JSONArray incoming, Set<String> seen, int limit) {
         if (incoming == null) return;
         for (int i = 0; i < incoming.length() && target.length() < limit; i++) {
             JSONObject obj = incoming.optJSONObject(i);
-            if (obj != null) target.put(obj);
+            if (obj == null) continue;
+            String id = obj.optString("youtubeVideoId", "");
+            if (id.isEmpty()) id = obj.optString("id", "");
+            if (!id.isEmpty() && seen.add(id)) {
+                target.put(obj);
+            }
         }
     }
 

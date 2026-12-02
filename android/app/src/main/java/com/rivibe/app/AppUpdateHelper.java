@@ -208,7 +208,7 @@ public final class AppUpdateHelper {
             }
             return null;
         } catch (Exception ignored) {
-            return null;
+            return "invalid_apk";
         }
     }
 

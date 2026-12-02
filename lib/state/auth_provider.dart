@@ -22,8 +22,6 @@ class AuthState {
   final bool isSyncing;
   final String? error;
 
-  bool get isSignedIn => user != null;
-
   AuthState copyWith({
     UserAccount? user,
     bool clearUser = false,

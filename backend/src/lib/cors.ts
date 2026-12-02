@@ -1,11 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 
 const DEFAULT_ALLOWED = [
-  'http://localhost:5173',
-  'http://localhost:4173',
-  'http://127.0.0.1:5173',
-  'capacitor://localhost',
-  'https://localhost',
+  'http://localhost:3000',
+  'http://localhost:3001',
+  'http://127.0.0.1:3000',
+  'http://127.0.0.1:3001',
 ];
 
 function getAllowedOrigins(): Set<string> {
@@ -22,9 +21,10 @@ export function applyCorsHeaders(req: NextRequest, res: NextResponse): NextRespo
   if (origin && allowed.has(origin)) {
     res.headers.set('Access-Control-Allow-Origin', origin);
     res.headers.set('Access-Control-Allow-Credentials', 'true');
+    res.headers.set('Vary', 'Origin');
     res.headers.set(
       'Access-Control-Allow-Headers',
-      'Content-Type, Authorization',
+      'Content-Type, Authorization, x-jam-secret',
     );
     res.headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
   }

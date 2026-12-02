@@ -37,7 +37,6 @@ export class AnnoyVectorIndex {
   private readonly maxLeafSize: number;
 
   private items: Array<{ id: string; vector: number[] }> = [];
-  private idToIndex = new Map<string, number>();
   private trees: AnnoyNode[] = [];
 
   constructor(options?: { dimension?: number; nTrees?: number; maxLeafSize?: number }) {
@@ -66,9 +65,6 @@ export class AnnoyVectorIndex {
             ),
       ),
     }));
-
-    this.idToIndex.clear();
-    this.items.forEach((item, idx) => this.idToIndex.set(item.id, idx));
 
     const allIndices = this.items.map((_, idx) => idx);
     this.trees = [];

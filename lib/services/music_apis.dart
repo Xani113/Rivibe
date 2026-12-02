@@ -172,6 +172,22 @@ class MusicApiService {
 
   /// Ranks tracks for search relevance and popularity so official/famous
   /// hits appear ahead of amateur covers, karaoke, or unrelated remixes.
+  static final RegExp _noisyChannelSuffixRe = RegExp(
+    r'\b(music|official|records|entertainment|production|productions|studio|studios|topic|vevo|channel|tv|media)\b',
+    caseSensitive: false,
+  );
+
+  static bool isNoisyChannelVariant(String candidate, String query) {
+    final nc = _cleanSearchWords(candidate);
+    final nq = _cleanSearchWords(query);
+    if (nc.isEmpty || nc == nq) return false;
+    return _noisyChannelSuffixRe.hasMatch(nc);
+  }
+
+  static String _coreArtistKey(String raw) => _cleanSearchWords(
+        raw.replaceAll(_noisyChannelSuffixRe, ' '),
+      );
+
   static String _cleanSearchWords(String s) => s
       .toLowerCase()
       .replaceAll(RegExp(r'[^a-z0-9\s]+'), ' ')
@@ -308,6 +324,7 @@ class MusicApiService {
       );
       final isMatchedProfile =
           matchedProfile != null && normalizeText(matchedProfile.name) == norm;
+      final isVerifiedProfile = isMatchedProfile && matchedProfile.isVerified;
 
       var score = maxPop * 2 + math.min<int>(60, sortedTracks.length * 10);
       if (nq.isNotEmpty) {
@@ -320,12 +337,14 @@ class MusicApiService {
         }
       }
       if (isMatchedProfile) {
-        score += 45;
+        score += isVerifiedProfile ? 45 : 15;
       }
 
-      final art = isMatchedProfile && matchedProfile.artworkUrl.isNotEmpty
+      // Only attach a verified profile avatar at ranking stage so unverified
+      // synthetic buckets don't display unrelated album covers as artist portraits.
+      final art = isVerifiedProfile && matchedProfile.artworkUrl.isNotEmpty
           ? matchedProfile.artworkUrl
-          : sortedTracks.map((t) => t.artworkUrl).where((u) => u.isNotEmpty).firstOrNull ?? '';
+          : '';
 
       out.add(
         SearchArtistMatch(
@@ -334,7 +353,7 @@ class MusicApiService {
           maxTrackPopularity: maxPop,
           tracks: sortedTracks,
           artworkUrl: art,
-          isVerified: isMatchedProfile || sortedTracks.length >= 2 || maxPop >= 85,
+          isVerified: isVerifiedProfile,
         ),
       );
     }
@@ -419,17 +438,44 @@ class MusicApiService {
       matchedProfile: matchedProfile,
     );
     var promotedArtists = 0;
+    final seenArtistCores = <String>{};
     for (final artist in artists) {
       final na = _cleanSearchWords(artist.name);
+      if (na.isEmpty) continue;
       final isDirectProfile =
           matchedProfile != null && _cleanSearchWords(matchedProfile.name) == na;
+      final isVerifiedDirect = isDirectProfile && matchedProfile.isVerified;
+
+      // Reject YouTube uploader wrappers like "<query> Music" or "<query> Official"
+      // unless it's a verified artist profile or the user explicitly searched it.
+      if (!isVerifiedDirect && isNoisyChannelVariant(artist.name, trimmed)) {
+        continue;
+      }
+
       final nameWords = na.split(' ').where((w) => w.isNotEmpty).toList(growable: false);
       final strongNameMatch = na == nq ||
-          na.startsWith(nq) ||
-          nameWords.any((w) => w.startsWith(nq)) ||
-          (nq.length >= 4 && na.contains(nq));
-      if (!isDirectProfile && !strongNameMatch) continue;
-      if (promotedArtists >= 3) break;
+          na.startsWith('$nq ') ||
+          (nq.length >= 4 && na.startsWith(nq)) ||
+          nameWords.any((w) => w == nq);
+      if (!isVerifiedDirect && !strongNameMatch) continue;
+
+      // Require multi-track non-derivative evidence (or exact/prefix popular artist match)
+      // so one-off compilations or song titles don't invent bogus artist rows.
+      if (!isVerifiedDirect) {
+        final originalTrackCount = artist.tracks
+            .where((t) => !_derivativeTrackRe.hasMatch('${t.title} ${t.artist}'))
+            .length;
+        final strongArtistTrack = originalTrackCount >= 1 &&
+            ((na == nq && artist.maxTrackPopularity >= 70) ||
+                (na.startsWith('$nq ') && artist.maxTrackPopularity >= 85));
+        if (originalTrackCount < 2 && !strongArtistTrack) continue;
+      }
+
+      final coreKey = _coreArtistKey(artist.name);
+      if (coreKey.isNotEmpty && !seenArtistCores.add(coreKey)) {
+        continue;
+      }
+      if (promotedArtists >= 2) break;
 
       var artistScore = (artist.maxTrackPopularity * 2.55).round() +
           math.min<int>(60, artist.tracks.length * 10);
@@ -442,7 +488,7 @@ class MusicApiService {
       } else {
         artistScore += 55;
       }
-      if (isDirectProfile) artistScore += 50;
+      if (isVerifiedDirect) artistScore += 50;
 
       items.add(UnifiedArtistSearchItem(artist: artist, score: artistScore));
       promotedArtists++;
@@ -604,38 +650,6 @@ class MusicApiService {
       return (correctedQuery: corrected, tracks: _extractTracksFromResultRows(rawSongs));
     } catch (_) {
       return (correctedQuery: null, tracks: const <Track>[]);
-    }
-  }
-
-  /// Queries the optional RiVibe backend `/api/search/semantic` Annoy vector endpoint.
-  Future<List<Track>> fetchBackendSemanticSearch(
-    String backendUrl,
-    String vibeQuery, {
-    int topK = 20,
-  }) async {
-    final cleanUrl = _normalizeBackendBaseUrl(backendUrl);
-    final cleanVibe = vibeQuery.trim();
-    if (cleanUrl.isEmpty || cleanVibe.isEmpty) return const [];
-    try {
-      final res = await _client
-          .post(
-            Uri.parse('$cleanUrl/api/search/semantic'),
-            headers: const {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'query': cleanVibe,
-              'topK': topK,
-              'metric': 'cosine',
-              'blendPopularity': true,
-            }),
-          )
-          .timeout(const Duration(seconds: 4));
-      if (res.statusCode < 200 || res.statusCode >= 300) return const [];
-      final body = jsonDecode(res.body);
-      if (body is! Map<String, dynamic>) return const [];
-      final rawResults = body['results'] as List<dynamic>? ?? const [];
-      return _extractTracksFromResultRows(rawResults);
-    } catch (_) {
-      return const [];
     }
   }
 
@@ -985,7 +999,10 @@ class MusicApiService {
     final normArtist = _canonicalArtistKey(clean);
     bool matchesArtist(Track t) => splitArtistNames(t.artist).any((a) {
           final na = _canonicalArtistKey(a);
-          return na == normArtist || na.contains(normArtist) || normArtist.contains(na);
+          if (na == normArtist) return true;
+          return normArtist.length >= 4 &&
+              na.length >= 4 &&
+              (na.contains(normArtist) || normArtist.contains(na));
         });
 
     final catMatches = catalogFallback.where(matchesArtist).toList();
@@ -1017,6 +1034,12 @@ class MusicApiService {
                 (hasOfficialAudience || nativeArt.contains('-p-'))
             ? normalizeArtistAvatarUrl(nativeArt)
             : '';
+    final hasVerifiedNative = nativeProfile != null &&
+        (nativeProfile.monthlyAudience.trim().isNotEmpty ||
+            cleanArtistBio(nativeProfile.bio).isNotEmpty ||
+            verifiedNativeArt.isNotEmpty);
+    final isVerifiedProfile = hasVerifiedNative || deezerImg.isNotEmpty || wiki != null;
+
     final artworkUrl = deezerImg.isNotEmpty
         ? deezerImg
         : verifiedNativeArt.isNotEmpty
@@ -1025,7 +1048,7 @@ class MusicApiService {
                 ? thumb
                 : nativeArt.isNotEmpty
                     ? normalizeArtistAvatarUrl(nativeArt)
-                    : topTracks.map((t) => t.artworkUrl).where((u) => u.isNotEmpty).firstOrNull ?? '';
+                    : '';
     if (artworkUrl.isNotEmpty && normArtist.isNotEmpty) {
       _artistImageCache[normArtist] = artworkUrl;
     }
@@ -1095,6 +1118,7 @@ class MusicApiService {
       albumsMoreBrowseId: nativeProfile?.albumsMoreBrowseId ?? '',
       singlesMoreBrowseId: nativeProfile?.singlesMoreBrowseId ?? '',
       playlistsMoreBrowseId: nativeProfile?.playlistsMoreBrowseId ?? '',
+      isVerified: isVerifiedProfile,
     );
   }
 
@@ -1313,10 +1337,39 @@ class MusicApiService {
     );
   }
 
+  static bool isPlaylistSummary(RemotePlaylistSummary item) {
+    final bid = item.browseId.trim();
+    final pid = item.playlistId.trim();
+    final sub = item.subtitle.trim().toLowerCase();
+    if (bid.startsWith('MPREb') ||
+        bid.startsWith('OLAK') ||
+        bid.startsWith('UC') ||
+        pid.startsWith('OLAK') ||
+        pid.startsWith('RDAMVM')) {
+      return false;
+    }
+    if (sub.startsWith('single') ||
+        sub.startsWith('album') ||
+        sub == 'ep' ||
+        sub.startsWith('ep ') ||
+        sub.startsWith('song') ||
+        sub.startsWith('video') ||
+        sub.startsWith('podcast') ||
+        sub.startsWith('artist') ||
+        sub.contains('• single') ||
+        sub.contains('· single') ||
+        sub.contains('• album') ||
+        sub.contains('· album')) {
+      return false;
+    }
+    return true;
+  }
+
   Future<List<RemotePlaylistSummary>> searchPlaylists(String query, {int limit = 14}) async {
     final clean = query.trim();
     if (clean.isEmpty) return const [];
-    return _bridge.searchPlaylists(clean, limit: limit);
+    final raw = await _bridge.searchPlaylists(clean, limit: limit);
+    return raw.where(isPlaylistSummary).toList(growable: false);
   }
 
   Future<RemotePlaylistDetail> fetchPlaylistTracks({

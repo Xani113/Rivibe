@@ -256,18 +256,31 @@ class AccountDb {
     }
 
     final db = await _getDb();
-    await db.insert(
+    final updated = await db.update(
       'users',
       {
-        'id': account.id,
         'email': normEmail,
         'display_name': account.displayName,
         'password_hash': hash,
         'salt': salt,
-        'created_at': account.createdAtMs,
       },
-      conflictAlgorithm: ConflictAlgorithm.replace,
+      where: 'id = ?',
+      whereArgs: [account.id],
     );
+    if (updated == 0) {
+      await db.insert(
+        'users',
+        {
+          'id': account.id,
+          'email': normEmail,
+          'display_name': account.displayName,
+          'password_hash': hash,
+          'salt': salt,
+          'created_at': account.createdAtMs,
+        },
+        conflictAlgorithm: ConflictAlgorithm.ignore,
+      );
+    }
   }
 
   Future<void> saveSnapshot({
