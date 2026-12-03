@@ -528,7 +528,10 @@ class LibraryNotifier extends Notifier<LibraryState> {
 
   String? _detectMatchedArtist(String query, List<Track> results, List<Track> catalog) {
     final nq = normalizeText(query);
-    if (nq.length < 2) return null;
+    if (nq.length < 2 || nq.contains(' lyrics')) return null;
+    final qTokens = nq.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList(growable: false);
+    if (qTokens.length >= 4) return null;
+    if (MusicApiService.isSemanticOrLyricQuery(query, results)) return null;
 
     final scores = <String, int>{};
     final exactHits = <String, int>{};
@@ -639,31 +642,38 @@ class LibraryNotifier extends Notifier<LibraryState> {
     );
 
     final seq = ++_searchRequestSeq;
-    _searchDebounce = Timer(const Duration(milliseconds: 240), () async {
+    _searchDebounce = Timer(const Duration(milliseconds: 130), () async {
       state = state.copyWith(
         searchQuery: query,
         isSearching: true,
         clearMatchedArtistProfile: true,
         isLoadingArtistProfile: false,
       );
-      // Always search remote APIs with raw `trimmed` first so uncached artists/titles aren't hijacked
-      final (results, suggestions, backendInstant, remotePlaylists) = await (
-        _api.searchAllMusic(trimmed),
-        _api.fetchSearchSuggestions(
-          trimmed,
-          recentSearches: state.recentSearches,
-          catalog: _api.isNativeAvailable ? state.localTracks : state.catalog,
-        ),
-        state.apiVault.backendUrl.trim().isNotEmpty
-            ? _api.fetchBackendInstantSearch(state.apiVault.backendUrl, trimmed)
-            : Future<({String? correctedQuery, List<Track> tracks})>.value(
-                (correctedQuery: null, tracks: const <Track>[]),
-              ),
-        _api.searchPlaylists(trimmed),
-      ).wait;
-      if (seq != _searchRequestSeq) return;
 
-      final combinedPlaylists = _mergeSearchPlaylists(_matchingLocalPlaylists(trimmed), remotePlaylists);
+      final backendUrl = state.apiVault.backendUrl.trim();
+      final suggestionsFuture = _api.fetchSearchSuggestions(
+        trimmed,
+        recentSearches: state.recentSearches,
+        catalog: _api.isNativeAvailable ? state.localTracks : state.catalog,
+      );
+      unawaited(
+        suggestionsFuture.then((suggestions) {
+          if (seq != _searchRequestSeq || suggestions.isEmpty) return;
+          state = state.copyWith(
+            searchSuggestions: suggestions.take(5).toList(growable: false),
+          );
+        }),
+      );
+
+      final tracksFuture = _api.searchAllMusic(trimmed);
+      final backendFuture = backendUrl.isNotEmpty
+          ? _api.fetchBackendInstantSearch(backendUrl, trimmed)
+          : Future<({String? correctedQuery, List<Track> tracks})>.value(
+              (correctedQuery: null, tracks: const <Track>[]),
+            );
+
+      final (results, suggestions) = await (tracksFuture, suggestionsFuture).wait;
+      if (seq != _searchRequestSeq) return;
 
       final nqRemote = normalizeText(trimmed);
       final seenKeys = <String>{};
@@ -676,9 +686,6 @@ class LibraryNotifier extends Notifier<LibraryState> {
         }
       }
 
-      for (final t in backendInstant.tracks) {
-        addResultTrack(t);
-      }
       for (final t in results) {
         addResultTrack(t);
       }
@@ -712,7 +719,8 @@ class LibraryNotifier extends Notifier<LibraryState> {
         exploreCategories: state.exploreCategories,
         tasteProfile: state.tasteProfile,
       );
-      final resolvedQuery = backendInstant.correctedQuery ?? refreshedHybrid.correctedQuery;
+      final nativeCorrected = _api.peekCorrectedSearchQuery(trimmed);
+      final resolvedQuery = nativeCorrected ?? refreshedHybrid.correctedQuery;
       final mergedSuggestions = _api.isNativeAvailable
           ? suggestions.take(5).toList(growable: false)
           : <String>{
@@ -720,21 +728,56 @@ class LibraryNotifier extends Notifier<LibraryState> {
               ...refreshedHybrid.suggestions,
             }.take(5).toList(growable: false);
 
+      final localMatchedPlaylists = _matchingLocalPlaylists(trimmed);
       state = state.copyWith(
         searchQuery: query,
         searchResults: visibleResults,
         searchSuggestions: mergedSuggestions,
-        searchPlaylists: combinedPlaylists,
+        searchPlaylists: localMatchedPlaylists,
         correctedSearchQuery: resolvedQuery,
         clearCorrectedSearchQuery: resolvedQuery == null,
         isSearching: false,
         isLoadingArtistProfile: artistCandidate != null,
       );
 
+      // Hydrate playlists (reuses Innertube search summary cache if >=4 playlists returned)
+      // and optional backend instant results in parallel without blocking song rendering.
+      final (remotePlaylists, backendInstant) = await (
+        _api.searchPlaylists(trimmed),
+        backendFuture,
+      ).wait;
+      if (seq != _searchRequestSeq) return;
+
+      final combinedPlaylists = _mergeSearchPlaylists(localMatchedPlaylists, remotePlaylists);
+      final backendAdditions = backendInstant.tracks;
+      if (backendAdditions.isNotEmpty) {
+        final mergedWithBackend = <Track>[...backendAdditions, ...combinedResults];
+        final backendDedupKeys = <String>{};
+        final nextCombined = <Track>[];
+        for (final t in mergedWithBackend) {
+          if (t.source == MusicProviderId.seed || t.source == MusicProviderId.itunes) continue;
+          final key = '${normalizeText(t.title)}::${normalizeText(t.artist)}';
+          if (backendDedupKeys.add(key)) nextCombined.add(t);
+        }
+        _rawSearchResults = nextCombined;
+        registerTracks(nextCombined);
+        final nextVisible = _hideExplicit
+            ? nextCombined.where((t) => !t.explicit).toList(growable: false)
+            : nextCombined;
+        state = state.copyWith(
+          searchResults: nextVisible,
+          searchPlaylists: combinedPlaylists,
+          correctedSearchQuery: backendInstant.correctedQuery ?? resolvedQuery,
+          clearCorrectedSearchQuery: (backendInstant.correctedQuery ?? resolvedQuery) == null,
+        );
+      } else if (combinedPlaylists.length != localMatchedPlaylists.length) {
+        state = state.copyWith(searchPlaylists: combinedPlaylists);
+      }
+
       if (artistCandidate != null) {
         final profile = await _api.fetchArtistProfile(
           artistCandidate,
-          catalogFallback: [...combinedResults, ...state.catalog],
+          catalogFallback: [..._rawSearchResults, ...state.catalog],
         );
         if (seq != _searchRequestSeq) return;
         registerTracks(profile.topTracks);

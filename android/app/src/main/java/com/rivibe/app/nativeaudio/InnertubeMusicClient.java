@@ -4,13 +4,19 @@ import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import okhttp3.HttpUrl;
@@ -64,16 +70,73 @@ public final class InnertubeMusicClient {
         }
     }
 
+    public static final class SearchSummaryResult {
+        public final JSONArray tracks;
+        public final JSONArray playlists;
+        public final String correctedQuery;
+        public final boolean lyricMatched;
+
+        public SearchSummaryResult(
+                JSONArray tracks,
+                JSONArray playlists,
+                String correctedQuery,
+                boolean lyricMatched
+        ) {
+            this.tracks = tracks;
+            this.playlists = playlists;
+            this.correctedQuery = correctedQuery != null ? correctedQuery : "";
+            this.lyricMatched = lyricMatched;
+        }
+    }
+
+    private static final class CachedSearchSummary {
+        final SearchSummaryResult result;
+        final long expiresAtMs;
+
+        CachedSearchSummary(SearchSummaryResult result, long expiresAtMs) {
+            this.result = result;
+            this.expiresAtMs = expiresAtMs;
+        }
+    }
+
+    private static final class CachedSuggestions {
+        final JSONArray suggestions;
+        final long expiresAtMs;
+
+        CachedSuggestions(JSONArray suggestions, long expiresAtMs) {
+            this.suggestions = suggestions;
+            this.expiresAtMs = expiresAtMs;
+        }
+    }
+
+    private static final long SEARCH_CACHE_TTL_MS = 3 * 60 * 1000L;
+    private static final long SUGGESTIONS_CACHE_TTL_MS = 5 * 60 * 1000L;
+    private static final int MAX_SEARCH_CACHE_ENTRIES = 64;
+
     private final OkHttpClient apiClient;
     private final OkHttpClient probeClient;
+    private final OkHttpClient lyricSearchClient;
     private final ConcurrentHashMap<String, ResolvedStream> streamCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> failedClientsUntil = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CachedSearchSummary> searchCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CachedSuggestions> suggestionsCache = new ConcurrentHashMap<>();
+    private final ExecutorService searchExecutor = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "rivibe-innertube-search");
+        t.setDaemon(true);
+        return t;
+    });
+    private final AtomicBoolean visitorWarmupRunning = new AtomicBoolean(false);
     private volatile String cachedVisitorData = null;
     private volatile String contentCountry = "";
 
     public InnertubeMusicClient(OkHttpClient apiClient, OkHttpClient probeClient) {
         this.apiClient = apiClient;
         this.probeClient = probeClient;
+        this.lyricSearchClient = apiClient.newBuilder()
+                .connectTimeout(2, TimeUnit.SECONDS)
+                .readTimeout(2500, TimeUnit.MILLISECONDS)
+                .build();
+        warmupVisitorDataAsync();
     }
 
     public void setContentCountry(String countryCode) {
@@ -82,6 +145,9 @@ public final class InnertubeMusicClient {
             this.contentCountry = normalized;
             this.cachedVisitorData = null;
             streamCache.clear();
+            searchCache.clear();
+            suggestionsCache.clear();
+            warmupVisitorDataAsync();
         }
     }
 
@@ -134,49 +200,185 @@ public final class InnertubeMusicClient {
     }
 
     public JSONArray searchSongs(String query, int limit) throws IOException, JSONException {
+        return searchSummary(query, limit, 12).tracks;
+    }
+
+    /**
+     * Velune-style single-pass parallel Innertube search returning songs (with Top Result card),
+     * matching playlists, YouTube Music spell-correction, and lyric-to-song resolution.
+     */
+    public SearchSummaryResult searchSummary(String query, int trackLimit, int playlistLimit)
+            throws IOException, JSONException {
         String clean = query == null ? "" : query.trim();
-        if (clean.isEmpty()) return new JSONArray();
-        ensureVisitorData();
+        if (clean.isEmpty()) {
+            return new SearchSummaryResult(new JSONArray(), new JSONArray(), "", false);
+        }
+        warmupVisitorDataAsync();
 
-        int targetLimit = Math.max(1, limit);
-        JSONObject broadBody = new JSONObject()
-                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
-                .put("query", clean);
-        JSONObject broadRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, broadBody);
+        int targetTracks = Math.max(1, trackLimit);
+        int targetPlaylists = Math.max(1, Math.min(playlistLimit, 30));
+        String cacheKey = buildSearchCacheKey(clean);
+        CachedSearchSummary cached = searchCache.get(cacheKey);
+        long now = System.currentTimeMillis();
+        if (cached != null && cached.expiresAtMs > now) {
+            return sliceSearchSummary(cached.result, targetTracks, targetPlaylists);
+        }
+
+        final String visitorSnapshot = cachedVisitorData;
+        final String countrySnapshot = contentCountry;
+        final boolean lyricHint = isPotentialLyricQuery(clean);
+
+        CompletableFuture<JSONObject> broadFuture = CompletableFuture.supplyAsync(() -> {
+            try {
+                JSONObject broadBody = new JSONObject()
+                        .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(visitorSnapshot, null, countrySnapshot))
+                        .put("query", clean);
+                return safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, broadBody);
+            } catch (Exception e) {
+                return null;
+            }
+        }, searchExecutor);
+
+        CompletableFuture<JSONObject> songFuture = CompletableFuture.supplyAsync(() -> {
+            try {
+                JSONObject songBody = new JSONObject()
+                        .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(visitorSnapshot, null, countrySnapshot))
+                        .put("query", clean)
+                        .put("params", FILTER_SONG_PARAM);
+                return safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, songBody);
+            } catch (Exception e) {
+                return null;
+            }
+        }, searchExecutor);
+
+        CompletableFuture<List<String>> lrclibFuture = lyricHint
+                ? CompletableFuture.supplyAsync(() -> fetchLrclibMatchQueries(clean), searchExecutor)
+                : CompletableFuture.completedFuture(Collections.emptyList());
+
+        JSONObject broadRes = broadFuture.join();
+        JSONObject songRes = songFuture.join();
+
+        String correctedQuery = InnertubeJsonParser.extractCorrectedQuery(broadRes);
         JSONArray broadParsed = broadRes != null
-                ? InnertubeJsonParser.parseSearchSongs(broadRes, targetLimit)
+                ? InnertubeJsonParser.parseSearchSongs(broadRes, Math.max(targetTracks, 20))
+                : new JSONArray();
+        JSONArray songParsed = songRes != null
+                ? InnertubeJsonParser.parseSearchSongs(songRes, Math.max(targetTracks, 20))
+                : new JSONArray();
+        JSONArray playlists = broadRes != null
+                ? InnertubeJsonParser.parseSearchPlaylists(broadRes, Math.max(targetPlaylists, 14))
                 : new JSONArray();
 
-        JSONObject body = new JSONObject()
-                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
-                .put("query", clean)
-                .put("params", FILTER_SONG_PARAM);
-        JSONObject res = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, body);
-        JSONArray songParsed = res != null
-                ? InnertubeJsonParser.parseSearchSongs(res, targetLimit)
-                : new JSONArray();
+        boolean hasDirectTitleMatch = hasDirectTitleOrArtistMatch(clean, songParsed, 3)
+                || hasDirectTitleOrArtistMatch(clean, broadParsed, 2);
 
-        JSONArray merged = new JSONArray();
-        Set<String> seenIds = new HashSet<>();
-        for (JSONArray list : new JSONArray[] { songParsed, broadParsed }) {
-            for (int i = 0; i < list.length() && merged.length() < targetLimit; i++) {
-                JSONObject item = list.optJSONObject(i);
-                if (item == null) continue;
-                String vid = item.optString("youtubeVideoId", "");
-                if (!vid.isEmpty() && seenIds.add(vid)) {
-                    merged.put(item);
+        List<JSONArray> mergeOrder = new ArrayList<>();
+        boolean lyricMatched = false;
+
+        if (lyricHint && !hasDirectTitleMatch) {
+            lyricMatched = true;
+            List<String> resolvedTitles;
+            try {
+                resolvedTitles = lrclibFuture.get(1600, TimeUnit.MILLISECONDS);
+            } catch (Exception ignored) {
+                resolvedTitles = Collections.emptyList();
+            }
+
+            List<CompletableFuture<JSONArray>> lyricTrackFutures = new ArrayList<>();
+            for (String candidateQuery : resolvedTitles) {
+                if (candidateQuery == null || candidateQuery.trim().isEmpty()) continue;
+                lyricTrackFutures.add(CompletableFuture.supplyAsync(() -> {
+                    try {
+                        JSONObject qBody = new JSONObject()
+                                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(visitorSnapshot, null, countrySnapshot))
+                                .put("query", candidateQuery.trim())
+                                .put("params", FILTER_SONG_PARAM);
+                        JSONObject qRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, qBody);
+                        JSONArray parsed = qRes != null ? InnertubeJsonParser.parseSearchSongs(qRes, 4) : new JSONArray();
+                        if (parsed.length() == 0) {
+                            JSONObject broadQBody = new JSONObject()
+                                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(visitorSnapshot, null, countrySnapshot))
+                                    .put("query", candidateQuery.trim());
+                            JSONObject broadQRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, broadQBody);
+                            parsed = broadQRes != null ? InnertubeJsonParser.parseSearchSongs(broadQRes, 4) : new JSONArray();
+                        }
+                        return parsed;
+                    } catch (Exception e) {
+                        return new JSONArray();
+                    }
+                }, searchExecutor));
+            }
+
+            boolean broadHasTopCard = broadParsed.length() > 0
+                    && broadParsed.optJSONObject(0) != null
+                    && broadParsed.optJSONObject(0).optBoolean("isTopResult", false);
+
+            JSONArray fallbackLyricSearch = null;
+            if (lyricTrackFutures.isEmpty() && !broadHasTopCard) {
+                String ytLyricQuery = (correctedQuery.isEmpty() ? clean : correctedQuery) + " song lyrics";
+                JSONObject lyricBody = new JSONObject()
+                        .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(visitorSnapshot, null, countrySnapshot))
+                        .put("query", ytLyricQuery);
+                JSONObject lyricRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, lyricBody);
+                if (lyricRes != null) {
+                    fallbackLyricSearch = InnertubeJsonParser.parseSearchSongs(lyricRes, 6);
                 }
             }
+
+            for (CompletableFuture<JSONArray> f : lyricTrackFutures) {
+                JSONArray resolvedArr = f.join();
+                if (resolvedArr != null && resolvedArr.length() > 0) {
+                    // Tag first resolved hit from lyrics so downstream Dart preserves top order
+                    JSONObject first = resolvedArr.optJSONObject(0);
+                    if (first != null) {
+                        try { first.put("isTopResult", true); } catch (JSONException ignored) {}
+                    }
+                    mergeOrder.add(resolvedArr);
+                }
+            }
+            if (fallbackLyricSearch != null && fallbackLyricSearch.length() > 0) {
+                mergeOrder.add(fallbackLyricSearch);
+            }
+            // For lyric queries, YT Music's unfiltered broad search (Top Result + Videos) beats filtered title overlap
+            mergeOrder.add(broadParsed);
+            mergeOrder.add(songParsed);
+        } else {
+            // Keep YT Music's Top Result card (#1) first, then canonical Songs list, then rest of broad search
+            if (broadParsed.length() > 0
+                    && broadParsed.optJSONObject(0) != null
+                    && broadParsed.optJSONObject(0).optBoolean("isTopResult", false)) {
+                JSONArray topOnly = new JSONArray();
+                topOnly.put(broadParsed.optJSONObject(0));
+                mergeOrder.add(topOnly);
+            }
+            mergeOrder.add(songParsed);
+            mergeOrder.add(broadParsed);
         }
-        return merged;
+
+        JSONArray mergedTracks = mergeUniqueTrackArrays(mergeOrder, Math.max(targetTracks, 24));
+        SearchSummaryResult fullResult = new SearchSummaryResult(
+                mergedTracks,
+                playlists,
+                correctedQuery,
+                lyricMatched
+        );
+        putSearchCache(cacheKey, fullResult);
+        return sliceSearchSummary(fullResult, targetTracks, targetPlaylists);
     }
 
     public JSONArray searchPlaylists(String query, int limit) throws IOException, JSONException {
         String clean = query == null ? "" : query.trim();
         if (clean.isEmpty()) return new JSONArray();
-        ensureVisitorData();
+        warmupVisitorDataAsync();
 
         int targetLimit = Math.max(1, Math.min(limit, 30));
+        CachedSearchSummary cachedSummary = searchCache.get(buildSearchCacheKey(clean));
+        if (cachedSummary != null
+                && cachedSummary.expiresAtMs > System.currentTimeMillis()
+                && cachedSummary.result.playlists.length() >= Math.min(4, targetLimit)) {
+            return sliceJsonArray(cachedSummary.result.playlists, targetLimit);
+        }
+
         JSONObject playlistBody = new JSONObject()
                 .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
                 .put("query", clean)
@@ -186,19 +388,23 @@ public final class InnertubeMusicClient {
                 ? InnertubeJsonParser.parseSearchPlaylists(playlistRes, targetLimit)
                 : new JSONArray();
 
-        if (filtered.length() >= targetLimit) return filtered;
-
-        JSONObject broadBody = new JSONObject()
-                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
-                .put("query", clean);
-        JSONObject broadRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, broadBody);
-        JSONArray broad = broadRes != null
-                ? InnertubeJsonParser.parseSearchPlaylists(broadRes, targetLimit)
-                : new JSONArray();
+        if (filtered.length() >= Math.min(4, targetLimit)) return filtered;
 
         JSONArray merged = new JSONArray();
         Set<String> seenIds = new HashSet<>();
-        for (JSONArray list : new JSONArray[] { filtered, broad }) {
+        JSONArray fallbackBroad = cachedSummary != null
+                ? cachedSummary.result.playlists
+                : new JSONArray();
+        if (fallbackBroad.length() == 0) {
+            JSONObject broadBody = new JSONObject()
+                    .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                    .put("query", clean);
+            JSONObject broadRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, broadBody);
+            if (broadRes != null) {
+                fallbackBroad = InnertubeJsonParser.parseSearchPlaylists(broadRes, targetLimit);
+            }
+        }
+        for (JSONArray list : new JSONArray[] { filtered, fallbackBroad }) {
             for (int i = 0; i < list.length() && merged.length() < targetLimit; i++) {
                 JSONObject item = list.optJSONObject(i);
                 if (item == null) continue;
@@ -214,13 +420,27 @@ public final class InnertubeMusicClient {
     public JSONArray fetchSearchSuggestions(String query) throws IOException, JSONException {
         String clean = query == null ? "" : query.trim();
         if (clean.isEmpty()) return new JSONArray();
-        ensureVisitorData();
+        warmupVisitorDataAsync();
+
+        String cacheKey = buildSearchCacheKey(clean);
+        CachedSuggestions cached = suggestionsCache.get(cacheKey);
+        long now = System.currentTimeMillis();
+        if (cached != null && cached.expiresAtMs > now) {
+            return cached.suggestions;
+        }
 
         JSONObject body = new JSONObject()
                 .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
                 .put("input", clean);
         JSONObject res = safePostInnertube("music/get_search_suggestions", YouTubeClientConfig.WEB_REMIX, body);
-        return InnertubeJsonParser.parseSearchSuggestions(res);
+        JSONArray parsed = InnertubeJsonParser.parseSearchSuggestions(res);
+        if (parsed.length() > 0) {
+            if (suggestionsCache.size() >= MAX_SEARCH_CACHE_ENTRIES) {
+                suggestionsCache.clear();
+            }
+            suggestionsCache.put(cacheKey, new CachedSuggestions(parsed, now + SUGGESTIONS_CACHE_TTL_MS));
+        }
+        return parsed;
     }
 
     public JSONObject fetchArtistProfileDetails(String artistName) throws IOException, JSONException {
@@ -643,6 +863,137 @@ public final class InnertubeMusicClient {
             throw new IOException("YouTube temporarily rate-limited stream clients from this network — please retry in a moment.");
         }
         throw new IOException("No playable audio stream found for " + videoId);
+    }
+
+    private void warmupVisitorDataAsync() {
+        if (cachedVisitorData != null && !cachedVisitorData.isEmpty()) return;
+        if (!visitorWarmupRunning.compareAndSet(false, true)) return;
+        searchExecutor.execute(() -> {
+            try {
+                ensureVisitorData();
+            } finally {
+                visitorWarmupRunning.set(false);
+            }
+        });
+    }
+
+    private String buildSearchCacheKey(String cleanQuery) {
+        return currentCountryCacheTag() + "::" + cleanQuery.toLowerCase(Locale.US);
+    }
+
+    private void putSearchCache(String cacheKey, SearchSummaryResult result) {
+        if (result == null || (result.tracks.length() == 0 && result.playlists.length() == 0)) return;
+        if (searchCache.size() >= MAX_SEARCH_CACHE_ENTRIES) {
+            long now = System.currentTimeMillis();
+            searchCache.entrySet().removeIf(e -> e.getValue().expiresAtMs <= now);
+            if (searchCache.size() >= MAX_SEARCH_CACHE_ENTRIES) {
+                searchCache.clear();
+            }
+        }
+        searchCache.put(cacheKey, new CachedSearchSummary(result, System.currentTimeMillis() + SEARCH_CACHE_TTL_MS));
+    }
+
+    private static SearchSummaryResult sliceSearchSummary(SearchSummaryResult full, int trackLimit, int playlistLimit) {
+        return new SearchSummaryResult(
+                sliceJsonArray(full.tracks, trackLimit),
+                sliceJsonArray(full.playlists, playlistLimit),
+                full.correctedQuery,
+                full.lyricMatched
+        );
+    }
+
+    private static JSONArray sliceJsonArray(JSONArray src, int limit) {
+        if (src == null || src.length() <= limit) return src != null ? src : new JSONArray();
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < limit && i < src.length(); i++) {
+            JSONObject obj = src.optJSONObject(i);
+            if (obj != null) out.put(obj);
+        }
+        return out;
+    }
+
+    private static JSONArray mergeUniqueTrackArrays(List<JSONArray> sources, int limit) {
+        JSONArray merged = new JSONArray();
+        Set<String> seenIds = new HashSet<>();
+        for (JSONArray list : sources) {
+            if (list == null) continue;
+            for (int i = 0; i < list.length() && merged.length() < limit; i++) {
+                JSONObject item = list.optJSONObject(i);
+                if (item == null) continue;
+                String vid = item.optString("youtubeVideoId", "");
+                if (!vid.isEmpty() && seenIds.add(vid)) {
+                    merged.put(item);
+                }
+            }
+        }
+        return merged;
+    }
+
+    private static boolean isPotentialLyricQuery(String query) {
+        String norm = query.toLowerCase(Locale.US)
+                .replaceAll("[^\\p{L}\\p{N}\\s]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (norm.isEmpty()) return false;
+        if (norm.contains(" lyrics")) return true;
+        String[] parts = norm.split(" ");
+        return parts.length >= 3 && query.length() >= 12;
+    }
+
+    private static boolean hasDirectTitleOrArtistMatch(String query, JSONArray tracks, int inspectCount) {
+        if (tracks == null || tracks.length() == 0) return false;
+        String nq = query.toLowerCase(Locale.US)
+                .replaceAll("[^\\p{L}\\p{N}\\s]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (nq.isEmpty()) return false;
+        String[] qTokens = nq.split(" ");
+        int maxCheck = Math.min(tracks.length(), Math.max(1, inspectCount));
+        for (int i = 0; i < maxCheck; i++) {
+            JSONObject item = tracks.optJSONObject(i);
+            if (item == null) continue;
+            String title = item.optString("title", "")
+                    .toLowerCase(Locale.US)
+                    .replaceAll("[^\\p{L}\\p{N}\\s]+", " ")
+                    .replaceAll("\\s+", " ")
+                    .trim();
+            String artist = item.optString("artist", "")
+                    .toLowerCase(Locale.US)
+                    .replaceAll("[^\\p{L}\\p{N}\\s]+", " ")
+                    .replaceAll("\\s+", " ")
+                    .trim();
+            if (title.equals(nq) || artist.equals(nq)) return true;
+            if (nq.length() >= 4 && (title.contains(nq) || artist.contains(nq))) return true;
+            String combined = title + " " + artist;
+            if (qTokens.length >= 2) {
+                int hits = 0;
+                for (String tok : qTokens) {
+                    if (tok.length() >= 2 && combined.contains(tok)) {
+                        hits++;
+                    }
+                }
+                if (hits == qTokens.length) return true;
+            }
+        }
+        return false;
+    }
+
+    private List<String> fetchLrclibMatchQueries(String lyricQuery) {
+        try {
+            String encoded = URLEncoder.encode(lyricQuery, StandardCharsets.UTF_8.name());
+            Request req = new Request.Builder()
+                    .url("https://lrclib.net/api/search?q=" + encoded)
+                    .header("User-Agent", "RiVibe/1.0")
+                    .header("Accept", "application/json")
+                    .get()
+                    .build();
+            try (Response res = lyricSearchClient.newCall(req).execute()) {
+                if (res.isSuccessful() && res.body() != null) {
+                    return InnertubeJsonParser.parseLrclibMatchQueries(res.body().string(), lyricQuery);
+                }
+            }
+        } catch (Exception ignored) {}
+        return Collections.emptyList();
     }
 
     private void ensureVisitorData() {

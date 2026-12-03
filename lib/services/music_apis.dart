@@ -54,7 +54,16 @@ class MusicApiService {
 
   bool get isNativeAvailable => _bridge.isNativeAvailable;
   final Map<String, ({DateTime expiresAt, dynamic data})> _cache = {};
+  final Map<String, ({DateTime expiresAt, NativeSearchSummary summary})> _summaryMetaCache = {};
   final Map<String, String> _artistImageCache = {};
+
+  String? peekCorrectedSearchQuery(String query) {
+    final key = query.trim().toLowerCase();
+    final hit = _summaryMetaCache[key];
+    if (hit == null || !hit.expiresAt.isAfter(DateTime.now())) return null;
+    final cq = hit.summary.correctedQuery.trim();
+    return cq.isEmpty ? null : cq;
+  }
 
   Future<dynamic> _fetchJson(String url, {Duration timeout = const Duration(seconds: 6)}) async {
     final now = DateTime.now();
@@ -104,9 +113,29 @@ class MusicApiService {
 
   static String _cleanSearchWords(String s) => s
       .toLowerCase()
-      .replaceAll(RegExp(r'[^a-z0-9\s]+'), ' ')
+      .replaceAll(RegExp(r'[^\p{L}\p{N}\s]+', unicode: true), ' ')
       .replaceAll(RegExp(r'\s+'), ' ')
       .trim();
+
+  static bool isSemanticOrLyricQuery(String query, List<Track> tracks) {
+    final nq = _cleanSearchWords(query);
+    if (nq.isEmpty) return false;
+    if (nq.contains(' lyrics')) return true;
+    final tokens = nq.split(' ').where((w) => w.length >= 2).toList(growable: false);
+    if (tokens.length < 3 || nq.length < 12 || tracks.isEmpty) return false;
+    final inspectLimit = math.min(tracks.length, 4);
+    for (var i = 0; i < inspectLimit; i++) {
+      final t = tracks[i];
+      final nt = _cleanSearchWords(t.title);
+      final na = _cleanSearchWords(t.artist);
+      if (nt == nq || na == nq || nt.contains(nq) || na.contains(nq)) {
+        return false;
+      }
+      final combined = '$nt $na';
+      if (tokens.every(combined.contains)) return false;
+    }
+    return true;
+  }
 
   static List<Track> rankSearchTracks(
     String query,
@@ -123,6 +152,7 @@ class MusicApiService {
         .map((m) => m.group(0)!.toLowerCase())
         .toSet();
     final wantsDerivative = requestedDerivatives.isNotEmpty;
+    final isSemantic = !wantsDerivative && isSemanticOrLyricQuery(query, tracks);
 
     int scoreFor(Track track, int idx) {
       final nt = _cleanSearchWords(track.title);
@@ -132,29 +162,33 @@ class MusicApiService {
           .where((a) => a.isNotEmpty)
           .toList(growable: false);
 
-      final popWeight = sortByPopularity ? 2.4 : 0.75;
+      final popWeight = isSemantic ? 0.45 : (sortByPopularity ? 1.55 : 0.75);
       var score = ((track.popularity ?? 50) * popWeight).round();
-      score += math.max(0, 28 - idx * 2);
+      score += isSemantic
+          ? math.max(0, 260 - idx * 18)
+          : math.max(0, 80 - idx * 4);
 
-      if (nt == nq) {
-        score += sortByPopularity ? 90 : 150;
-      } else if (nt.startsWith('$nq ')) {
-        score += sortByPopularity ? 55 : 100;
-      } else if (nt.contains(nq)) {
-        score += sortByPopularity ? 30 : 45;
-      }
+      if (!isSemantic) {
+        if (nt == nq) {
+          score += sortByPopularity ? 115 : 150;
+        } else if (nt.startsWith('$nq ')) {
+          score += sortByPopularity ? 65 : 100;
+        } else if (nt.contains(nq)) {
+          score += sortByPopularity ? 35 : 45;
+        }
 
-      if (artistParts.any((a) => a == nq)) {
-        score += sortByPopularity ? 80 : 130;
-      } else if (artistParts.any((a) => a.startsWith(nq))) {
-        score += sortByPopularity ? 45 : 75;
-      } else if (na.contains(nq)) {
-        score += 25;
-      }
+        if (artistParts.any((a) => a == nq)) {
+          score += sortByPopularity ? 95 : 130;
+        } else if (artistParts.any((a) => a.startsWith(nq))) {
+          score += sortByPopularity ? 55 : 75;
+        } else if (na.contains(nq)) {
+          score += 25;
+        }
 
-      for (final token in qTokens) {
-        if (nt.contains(token) || na.contains(token)) {
-          score += 12;
+        for (final token in qTokens) {
+          if (nt.contains(token) || na.contains(token)) {
+            score += 12;
+          }
         }
       }
 
@@ -169,7 +203,7 @@ class MusicApiService {
 
       final combinedRaw = '${track.title} ${track.artist}';
       if (!wantsDerivative && _derivativeTrackRe.hasMatch(combinedRaw)) {
-        score -= 115;
+        score -= 130;
       } else if (wantsDerivative) {
         final combinedClean = '$nt $na';
         final matchesAllRequested = requestedDerivatives.every(combinedClean.contains);
@@ -291,6 +325,7 @@ class MusicApiService {
     if (nq.isEmpty) return const [];
     final qTokens = nq.split(' ').where((w) => w.length >= 2).toList(growable: false);
     final wantsDerivative = _derivativeTrackRe.hasMatch(nq);
+    final isSemantic = !wantsDerivative && isSemanticOrLyricQuery(trimmed, tracks);
 
     int trackScoreFor(Track track, int idx) {
       final nt = _cleanSearchWords(track.title);
@@ -301,30 +336,34 @@ class MusicApiService {
           .toList(growable: false);
       final titleWords = nt.split(' ').where((w) => w.isNotEmpty).toList(growable: false);
 
-      var score = ((track.popularity ?? 55) * 2.5).round();
-      score += math.max(0, 24 - idx * 2);
+      var score = ((track.popularity ?? 55) * (isSemantic ? 0.45 : 2.35)).round();
+      score += isSemantic
+          ? math.max(0, 260 - idx * 18)
+          : math.max(0, 32 - idx * 3);
 
-      if (nt == nq) {
-        score += 170;
-      } else if (nt.startsWith('$nq ') || nt.startsWith(nq)) {
-        score += 115;
-      } else if (titleWords.any((w) => w.startsWith(nq))) {
-        score += 75;
-      } else if (nt.contains(nq)) {
-        score += 45;
-      }
+      if (!isSemantic) {
+        if (nt == nq) {
+          score += 170;
+        } else if (nt.startsWith('$nq ') || nt.startsWith(nq)) {
+          score += 115;
+        } else if (titleWords.any((w) => w.startsWith(nq))) {
+          score += 75;
+        } else if (nt.contains(nq)) {
+          score += 45;
+        }
 
-      if (artistParts.any((a) => a == nq)) {
-        score += 120;
-      } else if (artistParts.any((a) => a.startsWith(nq))) {
-        score += 85;
-      } else if (na.contains(nq)) {
-        score += 35;
-      }
+        if (artistParts.any((a) => a == nq)) {
+          score += 120;
+        } else if (artistParts.any((a) => a.startsWith(nq))) {
+          score += 85;
+        } else if (na.contains(nq)) {
+          score += 35;
+        }
 
-      for (final token in qTokens) {
-        if (nt.contains(token) || na.contains(token)) {
-          score += 14;
+        for (final token in qTokens) {
+          if (nt.contains(token) || na.contains(token)) {
+            score += 14;
+          }
         }
       }
 
@@ -345,6 +384,11 @@ class MusicApiService {
           score: trackScoreFor(rankedTracks[i], i),
         ),
     ];
+
+    if (isSemantic) {
+      items.sort((a, b) => b.score.compareTo(a.score));
+      return items;
+    }
 
     final artists = rankArtistsByPopularity(
       query: trimmed,
@@ -490,9 +534,29 @@ class MusicApiService {
     final trimmed = query.trim();
     if (trimmed.isEmpty || !_bridge.isNativeAvailable) return const [];
 
-    final nativeTracks = await _bridge.searchCatalog(trimmed, limit: 18);
-    if (nativeTracks.isNotEmpty) {
-      return rankSearchTracks(trimmed, nativeTracks, sortByPopularity: true);
+    final key = trimmed.toLowerCase();
+    final now = DateTime.now();
+    final cached = _summaryMetaCache[key];
+    NativeSearchSummary summary;
+    if (cached != null && cached.expiresAt.isAfter(now) && cached.summary.tracks.isNotEmpty) {
+      summary = cached.summary;
+    } else {
+      summary = await _bridge.searchCatalogSummary(trimmed, limit: 18);
+      if (summary.tracks.isNotEmpty || summary.playlists.isNotEmpty || summary.correctedQuery.isNotEmpty) {
+        if (_summaryMetaCache.length >= 40) {
+          _summaryMetaCache.removeWhere((_, e) => !e.expiresAt.isAfter(now));
+          while (_summaryMetaCache.length >= 40) {
+            _summaryMetaCache.remove(_summaryMetaCache.keys.first);
+          }
+        }
+        _summaryMetaCache[key] = (
+          expiresAt: now.add(const Duration(minutes: 2)),
+          summary: summary,
+        );
+      }
+    }
+    if (summary.tracks.isNotEmpty) {
+      return rankSearchTracks(trimmed, summary.tracks, sortByPopularity: true);
     }
     return const [];
   }
@@ -1243,6 +1307,13 @@ class MusicApiService {
   Future<List<RemotePlaylistSummary>> searchPlaylists(String query, {int limit = 14}) async {
     final clean = query.trim();
     if (clean.isEmpty) return const [];
+    final hit = _summaryMetaCache[clean.toLowerCase()];
+    if (hit != null && hit.expiresAt.isAfter(DateTime.now())) {
+      final summaryPls = hit.summary.playlists.where(isPlaylistSummary).toList(growable: false);
+      if (summaryPls.length >= math.min(4, limit)) {
+        return summaryPls.take(limit).toList(growable: false);
+      }
+    }
     final raw = await _bridge.searchPlaylists(clean, limit: limit);
     return raw.where(isPlaylistSummary).toList(growable: false);
   }

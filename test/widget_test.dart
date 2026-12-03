@@ -56,6 +56,10 @@ class _WidgetFakeBridge implements NativeAudioBridge {
   Future<List<Track>> searchCatalog(String query, {int limit = 14}) async => const [];
 
   @override
+  Future<NativeSearchSummary> searchCatalogSummary(String query, {int limit = 18}) async =>
+      NativeSearchSummary(tracks: await searchCatalog(query, limit: limit));
+
+  @override
   Future<List<RemotePlaylistSummary>> searchPlaylists(String query, {int limit = 14}) async =>
       mockSearchPlaylists;
 

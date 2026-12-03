@@ -127,9 +127,182 @@ public final class InnertubeJsonParser {
 
     public static JSONArray parseSearchSongs(JSONObject root, int limit) {
         JSONArray results = new JSONArray();
+        if (root == null) return results;
+        int targetLimit = Math.max(1, limit);
         Set<String> seenVideoIds = new HashSet<>();
-        collectRenderersRecursive(root, results, seenVideoIds, limit);
+
+        // Prefer YT Music's Top Result card + Songs + Videos shelves in order
+        // before walking remaining shelves (avoids buried album/playlist clutter).
+        JSONArray tabs = optArray(root, "contents", "tabbedSearchResultsRenderer", "tabs");
+        if (tabs != null) {
+            List<JSONObject> videoShelves = new ArrayList<>();
+            for (int t = 0; t < tabs.length() && results.length() < targetLimit; t++) {
+                JSONArray sections = optArray(
+                        tabs.optJSONObject(t),
+                        "tabRenderer",
+                        "content",
+                        "sectionListRenderer",
+                        "contents"
+                );
+                if (sections == null) continue;
+                for (int s = 0; s < sections.length() && results.length() < targetLimit; s++) {
+                    JSONObject sec = sections.optJSONObject(s);
+                    if (sec == null) continue;
+                    JSONObject cardShelf = sec.optJSONObject("musicCardShelfRenderer");
+                    if (cardShelf != null) {
+                        JSONObject topTrack = parseMusicCardShelfSong(cardShelf);
+                        if (topTrack != null) {
+                            String vid = topTrack.optString("youtubeVideoId", "");
+                            if (!vid.isEmpty() && seenVideoIds.add(vid)) {
+                                try {
+                                    topTrack.put("isTopResult", true);
+                                } catch (JSONException ignored) {}
+                                results.put(topTrack);
+                            }
+                        }
+                        JSONArray cardContents = cardShelf.optJSONArray("contents");
+                        if (cardContents != null) {
+                            collectRenderersRecursive(cardContents, results, seenVideoIds, targetLimit);
+                        }
+                        continue;
+                    }
+                    JSONObject shelf = sec.optJSONObject("musicShelfRenderer");
+                    if (shelf != null) {
+                        String shelfTitle = joinRunsText(optArray(shelf, "title", "runs"))
+                                .toLowerCase(Locale.US);
+                        if (shelfTitle.contains("video")) {
+                            videoShelves.add(shelf);
+                            continue;
+                        }
+                        if (shelfTitle.contains("playlist")
+                                || shelfTitle.contains("album")
+                                || shelfTitle.contains("artist")
+                                || shelfTitle.contains("podcast")
+                                || shelfTitle.contains("episode")
+                                || shelfTitle.contains("profile")) {
+                            continue;
+                        }
+                        collectRenderersRecursive(shelf, results, seenVideoIds, targetLimit);
+                    }
+                }
+            }
+            for (JSONObject vs : videoShelves) {
+                if (results.length() >= targetLimit) break;
+                collectRenderersRecursive(vs, results, seenVideoIds, targetLimit);
+            }
+        }
+
+        if (results.length() < targetLimit) {
+            collectRenderersRecursive(root, results, seenVideoIds, targetLimit);
+        }
         return results;
+    }
+
+    public static String extractCorrectedQuery(JSONObject root) {
+        return extractCorrectedQueryRecursive(root);
+    }
+
+    private static String extractCorrectedQueryRecursive(Object node) {
+        if (node == null) return "";
+        if (node instanceof JSONObject obj) {
+            JSONObject showing = obj.optJSONObject("showingResultsForRenderer");
+            if (showing != null) {
+                String q = joinRunsText(optArray(showing, "correctedQuery", "runs"));
+                if (!q.isEmpty()) return q;
+            }
+            JSONObject didYouMean = obj.optJSONObject("didYouMeanRenderer");
+            if (didYouMean != null) {
+                String q = joinRunsText(optArray(didYouMean, "didYouMean", "runs"));
+                if (!q.isEmpty()) return q;
+            }
+            JSONArray names = obj.names();
+            if (names != null) {
+                for (int i = 0; i < names.length(); i++) {
+                    String found = extractCorrectedQueryRecursive(obj.opt(names.optString(i)));
+                    if (!found.isEmpty()) return found;
+                }
+            }
+        } else if (node instanceof JSONArray arr) {
+            for (int i = 0; i < arr.length(); i++) {
+                String found = extractCorrectedQueryRecursive(arr.opt(i));
+                if (!found.isEmpty()) return found;
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Parses LRCLIB `/api/search` results and returns up to 2 `"trackName artistName"` queries
+     * whose lyric text/metadata best matches the user's lyric search string.
+     */
+    public static List<String> parseLrclibMatchQueries(String jsonArrayText, String lyricQuery) {
+        List<String> out = new ArrayList<>();
+        if (jsonArrayText == null || jsonArrayText.trim().isEmpty()) return out;
+        try {
+            JSONArray arr = new JSONArray(jsonArrayText);
+            if (arr.length() == 0) return out;
+
+            String normQuery = lyricQuery == null
+                    ? ""
+                    : lyricQuery.toLowerCase(Locale.US).replaceAll("[^\\p{L}\\p{N}\\s]+", " ").replaceAll("\\s+", " ").trim();
+            List<String> qTokens = new ArrayList<>();
+            if (!normQuery.isEmpty()) {
+                for (String tok : normQuery.split(" ")) {
+                    if (tok.length() >= 2) qTokens.add(tok);
+                }
+            }
+
+            final class ScoredQuery {
+                final String query;
+                final int score;
+                ScoredQuery(String q, int s) { query = q; score = s; }
+            }
+            List<ScoredQuery> candidates = new ArrayList<>();
+            Set<String> seenPairs = new HashSet<>();
+
+            for (int i = 0; i < Math.min(arr.length(), 20); i++) {
+                JSONObject row = arr.optJSONObject(i);
+                if (row == null || row.optBoolean("instrumental", false)) continue;
+                String trackName = row.optString("trackName", "").trim();
+                String artistName = row.optString("artistName", "").trim();
+                if (trackName.isEmpty() || artistName.isEmpty()) continue;
+
+                String pairKey = (trackName + "::" + artistName).toLowerCase(Locale.US);
+                if (!seenPairs.add(pairKey)) continue;
+
+                String plain = row.optString("plainLyrics", "");
+                String synced = row.optString("syncedLyrics", "");
+                String lyricBlob = (plain + "\n" + synced + "\n" + trackName + " " + artistName)
+                        .toLowerCase(Locale.US)
+                        .replaceAll("\\[\\d+:\\d+(?:\\.\\d+)?\\]", " ")
+                        .replaceAll("[^\\p{L}\\p{N}\\s]+", " ")
+                        .replaceAll("\\s+", " ")
+                        .trim();
+
+                int score = Math.max(0, 20 - i);
+                if (!normQuery.isEmpty() && lyricBlob.contains(normQuery)) {
+                    score += 120;
+                }
+                if (!qTokens.isEmpty()) {
+                    int matchedTokens = 0;
+                    for (String tok : qTokens) {
+                        if (lyricBlob.contains(tok)) matchedTokens++;
+                    }
+                    score += matchedTokens * 18;
+                    if (matchedTokens == qTokens.size()) score += 45;
+                }
+                if (!plain.isEmpty() || !synced.isEmpty()) {
+                    score += 10;
+                }
+                candidates.add(new ScoredQuery(trackName + " " + artistName, score));
+            }
+
+            Collections.sort(candidates, (a, b) -> Integer.compare(b.score, a.score));
+            for (int i = 0; i < Math.min(2, candidates.size()); i++) {
+                out.add(candidates.get(i).query);
+            }
+        } catch (JSONException ignored) {}
+        return out;
     }
 
     public static NextPageResult parseNextPage(JSONObject root, WatchEndpointSpec requestEndpoint) {
@@ -635,6 +808,46 @@ public final class InnertubeJsonParser {
 
     private static JSONObject parseMusicCardShelfSong(JSONObject renderer) {
         String videoId = optString(renderer, "onTap", "watchEndpoint", "videoId").trim();
+        if (videoId.isEmpty()) {
+            videoId = optString(
+                    renderer,
+                    "thumbnailOverlay",
+                    "musicItemThumbnailOverlayRenderer",
+                    "content",
+                    "musicPlayButtonRenderer",
+                    "playNavigationEndpoint",
+                    "watchEndpoint",
+                    "videoId"
+            ).trim();
+        }
+        if (videoId.isEmpty()) {
+            JSONArray titleRuns = optArray(renderer, "title", "runs");
+            if (titleRuns != null) {
+                for (int i = 0; i < titleRuns.length(); i++) {
+                    String cand = optString(titleRuns.optJSONObject(i), "navigationEndpoint", "watchEndpoint", "videoId").trim();
+                    if (!cand.isEmpty()) {
+                        videoId = cand;
+                        break;
+                    }
+                }
+            }
+        }
+        if (videoId.isEmpty()) {
+            JSONArray buttons = renderer.optJSONArray("buttons");
+            if (buttons != null) {
+                for (int i = 0; i < buttons.length(); i++) {
+                    JSONObject btn = buttons.optJSONObject(i);
+                    String cand = optString(btn, "buttonRenderer", "command", "watchEndpoint", "videoId").trim();
+                    if (cand.isEmpty()) {
+                        cand = optString(btn, "buttonRenderer", "navigationEndpoint", "watchEndpoint", "videoId").trim();
+                    }
+                    if (!cand.isEmpty()) {
+                        videoId = cand;
+                        break;
+                    }
+                }
+            }
+        }
         if (videoId.isEmpty()) return null;
 
         JSONArray titleRuns = optArray(renderer, "title", "runs");
@@ -642,6 +855,7 @@ public final class InnertubeJsonParser {
         if (title.isEmpty()) return null;
 
         JSONArray subtitleRuns = optArray(renderer, "subtitle", "runs");
+        if (isNonTrackListMetadata(subtitleRuns)) return null;
         ParsedMetadata meta = parseRunsMetadata(subtitleRuns);
         String thumb = extractLastThumbnail(
                 optArray(renderer, "thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails")

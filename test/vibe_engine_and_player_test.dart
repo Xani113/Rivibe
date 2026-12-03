@@ -61,6 +61,10 @@ class _UnitFakeBridge implements NativeAudioBridge {
   Future<List<Track>> searchCatalog(String query, {int limit = 14}) async => const [];
 
   @override
+  Future<NativeSearchSummary> searchCatalogSummary(String query, {int limit = 18}) async =>
+      NativeSearchSummary(tracks: await searchCatalog(query, limit: limit));
+
+  @override
   Future<List<RemotePlaylistSummary>> searchPlaylists(String query, {int limit = 14}) async =>
       mockSearchPlaylists;
 
@@ -3375,6 +3379,74 @@ void main() {
       );
       expect(st.queue.map((t) => t.id).toList(), qBridge.nativeQueue.map((t) => t.id).toList());
     });
+
+    test('Lyric search preserves semantic #1 match and reuses summary playlists without extra lookup',
+        () async {
+      final sBridge = _SummaryMockBridge();
+      addTearDown(sBridge.controller.close);
+
+      const lyricMatch = Track(
+        id: 'yt-perfect',
+        title: 'Perfect',
+        artist: 'Ed Sheeran',
+        album: 'Divide',
+        artworkUrl: '',
+        youtubeVideoId: '2Vv-BfVoq4g',
+        streamType: StreamType.youtube,
+        durationSec: 263,
+        genres: ['Pop'],
+        moods: [],
+        source: MusicProviderId.youtube,
+        popularity: 78,
+      );
+      const literalOverlap = Track(
+        id: 'yt-overlap',
+        title: 'Love For Me',
+        artist: 'Viral Artist',
+        album: 'Singles',
+        artworkUrl: '',
+        youtubeVideoId: 'ovl-1',
+        streamType: StreamType.youtube,
+        durationSec: 190,
+        genres: ['Pop'],
+        moods: [],
+        source: MusicProviderId.youtube,
+        popularity: 95,
+      );
+
+      sBridge.mockSummary = NativeSearchSummary(
+        tracks: const [lyricMatch, literalOverlap],
+        playlists: [
+          for (var i = 1; i <= 4; i++)
+            RemotePlaylistSummary(
+              id: 'pl-$i',
+              title: 'Romantic Mix $i',
+              subtitle: 'Playlist • YouTube Music',
+              browseId: 'VLPL$i',
+            ),
+        ],
+        correctedQuery: 'i found a love for me',
+        lyricMatched: true,
+      );
+
+      final api = MusicApiService(sBridge);
+      final ranked = await api.searchAllMusic('i found a love for me darling just dive right in');
+      expect(ranked.first.id, 'yt-perfect');
+      expect(api.peekCorrectedSearchQuery('i found a love for me darling just dive right in'),
+          'i found a love for me');
+
+      final unified = MusicApiService.buildUnifiedSearchResults(
+        query: 'i found a love for me darling just dive right in',
+        tracks: ranked,
+      );
+      expect(unified.first, isA<UnifiedTrackSearchItem>());
+      expect((unified.first as UnifiedTrackSearchItem).track.id, 'yt-perfect');
+
+      // Because searchCatalogSummary already supplied >=4 playlists, searchPlaylists avoids extra bridge call
+      final pls = await api.searchPlaylists('i found a love for me darling just dive right in');
+      expect(pls.length, 4);
+      expect(sBridge.searchPlaylistsCalls, 0);
+    });
   });
 }
 
@@ -3667,6 +3739,24 @@ class _PerQueryFakeApi extends _UnitFakeApi {
   Future<List<Track>> searchAllMusic(String query) async {
     final norm = normalizeText(query).replaceAll(RegExp(r'[^a-z0-9\s]+'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
     return byQuery[norm] ?? const [];
+  }
+}
+
+class _SummaryMockBridge extends _UnitFakeBridge {
+  NativeSearchSummary mockSummary = const NativeSearchSummary();
+  int searchPlaylistsCalls = 0;
+
+  @override
+  bool get isNativeAvailable => true;
+
+  @override
+  Future<NativeSearchSummary> searchCatalogSummary(String query, {int limit = 18}) async =>
+      mockSummary;
+
+  @override
+  Future<List<RemotePlaylistSummary>> searchPlaylists(String query, {int limit = 14}) async {
+    searchPlaylistsCalls++;
+    return const [];
   }
 }
 

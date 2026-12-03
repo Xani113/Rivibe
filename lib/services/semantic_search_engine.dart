@@ -193,7 +193,7 @@ class SemanticSearchEngine {
   static List<String> tokenize(String raw) {
     final cleaned = raw
         .toLowerCase()
-        .replaceAll(RegExp(r'[^a-z0-9-\s]+'), ' ')
+        .replaceAll(RegExp(r'[^\p{L}\p{N}\s\-]+', unicode: true), ' ')
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
     if (cleaned.isEmpty) return const [];

@@ -476,4 +476,41 @@ public class InnertubeJsonParserTest {
         assertEquals("After Hours", songs.getJSONObject(0).getString("album"));
         assertEquals(200, songs.getJSONObject(0).getInt("durationSec"));
     }
+
+    @Test
+    public void parseSearchSongs_ordersTopResultSongsVideos_extractsCorrectedQueryAndLrclibMatches() throws Exception {
+        String searchJson = "{"
+                + "\"contents\":{\"tabbedSearchResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{\"content\":{\"sectionListRenderer\":{\"contents\":["
+                + "{\"itemSectionRenderer\":{\"contents\":[{\"showingResultsForRenderer\":{\"correctedQuery\":{\"runs\":[{\"text\":\"blinding lights\"}]}}}]}},"
+                + "{\"musicShelfRenderer\":{\"title\":{\"runs\":[{\"text\":\"Community playlists\"}]},\"contents\":[{\"musicResponsiveListItemRenderer\":{\"navigationEndpoint\":{\"browseEndpoint\":{\"browseId\":\"VLPL_1\"}},\"flexColumns\":[{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Hits\"}]},\"isTop\":false}}]}}]}},"
+                + "{\"musicShelfRenderer\":{\"title\":{\"runs\":[{\"text\":\"Videos\"}]},\"contents\":[{\"musicResponsiveListItemRenderer\":{\"playlistItemData\":{\"videoId\":\"vidVideo1\"},\"flexColumns\":[{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Blinding Lights Live\"}]}}},{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"The Weeknd\"}]}}}]}}]}},"
+                + "{\"musicCardShelfRenderer\":{"
+                + "\"title\":{\"runs\":[{\"text\":\"Perfect\"}]},"
+                + "\"subtitle\":{\"runs\":[{\"text\":\"Song\"},{\"text\":\" • \"},{\"text\":\"Ed Sheeran\"},{\"text\":\" • \"},{\"text\":\"Divide\"},{\"text\":\" • \"},{\"text\":\"4:23\"}]},"
+                + "\"buttons\":[{\"buttonRenderer\":{\"command\":{\"watchEndpoint\":{\"videoId\":\"vidPerfect\"}}}}]"
+                + "}},"
+                + "{\"musicShelfRenderer\":{\"title\":{\"runs\":[{\"text\":\"Songs\"}]},\"contents\":[{\"musicResponsiveListItemRenderer\":{\"playlistItemData\":{\"videoId\":\"vidSong1\"},\"flexColumns\":[{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Thinking Out Loud\"}]}}},{\"musicResponsiveListItemFlexColumnRenderer\":{\"text\":{\"runs\":[{\"text\":\"Ed Sheeran\"}]}}}]}}]}}"
+                + "]}}}}]}}}";
+
+        JSONObject root = new JSONObject(searchJson);
+        assertEquals("blinding lights", InnertubeJsonParser.extractCorrectedQuery(root));
+
+        JSONArray songs = InnertubeJsonParser.parseSearchSongs(root, 10);
+        assertEquals(3, songs.length());
+        assertEquals("vidPerfect", songs.getJSONObject(0).getString("youtubeVideoId"));
+        assertTrue(songs.getJSONObject(0).optBoolean("isTopResult", false));
+        assertEquals("vidSong1", songs.getJSONObject(1).getString("youtubeVideoId"));
+        assertEquals("vidVideo1", songs.getJSONObject(2).getString("youtubeVideoId"));
+
+        String lrclibJson = "["
+                + "{\"id\":1,\"trackName\":\"Other Song\",\"artistName\":\"Random\",\"instrumental\":false,\"plainLyrics\":\"hello world nothing matches\"},"
+                + "{\"id\":2,\"trackName\":\"Perfect\",\"artistName\":\"Ed Sheeran\",\"instrumental\":false,\"plainLyrics\":\"I found a love for me, darling just dive right in\"}"
+                + "]";
+        List<String> queries = InnertubeJsonParser.parseLrclibMatchQueries(
+                lrclibJson,
+                "i found a love for me darling just dive right in"
+        );
+        assertFalse(queries.isEmpty());
+        assertEquals("Perfect Ed Sheeran", queries.get(0));
+    }
 }

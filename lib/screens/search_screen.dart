@@ -478,13 +478,13 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       }
     }
 
+    for (final track in searchResults) {
+      addTrack(track);
+    }
     if (artistProfile != null && artistProfile.topTracks.isNotEmpty) {
       for (final track in artistProfile.topTracks) {
         addTrack(track);
       }
-    }
-    for (final track in searchResults) {
-      addTrack(track);
     }
     if (merged.length <= 1 || query.trim().isEmpty) return merged;
     return MusicApiService.rankSearchTracks(

@@ -355,11 +355,14 @@ public final class RiVibeFlutterAudioBridge
 
         networkExecutor.execute(() -> {
             try {
-                JSONArray tracks = NativeStreamRegistry.getInstance()
+                InnertubeMusicClient.SearchSummaryResult summary = NativeStreamRegistry.getInstance()
                         .getInnertubeClient()
-                        .searchSongs(query, limit);
+                        .searchSummary(query, limit, 14);
                 Map<String, Object> res = new HashMap<>();
-                res.put("tracks", jsonArrayToList(tracks));
+                res.put("tracks", jsonArrayToList(summary.tracks));
+                res.put("playlists", jsonArrayToList(summary.playlists));
+                res.put("correctedQuery", summary.correctedQuery);
+                res.put("lyricMatched", summary.lyricMatched);
                 mainHandler.post(() -> result.success(res));
             } catch (Exception ex) {
                 mainHandler.post(() -> result.error(

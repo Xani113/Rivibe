@@ -65,10 +65,28 @@ final class QueueSnapshotEvent extends NativeAudioEvent {
   final bool autoTransition;
 }
 
+class NativeSearchSummary {
+  const NativeSearchSummary({
+    this.tracks = const [],
+    this.playlists = const [],
+    this.correctedQuery = '',
+    this.lyricMatched = false,
+  });
+
+  final List<Track> tracks;
+  final List<RemotePlaylistSummary> playlists;
+  final String correctedQuery;
+  final bool lyricMatched;
+}
+
 abstract class NativeAudioBridge {
   bool get isNativeAvailable;
   Stream<NativeAudioEvent> get events;
   Future<List<Track>> searchCatalog(String query, {int limit = 14});
+  Future<NativeSearchSummary> searchCatalogSummary(String query, {int limit = 18}) async {
+    final tracks = await searchCatalog(query, limit: limit);
+    return NativeSearchSummary(tracks: tracks);
+  }
   Future<List<RemotePlaylistSummary>> searchPlaylists(String query, {int limit = 14});
   Future<List<Track>> getRecommendations({
     String? videoId,
@@ -330,20 +348,35 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
 
   @override
   Future<List<Track>> searchCatalog(String query, {int limit = 14}) async {
-    if (query.trim().isEmpty) return const [];
+    final summary = await searchCatalogSummary(query, limit: limit);
+    return summary.tracks;
+  }
+
+  @override
+  Future<NativeSearchSummary> searchCatalogSummary(String query, {int limit = 18}) async {
+    if (query.trim().isEmpty) return const NativeSearchSummary();
     try {
       final res = await _channel.invokeMapMethod<dynamic, dynamic>('searchCatalog', {
         'query': query.trim(),
         'limit': limit,
       });
       final rawTracks = res?['tracks'] as List<dynamic>? ?? const [];
-      return rawTracks
+      final tracks = rawTracks
           .whereType<Map<dynamic, dynamic>>()
           .map(normalizeNativeTrackDto)
           .where((t) => (t.youtubeVideoId?.isNotEmpty ?? false) && t.title.isNotEmpty)
           .toList();
+      final playlists = _parseSummaryList(res?['playlists']);
+      final correctedQuery = (res?['correctedQuery'] ?? '').toString().trim();
+      final lyricMatched = res?['lyricMatched'] == true;
+      return NativeSearchSummary(
+        tracks: tracks,
+        playlists: playlists,
+        correctedQuery: correctedQuery,
+        lyricMatched: lyricMatched,
+      );
     } catch (_) {
-      return const [];
+      return const NativeSearchSummary();
     }
   }
 
