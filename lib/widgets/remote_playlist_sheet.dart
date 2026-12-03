@@ -167,11 +167,12 @@ class _RemotePlaylistSheetState extends ConsumerState<RemotePlaylistSheet> {
                   const SizedBox(width: 10),
                   OutlinedButton.icon(
                     onPressed: () {
-                      final shuffled = List<Track>.from(tracks)..shuffle(math.Random());
+                      final picked = tracks[math.Random().nextInt(tracks.length)];
                       playerNotifier.playTrack(
-                        shuffled.first,
-                        contextTracks: shuffled,
+                        picked,
+                        contextTracks: tracks,
                         playlistId: widget.summary.id,
+                        enableShuffle: true,
                       );
                     },
                     icon: const Icon(Icons.shuffle_rounded, size: 16),

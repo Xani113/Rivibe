@@ -90,6 +90,62 @@ class _UnitFakeBridge implements NativeAudioBridge {
   Future<void> setUpcomingQueue(String anchorTrackId, List<Track> tracks) async {}
 
   @override
+  Future<QueueSnapshotEvent?> playQueue({
+    required String mode,
+    required List<Track> tracks,
+    int startIndex = 0,
+    String playlistId = '',
+    bool infiniteRadio = true,
+    bool hideExplicit = false,
+    bool keepCurrentPlayback = false,
+    bool shuffle = false,
+    bool alreadyShuffled = false,
+    bool playWhenReady = true,
+    Set<String> autoplayIds = const {},
+  }) async =>
+      null;
+
+  @override
+  Future<QueueSnapshotEvent?> playQueueIndex(int index) async => null;
+
+  @override
+  Future<void> skipToNext() async {}
+
+  @override
+  Future<void> skipToPrevious({bool forcePrevious = false}) async {}
+
+  @override
+  Future<void> addToQueueNative(List<Track> tracks) async {}
+
+  @override
+  Future<void> playNextNative(List<Track> tracks) async {}
+
+  @override
+  Future<void> removeFromQueueNative(int index) async {}
+
+  @override
+  Future<void> moveQueueItemNative(int fromIndex, int toIndex) async {}
+
+  @override
+  Future<void> clearUpcomingQueueNative() async {}
+
+  @override
+  Future<void> reorderUpcomingQueueNative(
+    List<Track> tracks, {
+    String anchorTrackId = '',
+    bool? shuffle,
+  }) async {}
+
+  @override
+  Future<void> setInfiniteRadioNative(bool enabled) async {}
+
+  @override
+  Future<void> setHideExplicitNative(bool enabled) async {}
+
+  @override
+  Future<QueueSnapshotEvent?> getQueueSnapshot() async => null;
+
+  @override
   Future<void> setRepeatMode(RepeatMode mode) async {
     lastRepeatMode = mode;
   }
@@ -2761,6 +2817,8 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
+      container.read(settingsProvider.notifier).setDynamicAlbumTint(false);
+      qBridge.mockRecommendations = const [];
 
       final tracks = [
         _makeTrack('q-0', title: 'First', artist: 'Artist A'),
@@ -2995,13 +3053,18 @@ void main() {
       // YouTube Mix tracks lead immediately after seed ahead of cached catalog items
       expect(afterPlay.queue.skip(1).take(3).map((t) => t.id).toList(), ['yt-mix-1', 'yt-mix-2', 'yt-mix-3']);
 
-      // Early skip (< 30s) on yt-mix-1 must keep tag-less related Mix tracks yt-mix-2 and yt-mix-3 in upcoming queue
+      // Early skip (< 30s) on yt-mix-1 advances cleanly to yt-mix-2 and keeps yt-mix-3 up next without cached catalog hijacking
       await player.playQueueIndex(1);
       await player.nextTrack(userSkipped: true);
 
       final afterSkip = c.read(playerProvider);
-      final upcomingIds = afterSkip.queue.skip(afterSkip.queueIndex + 1).map((t) => t.id).toList();
-      expect(upcomingIds, containsAll(['yt-mix-2', 'yt-mix-3']));
+      expect(afterSkip.currentTrack?.id, 'yt-mix-2');
+      final activeAndUpcomingIds = [
+        if (afterSkip.currentTrack != null) afterSkip.currentTrack!.id,
+        ...afterSkip.queue.skip(afterSkip.queueIndex + 1).map((t) => t.id),
+      ];
+      expect(activeAndUpcomingIds, containsAll(['yt-mix-2', 'yt-mix-3']));
+      expect(activeAndUpcomingIds, isNot(contains('cat-1')));
 
       // Playlist playback anchors Autoplay on the completed playlist tail song rather than track #1
       final p0 = _makeTrack('pl-0', title: 'Playlist Open', artist: 'Artist One').copyWith(artworkUrl: '');
@@ -3099,6 +3162,219 @@ void main() {
         'https://i.ytimg.com/vi/abc123/hqdefault.jpg',
       );
     });
+
+    test('Velune-style native Media3 queue stays 1:1 synced across radio, jumps, edits, and auto-advance', () async {
+      final qBridge = _QueueNativeMockBridge();
+      addTearDown(qBridge.controller.close);
+      qBridge.mockRecommendations = [
+        for (var i = 1; i <= 4; i++)
+          Track(
+            id: 'yt-upnext-$i',
+            title: 'Up Next $i',
+            artist: 'Artist $i',
+            album: 'YouTube Music',
+            artworkUrl: 'https://lh3.googleusercontent.com/up$i=w120-h120',
+            youtubeVideoId: 'upnext-$i',
+            streamType: StreamType.youtube,
+            durationSec: 200,
+            genres: const ['YouTube Music'],
+            moods: const [],
+            source: MusicProviderId.youtube,
+          ),
+      ];
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final c = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(qBridge),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(qBridge)),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.read(settingsProvider.notifier).setDynamicAlbumTint(false);
+
+      const tapped = Track(
+        id: 'yt-tapped',
+        title: 'Blinding Lights',
+        artist: 'The Weeknd',
+        album: 'After Hours',
+        artworkUrl: '',
+        youtubeVideoId: 'vid-tapped',
+        streamType: StreamType.youtube,
+        durationSec: 200,
+        genres: ['Synthpop'],
+        moods: [],
+        source: MusicProviderId.youtube,
+      );
+      const queuedNext = Track(
+        id: 'yt-manual-next',
+        title: 'Save Your Tears',
+        artist: 'The Weeknd',
+        album: 'After Hours',
+        artworkUrl: '',
+        youtubeVideoId: 'vid-manual',
+        streamType: StreamType.youtube,
+        durationSec: 215,
+        genres: ['Synthpop'],
+        moods: [],
+        source: MusicProviderId.youtube,
+      );
+
+      final player = c.read(playerProvider.notifier);
+      await player.playTrack(tapped);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      var st = c.read(playerProvider);
+      expect(st.currentTrack?.id, 'yt-tapped');
+      expect(st.queue.map((t) => t.id).toList(), [
+        'yt-tapped',
+        'yt-upnext-1',
+        'yt-upnext-2',
+        'yt-upnext-3',
+        'yt-upnext-4',
+      ]);
+
+      // playNext + jump + auto-advance all stay locked 1:1 to ExoPlayer's timeline
+      player.playNext(queuedNext);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      st = c.read(playerProvider);
+      expect(st.queue[1].id, 'yt-manual-next');
+
+      qBridge.simulateAutoAdvance(1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      st = c.read(playerProvider);
+      expect(st.queueIndex, 1);
+      expect(st.currentTrack?.id, 'yt-manual-next');
+      expect(st.queue[st.queueIndex].id, 'yt-manual-next');
+
+      await player.playQueueIndex(3);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      st = c.read(playerProvider);
+      expect(st.queueIndex, 3);
+      expect(st.currentTrack?.id, st.queue[3].id);
+    });
+
+    test('Shuffle state stays 1:1 synced across youtube_radio, toggleShuffle, and playlist Shuffle play',
+        () async {
+      final qBridge = _QueueNativeMockBridge();
+      addTearDown(qBridge.controller.close);
+      qBridge.mockRecommendations = [
+        for (var i = 1; i <= 5; i++)
+          Track(
+            id: 'yt-shuf-$i',
+            title: 'Shuf Track $i',
+            artist: 'Artist $i',
+            album: 'YouTube Music',
+            artworkUrl: '',
+            youtubeVideoId: 'shuf-$i',
+            streamType: StreamType.youtube,
+            durationSec: 200,
+            genres: const ['YouTube Music'],
+            moods: const [],
+            source: MusicProviderId.youtube,
+          ),
+      ];
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final c = ProviderContainer(
+        overrides: [
+          storageServiceProvider.overrideWithValue(StorageService(prefs)),
+          nativeAudioBridgeProvider.overrideWithValue(qBridge),
+          musicApiServiceProvider.overrideWithValue(_UnitFakeApi(qBridge)),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.read(settingsProvider.notifier).setDynamicAlbumTint(false);
+
+      const seed = Track(
+        id: 'yt-shuf-seed',
+        title: 'Seed Track',
+        artist: 'Seed Artist',
+        album: 'Seed Album',
+        artworkUrl: '',
+        youtubeVideoId: 'shuf-seed',
+        streamType: StreamType.youtube,
+        durationSec: 210,
+        genres: ['Pop'],
+        moods: [],
+        source: MusicProviderId.youtube,
+      );
+
+      final player = c.read(playerProvider.notifier);
+      // Turn Shuffle ON first, then tap single YouTube track -> youtube_radio receives shuffle: true
+      player.toggleShuffle();
+      expect(c.read(playerProvider).shuffle, isTrue);
+
+      await player.playTrack(seed);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+
+      var st = c.read(playerProvider);
+      expect(qBridge.lastPlayQueueShuffle, isTrue);
+      expect(qBridge.nativeShuffle, isTrue);
+      expect(st.shuffle, isTrue);
+      expect(st.currentTrack?.id, 'yt-shuf-seed');
+      expect(st.queue.map((t) => t.id).toList(), qBridge.nativeQueue.map((t) => t.id).toList());
+      // Native queue was shuffled rather than left in raw ascending order
+      expect(
+        qBridge.nativeQueue.skip(1).map((t) => t.id).toList(),
+        isNot(equals(['yt-shuf-1', 'yt-shuf-2', 'yt-shuf-3', 'yt-shuf-4', 'yt-shuf-5'])),
+      );
+
+      // Skipping plays the exact song displayed next in queue
+      final expectedNextId = st.queue[1].id;
+      await player.nextTrack(userSkipped: true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      st = c.read(playerProvider);
+      expect(st.currentTrack?.id, expectedNextId);
+      expect(st.queue[st.queueIndex].id, expectedNextId);
+
+      // Playlist Shuffle button pattern (enableShuffle: true): picks track in middle, puts all others in Up Next, sets shuffle ON, and restores original order when toggled OFF
+      final playlist = [
+        for (var i = 1; i <= 5; i++)
+          Track(
+            id: 'pl-track-$i',
+            title: 'PL Track $i',
+            artist: 'PL Artist',
+            album: 'PL Album',
+            artworkUrl: '',
+            youtubeVideoId: 'pl-vid-$i',
+            streamType: StreamType.youtube,
+            durationSec: 180,
+            genres: const ['Pop'],
+            moods: const [],
+            source: MusicProviderId.youtube,
+          ),
+      ];
+      await player.playTrack(
+        playlist[2],
+        contextTracks: playlist,
+        playlistId: 'pl-shuf',
+        enableShuffle: true,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      st = c.read(playerProvider);
+      expect(st.shuffle, isTrue);
+      expect(st.queueIndex, 0);
+      expect(st.currentTrack?.id, 'pl-track-3');
+      expect(st.queue.map((t) => t.id).toSet(), playlist.map((t) => t.id).toSet());
+      expect(st.queue.map((t) => t.id).toList(), qBridge.nativeQueue.map((t) => t.id).toList());
+
+      // Toggle Shuffle OFF -> restores original order in Up Next & syncs anchorTrackId to native
+      player.toggleShuffle();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      st = c.read(playerProvider);
+      expect(st.shuffle, isFalse);
+      expect(qBridge.nativeShuffle, isFalse);
+      expect(qBridge.lastReorderAnchorId, 'pl-track-3');
+      expect(
+        st.queue.map((t) => t.id).toList(),
+        ['pl-track-3', 'pl-track-1', 'pl-track-2', 'pl-track-4', 'pl-track-5'],
+      );
+      expect(st.queue.map((t) => t.id).toList(), qBridge.nativeQueue.map((t) => t.id).toList());
+    });
   });
 }
 
@@ -3122,6 +3398,15 @@ class _QueueNativeMockBridge extends _UnitFakeBridge {
   String? lastRecVideoId;
   String? lastRecArtist;
 
+  List<Track> nativeQueue = [];
+  int nativeIndex = 0;
+  RepeatMode nativeRepeat = RepeatMode.off;
+  bool nativeInfinite = true;
+  bool nativeShuffle = false;
+  bool? lastPlayQueueShuffle;
+  String? lastReorderAnchorId;
+  Set<String> nativeAutoplayIds = {};
+
   @override
   bool get isNativeAvailable => true;
 
@@ -3136,6 +3421,241 @@ class _QueueNativeMockBridge extends _UnitFakeBridge {
     lastRecVideoId = videoId;
     lastRecArtist = artist;
     return mockRecommendations;
+  }
+
+  QueueSnapshotEvent _emitNativeSnapshot({
+    String previousTrackId = '',
+    bool autoTransition = false,
+  }) {
+    final active = nativeQueue.isNotEmpty
+        ? nativeQueue[nativeIndex.clamp(0, nativeQueue.length - 1)]
+        : null;
+    final ev = QueueSnapshotEvent(
+      items: List<Track>.from(nativeQueue),
+      queueIndex: nativeQueue.isNotEmpty ? nativeIndex.clamp(0, nativeQueue.length - 1) : 0,
+      snapshot: NativePlaybackSnapshot(
+        trackId: active?.id ?? '',
+        isPlaying: active != null,
+        currentTime: 0,
+        duration: (active?.durationSec ?? 0).toDouble(),
+        isBuffering: false,
+      ),
+      repeatMode: nativeRepeat,
+      shuffle: nativeShuffle,
+      autoplayIds: Set<String>.from(nativeAutoplayIds),
+      previousTrackId: previousTrackId,
+      autoTransition: autoTransition,
+    );
+    controller.add(ev);
+    return ev;
+  }
+
+  void _maybeExtendNativeTail() {
+    if (!nativeInfinite || nativeRepeat != RepeatMode.off || nativeQueue.isEmpty) return;
+    final remaining = nativeQueue.length - 1 - nativeIndex;
+    if (remaining > 0) return;
+    final tail = nativeQueue.last;
+    lastRecVideoId = tail.youtubeVideoId ?? tail.id;
+    lastRecArtist = tail.artist;
+    final existing = nativeQueue.map((t) => t.id).toSet();
+    for (final rec in mockRecommendations) {
+      if (existing.add(rec.id)) {
+        nativeQueue.add(rec);
+        nativeAutoplayIds.add(rec.id);
+      }
+    }
+  }
+
+  void simulateAutoAdvance(int nextIdx) {
+    if (nextIdx < 0 || nextIdx >= nativeQueue.length) return;
+    final prevId = nativeQueue.isNotEmpty ? nativeQueue[nativeIndex].id : '';
+    nativeIndex = nextIdx;
+    _maybeExtendNativeTail();
+    _emitNativeSnapshot(previousTrackId: prevId, autoTransition: true);
+  }
+
+  @override
+  Future<QueueSnapshotEvent?> playQueue({
+    required String mode,
+    required List<Track> tracks,
+    int startIndex = 0,
+    String playlistId = '',
+    bool infiniteRadio = true,
+    bool hideExplicit = false,
+    bool keepCurrentPlayback = false,
+    bool shuffle = false,
+    bool alreadyShuffled = false,
+    bool playWhenReady = true,
+    Set<String> autoplayIds = const {},
+  }) async {
+    nativeInfinite = infiniteRadio;
+    nativeShuffle = shuffle;
+    lastPlayQueueShuffle = shuffle;
+    nativeAutoplayIds = Set<String>.from(autoplayIds);
+    final seed = tracks[startIndex.clamp(0, tracks.length - 1)];
+    if (mode == 'youtube_radio') {
+      lastRecVideoId = seed.youtubeVideoId ?? seed.id;
+      lastRecArtist = seed.artist;
+      final upcoming = [
+        for (final r in mockRecommendations)
+          if (r.id != seed.id && (!hideExplicit || !r.explicit)) r,
+      ];
+      if (shuffle && upcoming.length > 1) {
+        final rotated = [...upcoming.skip(1), upcoming.first];
+        upcoming
+          ..clear()
+          ..addAll(rotated.reversed);
+      }
+      nativeQueue = [seed, ...upcoming];
+      nativeIndex = 0;
+      nativeAutoplayIds = nativeQueue.skip(1).map((t) => t.id).toSet();
+    } else {
+      nativeQueue = List<Track>.from(tracks);
+      nativeIndex = startIndex.clamp(0, nativeQueue.length - 1);
+      if (shuffle && !alreadyShuffled && nativeQueue.length - 1 - nativeIndex > 1) {
+        final tail = nativeQueue.skip(nativeIndex + 1).toList().reversed.toList();
+        nativeQueue = [...nativeQueue.take(nativeIndex + 1), ...tail];
+      }
+      _maybeExtendNativeTail();
+    }
+    return _emitNativeSnapshot();
+  }
+
+  @override
+  Future<QueueSnapshotEvent?> playQueueIndex(int index) async {
+    if (index >= 0 && index < nativeQueue.length) {
+      final prevId = nativeQueue[nativeIndex].id;
+      nativeIndex = index;
+      _maybeExtendNativeTail();
+      return _emitNativeSnapshot(previousTrackId: prevId);
+    }
+    return _emitNativeSnapshot();
+  }
+
+  @override
+  Future<void> skipToNext() async {
+    if (nativeQueue.isEmpty) return;
+    final prevId = nativeQueue[nativeIndex].id;
+    if (nativeIndex + 1 < nativeQueue.length) {
+      nativeIndex++;
+    } else {
+      nativeIndex = 0;
+    }
+    _maybeExtendNativeTail();
+    _emitNativeSnapshot(previousTrackId: prevId);
+  }
+
+  @override
+  Future<void> skipToPrevious({bool forcePrevious = false}) async {
+    if (nativeQueue.isEmpty) return;
+    final prevId = nativeQueue[nativeIndex].id;
+    if (nativeIndex > 0) {
+      nativeIndex--;
+      _emitNativeSnapshot(previousTrackId: prevId);
+      return;
+    }
+    if (nativeRepeat == RepeatMode.all && nativeQueue.length > 1) {
+      nativeIndex = nativeQueue.length - 1;
+      _emitNativeSnapshot(previousTrackId: prevId);
+      return;
+    }
+    seekPositions.add(0.0);
+    _emitNativeSnapshot(previousTrackId: prevId);
+  }
+
+  @override
+  Future<void> playNextNative(List<Track> tracks) async {
+    if (nativeQueue.isEmpty) {
+      nativeQueue = List<Track>.from(tracks);
+      nativeIndex = 0;
+    } else {
+      final insertAt = (nativeIndex + 1).clamp(0, nativeQueue.length);
+      nativeQueue.insertAll(insertAt, tracks);
+    }
+    for (final t in tracks) {
+      nativeAutoplayIds.remove(t.id);
+    }
+    _emitNativeSnapshot();
+  }
+
+  @override
+  Future<void> addToQueueNative(List<Track> tracks) async {
+    for (final t in tracks) {
+      nativeAutoplayIds.remove(t.id);
+    }
+    nativeQueue.addAll(tracks);
+    _emitNativeSnapshot();
+  }
+
+  @override
+  Future<void> removeFromQueueNative(int index) async {
+    if (index < 0 || index >= nativeQueue.length) return;
+    nativeQueue.removeAt(index);
+    if (nativeQueue.isEmpty) {
+      nativeIndex = 0;
+    } else if (index <= nativeIndex) {
+      nativeIndex = (nativeIndex - 1).clamp(0, nativeQueue.length - 1);
+    }
+    _emitNativeSnapshot();
+  }
+
+  @override
+  Future<void> moveQueueItemNative(int fromIndex, int toIndex) async {
+    final moved = nativeQueue.removeAt(fromIndex);
+    nativeQueue.insert(toIndex, moved);
+    if (fromIndex == nativeIndex) {
+      nativeIndex = toIndex;
+    }
+    _emitNativeSnapshot();
+  }
+
+  @override
+  Future<void> clearUpcomingQueueNative() async {
+    if (nativeQueue.isNotEmpty) {
+      nativeQueue = [nativeQueue[nativeIndex]];
+      nativeIndex = 0;
+    }
+    nativeAutoplayIds.clear();
+    _emitNativeSnapshot();
+  }
+
+  @override
+  Future<void> reorderUpcomingQueueNative(
+    List<Track> tracks, {
+    String anchorTrackId = '',
+    bool? shuffle,
+  }) async {
+    lastReorderAnchorId = anchorTrackId;
+    if (shuffle != null) {
+      nativeShuffle = shuffle;
+    }
+    if (nativeQueue.isNotEmpty) {
+      final currId = nativeQueue[nativeIndex].id;
+      if (anchorTrackId.isNotEmpty && anchorTrackId != currId) {
+        _emitNativeSnapshot();
+        return;
+      }
+      final seen = <String>{currId};
+      final filtered = <Track>[];
+      for (final t in tracks) {
+        if (seen.add(t.id)) {
+          filtered.add(t);
+        }
+      }
+      nativeQueue = [...nativeQueue.take(nativeIndex + 1), ...filtered];
+    }
+    _emitNativeSnapshot();
+  }
+
+  @override
+  Future<void> setRepeatMode(RepeatMode mode) async {
+    nativeRepeat = mode;
+    lastRepeatMode = mode;
+  }
+
+  @override
+  Future<void> setInfiniteRadioNative(bool enabled) async {
+    nativeInfinite = enabled;
   }
 }
 

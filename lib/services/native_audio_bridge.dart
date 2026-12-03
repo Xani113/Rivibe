@@ -43,6 +43,28 @@ final class AudioRouteChangedEvent extends NativeAudioEvent {
   final AudioOutputRoute route;
 }
 
+final class QueueSnapshotEvent extends NativeAudioEvent {
+  const QueueSnapshotEvent({
+    required this.items,
+    required this.queueIndex,
+    required this.snapshot,
+    required this.repeatMode,
+    this.shuffle,
+    this.autoplayIds = const {},
+    this.previousTrackId = '',
+    this.autoTransition = false,
+  });
+
+  final List<Track> items;
+  final int queueIndex;
+  final NativePlaybackSnapshot snapshot;
+  final RepeatMode repeatMode;
+  final bool? shuffle;
+  final Set<String> autoplayIds;
+  final String previousTrackId;
+  final bool autoTransition;
+}
+
 abstract class NativeAudioBridge {
   bool get isNativeAvailable;
   Stream<NativeAudioEvent> get events;
@@ -57,6 +79,36 @@ abstract class NativeAudioBridge {
   });
   Future<NativePlaybackSnapshot?> playTrack(Track track);
   Future<void> setUpcomingQueue(String anchorTrackId, List<Track> tracks);
+  Future<QueueSnapshotEvent?> playQueue({
+    required String mode,
+    required List<Track> tracks,
+    int startIndex = 0,
+    String playlistId = '',
+    bool infiniteRadio = true,
+    bool hideExplicit = false,
+    bool keepCurrentPlayback = false,
+    bool shuffle = false,
+    bool alreadyShuffled = false,
+    bool playWhenReady = true,
+    Set<String> autoplayIds = const {},
+  }) async =>
+      null;
+  Future<QueueSnapshotEvent?> playQueueIndex(int index) async => null;
+  Future<void> skipToNext() async {}
+  Future<void> skipToPrevious({bool forcePrevious = false}) async {}
+  Future<void> addToQueueNative(List<Track> tracks) async {}
+  Future<void> playNextNative(List<Track> tracks) async {}
+  Future<void> removeFromQueueNative(int index) async {}
+  Future<void> moveQueueItemNative(int fromIndex, int toIndex) async {}
+  Future<void> clearUpcomingQueueNative() async {}
+  Future<void> reorderUpcomingQueueNative(
+    List<Track> tracks, {
+    String anchorTrackId = '',
+    bool? shuffle,
+  }) async {}
+  Future<void> setInfiniteRadioNative(bool enabled) async {}
+  Future<void> setHideExplicitNative(bool enabled) async {}
+  Future<QueueSnapshotEvent?> getQueueSnapshot() async => null;
   Future<void> setRepeatMode(RepeatMode mode);
   Future<void> pause();
   Future<void> resume();
@@ -134,11 +186,21 @@ Set<String> _inferMoods(String seed) {
 }
 
 Track normalizeNativeTrackDto(Map<dynamic, dynamic> dto) {
-  final rawVid = (dto['youtubeVideoId'] ?? dto['id'] ?? '')
+  final rawSource = (dto['source'] ?? '').toString().trim().toLowerCase();
+  final rawAudioUrl = (dto['audioUrl'] ?? '').toString().trim();
+  final rawExplicitId = (dto['id'] ?? '').toString().trim();
+  final rawVid = (dto['youtubeVideoId'] ?? '')
       .toString()
       .replaceFirst(RegExp(r'^yt-'), '')
       .trim();
-  final artwork = normalizeArtworkUrl(dto['artworkUrl']?.toString(), rawVid);
+  final resolvedVid = rawVid.isNotEmpty
+      ? rawVid
+      : (rawSource != 'local' && rawAudioUrl.isEmpty
+          ? rawExplicitId.replaceFirst(RegExp(r'^yt-'), '').trim()
+          : '');
+  final isLocal = rawSource == 'local' || (resolvedVid.isEmpty && rawAudioUrl.isNotEmpty);
+
+  final artwork = normalizeArtworkUrl(dto['artworkUrl']?.toString(), resolvedVid);
   final rawDuration = (dto['durationSec'] as num?)?.round() ?? 200;
   final title = (dto['title'] ?? '').toString().trim();
   final artist = (dto['artist'] ?? '').toString().trim();
@@ -152,22 +214,75 @@ Track normalizeNativeTrackDto(Map<dynamic, dynamic> dto) {
       .where((m) => m.isNotEmpty)
       .toList();
 
+  if (isLocal) {
+    return Track(
+      id: rawExplicitId.isNotEmpty ? rawExplicitId : rawAudioUrl,
+      title: title.isEmpty ? 'Unknown Track' : title,
+      artist: artist.isEmpty ? 'Local Audio' : artist,
+      album: album.isEmpty ? 'On This Device' : album,
+      artworkUrl: artwork,
+      audioUrl: rawAudioUrl.isNotEmpty ? rawAudioUrl : null,
+      youtubeVideoId: resolvedVid.isNotEmpty ? resolvedVid : null,
+      streamType: StreamType.full,
+      durationSec: rawDuration > 0 ? rawDuration : 180,
+      genres: genres.isNotEmpty ? genres : const ['Local'],
+      moods: moods.isNotEmpty ? moods : const ['for-you'],
+      source: MusicProviderId.local,
+      explicit: dto['explicit'] == true,
+      popularity: (dto['popularity'] as num?)?.toInt().clamp(1, 100) ?? 78,
+    );
+  }
+
   return Track(
-    id: 'yt-$rawVid',
+    id: 'yt-$resolvedVid',
     title: title.isEmpty ? 'Untitled' : title,
     artist: artist.isEmpty ? 'YouTube Music' : artist,
     album: album.isEmpty ? 'YouTube Music' : album,
     artworkUrl: artwork,
-    youtubeVideoId: rawVid,
+    youtubeVideoId: resolvedVid,
+    audioUrl: rawAudioUrl.isNotEmpty ? rawAudioUrl : null,
     streamType: StreamType.youtube,
     durationSec: rawDuration > 0 ? rawDuration : 200,
     genres: genres.isNotEmpty ? genres : const ['YouTube Music'],
     moods: moods.isNotEmpty ? moods : _inferMoods('$title $artist $album').toList(),
     source: MusicProviderId.youtube,
     externalUrl: dto['externalUrl']?.toString() ??
-        (rawVid.isNotEmpty ? 'https://music.youtube.com/watch?v=$rawVid' : null),
+        (resolvedVid.isNotEmpty ? 'https://music.youtube.com/watch?v=$resolvedVid' : null),
     explicit: dto['explicit'] == true,
     popularity: (dto['popularity'] as num?)?.toInt().clamp(1, 100) ?? 78,
+  );
+}
+
+QueueSnapshotEvent? _parseQueueSnapshotMap(Map<dynamic, dynamic>? raw) {
+  if (raw == null) return null;
+  final rawItems = raw['items'] as List<dynamic>? ?? const [];
+  final items = rawItems
+      .whereType<Map<dynamic, dynamic>>()
+      .map(normalizeNativeTrackDto)
+      .where((t) =>
+          (t.youtubeVideoId?.isNotEmpty ?? false) || (t.audioUrl?.isNotEmpty ?? false))
+      .toList(growable: false);
+  final rawIdx = (raw['queueIndex'] as num?)?.toInt() ?? 0;
+  final clampedIdx = items.isNotEmpty ? rawIdx.clamp(0, items.length - 1) : 0;
+  final rawRepeat = (raw['repeatMode'] ?? 'off').toString().toLowerCase();
+  final repeatMode = switch (rawRepeat) {
+    'one' => RepeatMode.one,
+    'all' => RepeatMode.all,
+    _ => RepeatMode.off,
+  };
+  final autoplayIds = (raw['autoplayIds'] as List<dynamic>? ?? const [])
+      .map((e) => e.toString())
+      .where((s) => s.isNotEmpty)
+      .toSet();
+  return QueueSnapshotEvent(
+    items: items,
+    queueIndex: clampedIdx,
+    snapshot: NativePlaybackSnapshot.fromMap(raw),
+    repeatMode: repeatMode,
+    shuffle: raw['shuffle'] is bool ? raw['shuffle'] as bool : null,
+    autoplayIds: autoplayIds,
+    previousTrackId: (raw['previousTrackId'] ?? '').toString(),
+    autoTransition: raw['autoTransition'] == true,
   );
 }
 
@@ -189,6 +304,7 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
           final type = raw['type']?.toString();
           return switch (type) {
             'playbackState' => PlaybackStateEvent(NativePlaybackSnapshot.fromMap(raw)),
+            'queueSnapshot' => _parseQueueSnapshotMap(raw),
             'trackAutoAdvanced' => TrackAutoAdvancedEvent(
                 trackId: (raw['trackId'] ?? '').toString(),
                 previousTrackId: raw['previousTrackId']?.toString(),
@@ -287,24 +403,172 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
     return res == null ? null : NativePlaybackSnapshot.fromMap(res);
   }
 
+  Map<String, dynamic> _serializeTrack(Track t) => {
+        'trackId': t.id,
+        'id': t.id,
+        'title': t.title,
+        'artist': t.artist,
+        'album': t.album,
+        'artworkUrl': normalizeArtworkUrl(t.artworkUrl, t.youtubeVideoId),
+        'youtubeVideoId': t.youtubeVideoId ?? '',
+        'audioUrl': t.audioUrl ?? '',
+        'durationSec': t.durationSec,
+        'source': t.source.name,
+        'explicit': t.explicit,
+        'popularity': t.popularity,
+        'isLiveStream': false,
+      };
+
+  bool _isPlayableTrack(Track t) =>
+      (t.youtubeVideoId?.isNotEmpty ?? false) || (t.audioUrl?.isNotEmpty ?? false);
+
+  @override
+  Future<QueueSnapshotEvent?> playQueue({
+    required String mode,
+    required List<Track> tracks,
+    int startIndex = 0,
+    String playlistId = '',
+    bool infiniteRadio = true,
+    bool hideExplicit = false,
+    bool keepCurrentPlayback = false,
+    bool shuffle = false,
+    bool alreadyShuffled = false,
+    bool playWhenReady = true,
+    Set<String> autoplayIds = const {},
+  }) async {
+    final serialized = tracks.where(_isPlayableTrack).map(_serializeTrack).toList();
+    if (serialized.isEmpty) return null;
+    final res = await _channel.invokeMapMethod<dynamic, dynamic>('playQueue', {
+      'mode': mode,
+      'tracks': serialized,
+      'startIndex': startIndex,
+      'playlistId': playlistId,
+      'infiniteRadio': infiniteRadio,
+      'hideExplicit': hideExplicit,
+      'keepCurrentPlayback': keepCurrentPlayback,
+      'shuffle': shuffle,
+      'alreadyShuffled': alreadyShuffled,
+      'playWhenReady': playWhenReady,
+      'autoplayIds': autoplayIds.toList(growable: false),
+    });
+    return _parseQueueSnapshotMap(res);
+  }
+
+  @override
+  Future<QueueSnapshotEvent?> playQueueIndex(int index) async {
+    final res = await _channel.invokeMapMethod<dynamic, dynamic>('playQueueIndex', {
+      'index': index,
+    });
+    return _parseQueueSnapshotMap(res);
+  }
+
+  @override
+  Future<void> skipToNext() async {
+    try {
+      await _channel.invokeMethod<void>('skipToNext');
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> skipToPrevious({bool forcePrevious = false}) async {
+    try {
+      await _channel.invokeMethod<void>('skipToPrevious', {
+        'forcePrevious': forcePrevious,
+      });
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> addToQueueNative(List<Track> tracks) async {
+    final serialized = tracks.where(_isPlayableTrack).map(_serializeTrack).toList();
+    if (serialized.isEmpty) return;
+    try {
+      await _channel.invokeMethod<void>('addToQueue', {'tracks': serialized});
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> playNextNative(List<Track> tracks) async {
+    final serialized = tracks.where(_isPlayableTrack).map(_serializeTrack).toList();
+    if (serialized.isEmpty) return;
+    try {
+      await _channel.invokeMethod<void>('playNext', {'tracks': serialized});
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> removeFromQueueNative(int index) async {
+    try {
+      await _channel.invokeMethod<void>('removeFromQueue', {'index': index});
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> moveQueueItemNative(int fromIndex, int toIndex) async {
+    try {
+      await _channel.invokeMethod<void>('moveQueueItem', {
+        'fromIndex': fromIndex,
+        'toIndex': toIndex,
+      });
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> clearUpcomingQueueNative() async {
+    try {
+      await _channel.invokeMethod<void>('clearUpcomingQueue');
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> reorderUpcomingQueueNative(
+    List<Track> tracks, {
+    String anchorTrackId = '',
+    bool? shuffle,
+  }) async {
+    final serialized = tracks.where(_isPlayableTrack).map(_serializeTrack).toList();
+    try {
+      await _channel.invokeMethod<void>('reorderUpcomingQueue', {
+        'tracks': serialized,
+        if (anchorTrackId.isNotEmpty) 'anchorTrackId': anchorTrackId,
+        'shuffle': ?shuffle,
+      });
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> setInfiniteRadioNative(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>('setInfiniteRadio', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  @override
+  Future<void> setHideExplicitNative(bool enabled) async {
+    try {
+      await _channel.invokeMethod<void>('setHideExplicit', {'enabled': enabled});
+    } catch (_) {}
+  }
+
+  @override
+  Future<QueueSnapshotEvent?> getQueueSnapshot() async {
+    try {
+      final res = await _channel.invokeMapMethod<dynamic, dynamic>('getQueueSnapshot');
+      return _parseQueueSnapshotMap(res);
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Future<void> setUpcomingQueue(String anchorTrackId, List<Track> tracks) async {
     try {
       await _channel.invokeMethod<void>('setUpcomingQueue', {
         'anchorTrackId': anchorTrackId,
         'tracks': tracks
-            .where((t) => (t.youtubeVideoId?.isNotEmpty ?? false) || (t.audioUrl?.isNotEmpty ?? false))
+            .where(_isPlayableTrack)
             .take(10)
-            .map((t) => {
-                  'trackId': t.id,
-                  'title': t.title,
-                  'artist': t.artist,
-                  'album': t.album,
-                  'artworkUrl': normalizeArtworkUrl(t.artworkUrl, t.youtubeVideoId),
-                  'youtubeVideoId': t.youtubeVideoId ?? '',
-                  'audioUrl': t.audioUrl ?? '',
-                  'isLiveStream': false,
-                })
+            .map(_serializeTrack)
             .toList(),
       });
     } catch (_) {}

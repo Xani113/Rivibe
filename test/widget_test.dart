@@ -82,6 +82,62 @@ class _WidgetFakeBridge implements NativeAudioBridge {
   Future<void> setUpcomingQueue(String anchorTrackId, List<Track> tracks) async {}
 
   @override
+  Future<QueueSnapshotEvent?> playQueue({
+    required String mode,
+    required List<Track> tracks,
+    int startIndex = 0,
+    String playlistId = '',
+    bool infiniteRadio = true,
+    bool hideExplicit = false,
+    bool keepCurrentPlayback = false,
+    bool shuffle = false,
+    bool alreadyShuffled = false,
+    bool playWhenReady = true,
+    Set<String> autoplayIds = const {},
+  }) async =>
+      null;
+
+  @override
+  Future<QueueSnapshotEvent?> playQueueIndex(int index) async => null;
+
+  @override
+  Future<void> skipToNext() async {}
+
+  @override
+  Future<void> skipToPrevious({bool forcePrevious = false}) async {}
+
+  @override
+  Future<void> addToQueueNative(List<Track> tracks) async {}
+
+  @override
+  Future<void> playNextNative(List<Track> tracks) async {}
+
+  @override
+  Future<void> removeFromQueueNative(int index) async {}
+
+  @override
+  Future<void> moveQueueItemNative(int fromIndex, int toIndex) async {}
+
+  @override
+  Future<void> clearUpcomingQueueNative() async {}
+
+  @override
+  Future<void> reorderUpcomingQueueNative(
+    List<Track> tracks, {
+    String anchorTrackId = '',
+    bool? shuffle,
+  }) async {}
+
+  @override
+  Future<void> setInfiniteRadioNative(bool enabled) async {}
+
+  @override
+  Future<void> setHideExplicitNative(bool enabled) async {}
+
+  @override
+  Future<QueueSnapshotEvent?> getQueueSnapshot() async => null;
+
+  @override
   Future<void> setRepeatMode(RepeatMode mode) async {}
 
   @override

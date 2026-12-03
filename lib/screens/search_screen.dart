@@ -417,11 +417,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       isLiked: likedIds.contains(track.id),
                       onTap: () {
                         if (hasQuery) libraryNotifier.addRecentSearch(query);
-                        playerNotifier.playTrack(
-                          track,
-                          contextTracks: displayTracks,
-                          appendSimilar: true,
-                        );
+                        playerNotifier.playTrack(track, appendSimilar: true);
                       },
                       onToggleLike: () => libraryNotifier.toggleLike(track),
                       onOpenMenu: () => overlayNotifier.openTrackMenu(

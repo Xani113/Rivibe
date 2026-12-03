@@ -411,4 +411,69 @@ public class InnertubeJsonParserTest {
                 InnertubeJsonParser.toHighResThumbnail("https://i.ytimg.com/vi/abc123/mqdefault.jpg?sqp=-oaymwE")
         );
     }
+
+    @Test
+    public void parseNextPage_extractsOrderedItemsAutomixAndContinuation() throws Exception {
+        String nextJson = "{"
+                + "\"contents\":{\"singleColumnMusicWatchNextResultsRenderer\":{\"tabbedRenderer\":{\"watchNextTabbedResultsRenderer\":{\"tabs\":["
+                + "{\"tabRenderer\":{\"content\":{\"musicQueueRenderer\":{"
+                + "\"header\":{\"musicQueueHeaderRenderer\":{\"subtitle\":{\"runs\":[{\"text\":\"Radio Mix\"}]}}},"
+                + "\"content\":{\"playlistPanelRenderer\":{\"contents\":["
+                + "{\"playlistPanelVideoRenderer\":{\"videoId\":\"vidA\",\"selected\":false,\"title\":{\"runs\":[{\"text\":\"Song A\"}]},\"longBylineText\":{\"runs\":[{\"text\":\"Artist A\"}]},\"lengthText\":{\"runs\":[{\"text\":\"3:10\"}]}}},"
+                + "{\"playlistPanelVideoRenderer\":{\"videoId\":\"vidB\",\"selected\":true,\"title\":{\"runs\":[{\"text\":\"Song B\"}]},\"longBylineText\":{\"runs\":[{\"text\":\"Artist B\"}]},\"lengthText\":{\"runs\":[{\"text\":\"3:45\"}]}}},"
+                + "{\"automixPreviewVideoRenderer\":{\"content\":{\"automixPlaylistVideoRenderer\":{\"navigationEndpoint\":{\"watchPlaylistEndpoint\":{\"playlistId\":\"RDAMVMvidB\",\"params\":\"wAEB\"}}}}}}"
+                + "],\"continuations\":[{\"nextContinuationData\":{\"continuation\":\"cont_token_1\"}}]}}}}}},"
+                + "{\"tabRenderer\":{\"endpoint\":{\"browseEndpoint\":{\"browseId\":\"MPLYt_1\"}}}},"
+                + "{\"tabRenderer\":{\"endpoint\":{\"browseEndpoint\":{\"browseId\":\"MPTRt_1\"}}}}"
+                + "]}}}}}";
+
+        InnertubeJsonParser.NextPageResult res = InnertubeJsonParser.parseNextPage(
+                new JSONObject(nextJson),
+                InnertubeJsonParser.WatchEndpointSpec.fromVideoId("vidB")
+        );
+        assertEquals("Radio Mix", res.title);
+        assertEquals(2, res.items.length());
+        assertEquals("vidA", res.items.getJSONObject(0).getString("youtubeVideoId"));
+        assertEquals("vidB", res.items.getJSONObject(1).getString("youtubeVideoId"));
+        assertEquals(1, res.currentIndex);
+        assertNotNull(res.automixEndpoint);
+        assertEquals("RDAMVMvidB", res.automixEndpoint.playlistId);
+        assertEquals("wAEB", res.automixEndpoint.params);
+        assertEquals("cont_token_1", res.continuation);
+        assertEquals("MPLYt_1", res.lyricsBrowseId);
+        assertEquals("MPTRt_1", res.relatedBrowseId);
+
+        String contJson = "{"
+                + "\"continuationContents\":{\"playlistPanelContinuation\":{\"contents\":["
+                + "{\"playlistPanelVideoRenderer\":{\"videoId\":\"vidC\",\"title\":{\"runs\":[{\"text\":\"Song C\"}]},\"longBylineText\":{\"runs\":[{\"text\":\"Artist C\"}]},\"lengthText\":{\"runs\":[{\"text\":\"2:50\"}]}}}"
+                + "],\"continuations\":[{\"nextRadioContinuationData\":{\"continuation\":\"cont_token_2\"}}]}}}";
+        InnertubeJsonParser.NextPageResult contRes = InnertubeJsonParser.parseNextPage(
+                new JSONObject(contJson),
+                res.automixEndpoint
+        );
+        assertEquals(1, contRes.items.length());
+        assertEquals("vidC", contRes.items.getJSONObject(0).getString("youtubeVideoId"));
+        assertEquals("cont_token_2", contRes.continuation);
+    }
+
+    @Test
+    public void parseSearchSongs_includesMusicCardShelfTopResult() throws Exception {
+        String searchJson = "{"
+                + "\"contents\":{\"tabbedSearchResultsRenderer\":{\"tabs\":[{\"tabRenderer\":{\"content\":{\"sectionListRenderer\":{\"contents\":["
+                + "{\"musicCardShelfRenderer\":{"
+                + "\"title\":{\"runs\":[{\"text\":\"Blinding Lights\"}]},"
+                + "\"subtitle\":{\"runs\":[{\"text\":\"Song\"},{\"text\":\" • \"},{\"text\":\"The Weeknd\"},{\"text\":\" • \"},{\"text\":\"After Hours\"},{\"text\":\" • \"},{\"text\":\"3:20\"}]},"
+                + "\"onTap\":{\"watchEndpoint\":{\"videoId\":\"vidTop1\"}},"
+                + "\"thumbnail\":{\"musicThumbnailRenderer\":{\"thumbnail\":{\"thumbnails\":[{\"url\":\"https://lh3.googleusercontent.com/top=w120-h120\"}]}}}"
+                + "}}"
+                + "]}}}}]}}}";
+
+        JSONArray songs = InnertubeJsonParser.parseSearchSongs(new JSONObject(searchJson), 10);
+        assertEquals(1, songs.length());
+        assertEquals("vidTop1", songs.getJSONObject(0).getString("youtubeVideoId"));
+        assertEquals("Blinding Lights", songs.getJSONObject(0).getString("title"));
+        assertEquals("The Weeknd", songs.getJSONObject(0).getString("artist"));
+        assertEquals("After Hours", songs.getJSONObject(0).getString("album"));
+        assertEquals(200, songs.getJSONObject(0).getInt("durationSec"));
+    }
 }

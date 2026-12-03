@@ -59,11 +59,199 @@ public final class InnertubeJsonParser {
         }
     }
 
+    public static final class WatchEndpointSpec {
+        public final String videoId;
+        public final String playlistId;
+        public final String playlistSetVideoId;
+        public final Integer index;
+        public final String params;
+
+        public WatchEndpointSpec(
+                String videoId,
+                String playlistId,
+                String playlistSetVideoId,
+                Integer index,
+                String params
+        ) {
+            this.videoId = videoId != null ? videoId.trim() : "";
+            this.playlistId = playlistId != null ? playlistId.trim() : "";
+            this.playlistSetVideoId = playlistSetVideoId != null ? playlistSetVideoId.trim() : "";
+            this.index = index;
+            this.params = params != null ? params.trim() : "";
+        }
+
+        public static WatchEndpointSpec fromVideoId(String videoId) {
+            String clean = videoId != null ? videoId.replace("yt-", "").trim() : "";
+            return new WatchEndpointSpec(clean, "", "", null, "");
+        }
+
+        public static WatchEndpointSpec fromPlaylistId(String playlistId, String params) {
+            return new WatchEndpointSpec("", playlistId, "", null, params);
+        }
+
+        public boolean isEmpty() {
+            return videoId.isEmpty() && playlistId.isEmpty();
+        }
+    }
+
+    public static final class NextPageResult {
+        public final String title;
+        public final JSONArray items;
+        public final int currentIndex;
+        public final WatchEndpointSpec endpoint;
+        public final WatchEndpointSpec automixEndpoint;
+        public final String continuation;
+        public final String lyricsBrowseId;
+        public final String relatedBrowseId;
+
+        public NextPageResult(
+                String title,
+                JSONArray items,
+                int currentIndex,
+                WatchEndpointSpec endpoint,
+                WatchEndpointSpec automixEndpoint,
+                String continuation,
+                String lyricsBrowseId,
+                String relatedBrowseId
+        ) {
+            this.title = title != null ? title : "";
+            this.items = items != null ? items : new JSONArray();
+            this.currentIndex = currentIndex;
+            this.endpoint = endpoint;
+            this.automixEndpoint = automixEndpoint;
+            this.continuation = continuation;
+            this.lyricsBrowseId = lyricsBrowseId;
+            this.relatedBrowseId = relatedBrowseId;
+        }
+    }
+
     public static JSONArray parseSearchSongs(JSONObject root, int limit) {
         JSONArray results = new JSONArray();
         Set<String> seenVideoIds = new HashSet<>();
         collectRenderersRecursive(root, results, seenVideoIds, limit);
         return results;
+    }
+
+    public static NextPageResult parseNextPage(JSONObject root, WatchEndpointSpec requestEndpoint) {
+        if (root == null) {
+            return new NextPageResult("", new JSONArray(), 0, requestEndpoint, null, null, null, null);
+        }
+
+        JSONObject continuationPanel = optObj(root, "continuationContents", "playlistPanelContinuation");
+        JSONObject singleCol = optObj(root, "contents", "singleColumnMusicWatchNextResultsRenderer");
+        JSONObject tabbed = optObj(singleCol, "tabbedRenderer", "watchNextTabbedResultsRenderer");
+        JSONArray tabs = tabbed != null ? tabbed.optJSONArray("tabs") : null;
+
+        JSONObject musicQueueRenderer = null;
+        String lyricsBrowseId = null;
+        String relatedBrowseId = null;
+        if (tabs != null) {
+            if (tabs.length() > 0) {
+                musicQueueRenderer = optObj(tabs.optJSONObject(0), "tabRenderer", "content", "musicQueueRenderer");
+            }
+            if (tabs.length() > 1) {
+                String lid = optString(tabs.optJSONObject(1), "tabRenderer", "endpoint", "browseEndpoint", "browseId");
+                if (!lid.isEmpty()) lyricsBrowseId = lid;
+            }
+            if (tabs.length() > 2) {
+                String rid = optString(tabs.optJSONObject(2), "tabRenderer", "endpoint", "browseEndpoint", "browseId");
+                if (!rid.isEmpty()) relatedBrowseId = rid;
+            }
+            if (relatedBrowseId == null) {
+                relatedBrowseId = extractRelatedBrowseId(root);
+            }
+        }
+
+        JSONObject playlistPanelRenderer = continuationPanel != null
+                ? continuationPanel
+                : optObj(musicQueueRenderer, "content", "playlistPanelRenderer");
+
+        String title = "";
+        JSONArray headerSubtitle = optArray(
+                musicQueueRenderer,
+                "header",
+                "musicQueueHeaderRenderer",
+                "subtitle",
+                "runs"
+        );
+        if (headerSubtitle != null) {
+            title = joinRunsText(headerSubtitle);
+        }
+
+        JSONArray items = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        int currentIndex = -1;
+        WatchEndpointSpec automixEndpoint = null;
+        String continuation = extractPanelContinuation(playlistPanelRenderer);
+
+        if (playlistPanelRenderer != null) {
+            JSONArray contents = playlistPanelRenderer.optJSONArray("contents");
+            if (contents != null) {
+                for (int i = 0; i < contents.length(); i++) {
+                    JSONObject entry = contents.optJSONObject(i);
+                    if (entry == null) continue;
+                    JSONObject panelVideo = entry.optJSONObject("playlistPanelVideoRenderer");
+                    if (panelVideo != null) {
+                        JSONObject track = parsePlaylistPanelVideo(panelVideo);
+                        if (track != null) {
+                            String vid = track.optString("youtubeVideoId", "");
+                            if (!vid.isEmpty() && seen.add(vid)) {
+                                if (panelVideo.optBoolean("selected", false) && currentIndex < 0) {
+                                    currentIndex = items.length();
+                                }
+                                items.put(track);
+                            }
+                        }
+                    } else if (i == contents.length() - 1) {
+                        JSONObject watchPlaylistEndpoint = optObj(
+                                entry,
+                                "automixPreviewVideoRenderer",
+                                "content",
+                                "automixPlaylistVideoRenderer",
+                                "navigationEndpoint",
+                                "watchPlaylistEndpoint"
+                        );
+                        if (watchPlaylistEndpoint != null) {
+                            String pid = watchPlaylistEndpoint.optString("playlistId", "").trim();
+                            String params = watchPlaylistEndpoint.optString("params", "").trim();
+                            if (!pid.isEmpty()) {
+                                automixEndpoint = WatchEndpointSpec.fromPlaylistId(pid, params);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (currentIndex < 0) {
+            currentIndex = 0;
+        }
+
+        return new NextPageResult(
+                title,
+                items,
+                currentIndex,
+                requestEndpoint,
+                automixEndpoint,
+                continuation,
+                lyricsBrowseId,
+                relatedBrowseId
+        );
+    }
+
+    private static String extractPanelContinuation(JSONObject panelRenderer) {
+        if (panelRenderer == null) return null;
+        JSONArray continuations = panelRenderer.optJSONArray("continuations");
+        if (continuations == null || continuations.length() == 0) return null;
+        for (int i = 0; i < continuations.length(); i++) {
+            JSONObject c = continuations.optJSONObject(i);
+            if (c == null) continue;
+            String nextToken = optString(c, "nextContinuationData", "continuation").trim();
+            if (!nextToken.isEmpty()) return nextToken;
+            String radioToken = optString(c, "nextRadioContinuationData", "continuation").trim();
+            if (!radioToken.isEmpty()) return radioToken;
+        }
+        return null;
     }
 
     public static String extractRelatedBrowseId(JSONObject nextResponse) {
@@ -282,6 +470,18 @@ public final class InnertubeJsonParser {
         if (node instanceof JSONObject) {
             JSONObject obj = (JSONObject) node;
 
+            JSONObject cardShelf = obj.optJSONObject("musicCardShelfRenderer");
+            if (cardShelf != null) {
+                JSONObject topTrack = parseMusicCardShelfSong(cardShelf);
+                if (topTrack != null) {
+                    String vid = topTrack.optString("youtubeVideoId", "");
+                    if (!vid.isEmpty() && seenIds.add(vid)) {
+                        results.put(topTrack);
+                    }
+                }
+                if (results.length() >= limit) return;
+            }
+
             JSONObject listRenderer = obj.optJSONObject("musicResponsiveListItemRenderer");
             if (listRenderer != null) {
                 JSONObject track = parseMusicResponsiveListItem(listRenderer);
@@ -428,6 +628,33 @@ public final class InnertubeJsonParser {
                 album,
                 thumb,
                 durationSec,
+                explicit,
+                meta.popularity
+        );
+    }
+
+    private static JSONObject parseMusicCardShelfSong(JSONObject renderer) {
+        String videoId = optString(renderer, "onTap", "watchEndpoint", "videoId").trim();
+        if (videoId.isEmpty()) return null;
+
+        JSONArray titleRuns = optArray(renderer, "title", "runs");
+        String title = joinRunsText(titleRuns);
+        if (title.isEmpty()) return null;
+
+        JSONArray subtitleRuns = optArray(renderer, "subtitle", "runs");
+        ParsedMetadata meta = parseRunsMetadata(subtitleRuns);
+        String thumb = extractLastThumbnail(
+                optArray(renderer, "thumbnail", "musicThumbnailRenderer", "thumbnail", "thumbnails")
+        );
+        boolean explicit = hasExplicitBadge(renderer.optJSONArray("subtitleBadges"));
+
+        return buildTrackJson(
+                videoId,
+                title,
+                meta.artist,
+                meta.album,
+                thumb,
+                meta.durationSec,
                 explicit,
                 meta.popularity
         );

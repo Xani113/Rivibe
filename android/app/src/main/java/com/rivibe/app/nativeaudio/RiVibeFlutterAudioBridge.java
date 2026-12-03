@@ -13,6 +13,7 @@ import android.media.AudioManager;
 import android.media.audiofx.AudioEffect;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import androidx.annotation.NonNull;
@@ -40,9 +41,13 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
@@ -99,6 +104,20 @@ public final class RiVibeFlutterAudioBridge
     private volatile long switchGraceUntilMs = 0L;
     private volatile boolean disposed = false;
     private volatile String lastEmittedAudioRoute = "";
+
+    // Velune-style single-source Media3 queue state
+    @Nullable
+    private volatile InnertubeJsonParser.WatchEndpointSpec queueEndpoint = null;
+    @Nullable
+    private volatile String queueContinuation = null;
+    private volatile String queueSeedPlaylistId = "";
+    private volatile boolean infiniteRadioEnabled = true;
+    private volatile boolean hideExplicitEnabled = false;
+    private volatile boolean shuffleEnabled = false;
+    private volatile boolean nextPageInFlight = false;
+    private final Set<String> autoplayTrackIds = ConcurrentHashMap.newKeySet();
+    private final Map<String, Map<String, Object>> knownTrackMaps = new ConcurrentHashMap<>();
+
     @Nullable
     private final AudioManager audioManager;
     @Nullable
@@ -138,22 +157,19 @@ public final class RiVibeFlutterAudioBridge
         public void onMediaItemTransition(MediaItem mediaItem, int reason) {
             MediaController controller = mediaController;
             if (mediaItem == null || controller == null) return;
-            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
-                String prevTrackId = activeTrackId;
-                activeTrackId = mediaItem.mediaId;
-                activeVideoId = extractVideoIdFromMediaItem(mediaItem);
-                currentIsLiveStream = false;
-                switchGraceUntilMs = System.currentTimeMillis() + 3500L;
-                prewarmUpcomingControllerItem(controller);
-                startProgressTicker();
-                emitPlaybackState(controller);
-
-                Map<String, Object> payload = new HashMap<>();
-                payload.put("type", "trackAutoAdvanced");
-                payload.put("previousTrackId", prevTrackId);
-                payload.put("trackId", activeTrackId);
-                sendEvent(payload);
-            }
+            String prevTrackId = activeTrackId;
+            activeTrackId = mediaItem.mediaId;
+            activeVideoId = extractVideoIdFromMediaItem(mediaItem);
+            currentIsLiveStream = false;
+            switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+            prewarmUpcomingControllerItem(controller);
+            startProgressTicker();
+            emitQueueSnapshot(
+                    controller,
+                    prevTrackId,
+                    reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
+            );
+            maybeTriggerQueueContinuation(controller, false);
         }
 
         @Override
@@ -164,10 +180,24 @@ public final class RiVibeFlutterAudioBridge
             if (playbackState == Player.STATE_BUFFERING || controller.isPlaying()) {
                 startProgressTicker();
             } else if (playbackState == Player.STATE_ENDED) {
+                if (infiniteRadioEnabled
+                        && controller.getRepeatMode() == Player.REPEAT_MODE_OFF
+                        && canExtendNativeQueue(controller)) {
+                    maybeTriggerQueueContinuation(controller, true);
+                    return;
+                }
                 Map<String, Object> ended = new HashMap<>();
                 ended.put("type", "playbackEnded");
                 ended.put("trackId", activeTrackId);
                 sendEvent(ended);
+            }
+        }
+
+        @Override
+        public void onRepeatModeChanged(int repeatMode) {
+            MediaController controller = mediaController;
+            if (controller != null) {
+                emitQueueSnapshot(controller, activeTrackId, false);
             }
         }
 
@@ -265,6 +295,19 @@ public final class RiVibeFlutterAudioBridge
             case "getRecommendations" -> handleGetRecommendations(call, result);
             case "playTrack" -> handlePlayTrack(call, result);
             case "setUpcomingQueue" -> handleSetUpcomingQueue(call, result);
+            case "playQueue" -> handlePlayQueue(call, result);
+            case "playQueueIndex" -> handlePlayQueueIndex(call, result);
+            case "skipToNext" -> handleSkipToNext(result);
+            case "skipToPrevious" -> handleSkipToPrevious(call, result);
+            case "addToQueue" -> handleAddToQueue(call, result);
+            case "playNext" -> handlePlayNext(call, result);
+            case "removeFromQueue" -> handleRemoveFromQueue(call, result);
+            case "moveQueueItem" -> handleMoveQueueItem(call, result);
+            case "clearUpcomingQueue" -> handleClearUpcomingQueue(result);
+            case "reorderUpcomingQueue" -> handleReorderUpcomingQueue(call, result);
+            case "setInfiniteRadio" -> handleSetInfiniteRadio(call, result);
+            case "setHideExplicit" -> handleSetHideExplicit(call, result);
+            case "getQueueSnapshot" -> handleGetQueueSnapshot(result);
             case "setRepeatMode" -> handleSetRepeatMode(call, result);
             case "pause" -> handlePause(result);
             case "resume" -> handleResume(result);
@@ -519,28 +562,753 @@ public final class RiVibeFlutterAudioBridge
                 result.success(null);
                 return;
             }
-            AudioQualityConfig.AudioEngineConfig cfg =
-                    NativeStreamRegistry.getInstance().getAudioConfig();
-            boolean allowUpcoming = cfg.crossfadeSec > 0 || cfg.gapless;
             int count = controller.getMediaItemCount();
             if (count > 0) {
                 int currentIdx = Math.max(0, controller.getCurrentMediaItemIndex());
                 if (count > currentIdx + 1) {
                     controller.removeMediaItems(currentIdx + 1, count);
                 }
-                if (allowUpcoming && !upcomingItems.isEmpty()) {
+                if (!upcomingItems.isEmpty()) {
                     controller.addMediaItems(upcomingItems);
                 }
+                prewarmUpcomingControllerItem(controller);
+                emitQueueSnapshot(controller, activeTrackId, false);
             }
             result.success(null);
         });
     }
 
+    private void handlePlayQueue(MethodCall call, MethodChannel.Result result) {
+        String mode = strArg(call, "mode", "list");
+        String playlistId = strArg(call, "playlistId", "").trim();
+        int startIndex = Math.max(0, intArg(call, "startIndex", 0));
+        boolean infiniteRadio = boolArg(call, "infiniteRadio", true);
+        boolean hideExplicit = boolArg(call, "hideExplicit", false);
+        boolean keepCurrentPlayback = boolArg(call, "keepCurrentPlayback", false);
+        boolean shuffle = boolArg(call, "shuffle", false);
+        boolean alreadyShuffled = boolArg(call, "alreadyShuffled", false);
+        boolean playWhenReady = boolArg(call, "playWhenReady", true);
+
+        if (!keepCurrentPlayback && knownTrackMaps.size() > 600) {
+            knownTrackMaps.clear();
+        }
+
+        List<Map<String, Object>> rawTracks = call.argument("tracks");
+        List<String> providedAutoplayIds = call.argument("autoplayIds");
+
+        List<MediaItem> initialItems = new ArrayList<>();
+        if (rawTracks != null) {
+            for (Map<String, Object> raw : rawTracks) {
+                MediaItem item = buildMediaItemFromMap(raw);
+                if (item != null) {
+                    initialItems.add(item);
+                }
+            }
+        }
+        if (initialItems.isEmpty()) {
+            result.error("EMPTY_QUEUE", "At least one playable track is required", null);
+            return;
+        }
+
+        final int clampedStart = Math.max(0, Math.min(startIndex, initialItems.size() - 1));
+        final MediaItem seedItem = initialItems.get(clampedStart);
+        final String seedVid = extractVideoIdFromMediaItem(seedItem);
+        final long gen = playCommandGen.incrementAndGet();
+
+        this.infiniteRadioEnabled = infiniteRadio;
+        this.hideExplicitEnabled = hideExplicit;
+        this.shuffleEnabled = shuffle;
+        this.queueEndpoint = null;
+        this.queueContinuation = null;
+        this.queueSeedPlaylistId = playlistId;
+        this.nextPageInFlight = false;
+        this.autoplayTrackIds.clear();
+        if (providedAutoplayIds != null) {
+            this.autoplayTrackIds.addAll(providedAutoplayIds);
+        }
+
+        final boolean useYouTubeRadio =
+                "youtube_radio".equals(mode) && initialItems.size() == 1 && !seedVid.isEmpty();
+
+        withController(result, controller -> {
+            if (gen != playCommandGen.get()) {
+                result.success(buildQueueSnapshotMap(controller, activeTrackId, false));
+                return;
+            }
+
+            if (useYouTubeRadio) {
+                if (keepCurrentPlayback
+                        && controller.getMediaItemCount() > 0
+                        && controller.getCurrentMediaItem() != null
+                        && seedItem.mediaId.equals(controller.getCurrentMediaItem().mediaId)) {
+                    int currIdx = Math.max(0, controller.getCurrentMediaItemIndex());
+                    int count = controller.getMediaItemCount();
+                    if (count > currIdx + 1) {
+                        controller.removeMediaItems(currIdx + 1, count);
+                    }
+                    activeTrackId = seedItem.mediaId;
+                    activeVideoId = seedVid;
+                } else {
+                    activeTrackId = seedItem.mediaId;
+                    activeVideoId = seedVid;
+                    currentIsLiveStream = false;
+                    switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+                    controller.setVolume(currentMuted ? 0f : currentVolume);
+                    controller.setPlayWhenReady(playWhenReady);
+                    controller.setMediaItems(Collections.singletonList(seedItem), 0, 0L);
+                    controller.prepare();
+                    if (playWhenReady) {
+                        controller.play();
+                    }
+                    startProgressTicker();
+                }
+
+                Map<String, Object> immediateSnap = buildQueueSnapshotMap(controller, activeTrackId, false);
+                sendEvent(immediateSnap);
+                result.success(immediateSnap);
+
+                // Velune YouTubeQueue.radio pattern: preload seed item immediately, then fetch YouTube.next + automix
+                networkExecutor.execute(() -> {
+                    try {
+                        InnertubeJsonParser.NextPageResult nextResult =
+                                NativeStreamRegistry.getInstance()
+                                        .getInnertubeClient()
+                                        .fetchNextPage(InnertubeJsonParser.WatchEndpointSpec.fromVideoId(seedVid), null);
+                        if (nextResult == null) return;
+                        mainHandler.post(() -> {
+                            MediaController c = mediaController;
+                            if (disposed || c == null || !c.isConnected() || gen != playCommandGen.get()) {
+                                return;
+                            }
+                            applyInitialYouTubeRadioResult(c, seedItem, seedVid, nextResult);
+                        });
+                    } catch (Exception ignored) {
+                        // Seed track continues playing cleanly even if YouTube.next fails offline.
+                    }
+                });
+                return;
+            }
+
+            List<MediaItem> orderedItems = new ArrayList<>(initialItems);
+            if (shuffle && !alreadyShuffled && orderedItems.size() - 1 - clampedStart > 1) {
+                List<MediaItem> tail = new ArrayList<>(orderedItems.subList(clampedStart + 1, orderedItems.size()));
+                Collections.shuffle(tail);
+                orderedItems = new ArrayList<>(orderedItems.subList(0, clampedStart + 1));
+                orderedItems.addAll(tail);
+            }
+
+            if (!playlistId.isEmpty() && !playlistId.startsWith("local-")) {
+                queueEndpoint = InnertubeJsonParser.WatchEndpointSpec.fromPlaylistId(playlistId, "wAEB");
+            }
+
+            activeTrackId = seedItem.mediaId;
+            activeVideoId = seedVid;
+            currentIsLiveStream = false;
+            switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+            controller.setVolume(currentMuted ? 0f : currentVolume);
+            controller.setPlayWhenReady(playWhenReady);
+            controller.setMediaItems(orderedItems, clampedStart, 0L);
+            controller.prepare();
+            if (playWhenReady) {
+                controller.play();
+            }
+            prewarmUpcomingControllerItem(controller);
+            startProgressTicker();
+
+            Map<String, Object> snap = buildQueueSnapshotMap(controller, activeTrackId, false);
+            sendEvent(snap);
+            result.success(snap);
+            maybeTriggerQueueContinuation(controller, false);
+        });
+    }
+
+    private void applyInitialYouTubeRadioResult(
+            MediaController controller,
+            MediaItem seedItem,
+            String seedVid,
+            InnertubeJsonParser.NextPageResult nextResult
+    ) {
+        queueEndpoint = nextResult.endpoint;
+        queueContinuation = nextResult.continuation;
+
+        JSONArray arr = nextResult.items;
+        if (arr == null || arr.length() == 0) return;
+
+        final boolean shuffleNow = this.shuffleEnabled;
+        Set<String> existingIds = new HashSet<>();
+        int existingCount = controller.getMediaItemCount();
+        for (int i = 0; i < existingCount; i++) {
+            existingIds.add(controller.getMediaItemAt(i).mediaId);
+        }
+
+        List<MediaItem> beforeItems = new ArrayList<>();
+        List<MediaItem> afterItems = new ArrayList<>();
+        boolean passedSeed = false;
+
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject obj = arr.optJSONObject(i);
+            if (obj == null) continue;
+            if (hideExplicitEnabled && obj.optBoolean("explicit", false)) continue;
+            String vid = obj.optString("youtubeVideoId", "").trim();
+            if (vid.isEmpty()) continue;
+            if (vid.equals(seedVid)) {
+                passedSeed = true;
+                continue;
+            }
+            MediaItem item = buildMediaItemFromJson(obj);
+            if (item == null || !existingIds.add(item.mediaId)) continue;
+            autoplayTrackIds.add(item.mediaId);
+            if (!shuffleNow && !passedSeed && i < nextResult.currentIndex) {
+                beforeItems.add(item);
+            } else {
+                afterItems.add(item);
+            }
+        }
+
+        if (shuffleNow && afterItems.size() > 1) {
+            Collections.shuffle(afterItems);
+        }
+
+        if (!beforeItems.isEmpty()) {
+            controller.addMediaItems(0, beforeItems);
+        }
+        if (!afterItems.isEmpty()) {
+            controller.addMediaItems(afterItems);
+        }
+        prewarmUpcomingControllerItem(controller);
+        emitQueueSnapshot(controller, activeTrackId, false);
+        maybeTriggerQueueContinuation(controller, false);
+    }
+
+    private void handlePlayQueueIndex(MethodCall call, MethodChannel.Result result) {
+        int index = intArg(call, "index", -1);
+        withController(result, controller -> {
+            int count = controller.getMediaItemCount();
+            if (index < 0 || index >= count) {
+                result.success(buildQueueSnapshotMap(controller, activeTrackId, false));
+                return;
+            }
+            MediaItem target = controller.getMediaItemAt(index);
+            String prevId = activeTrackId;
+            activeTrackId = target.mediaId;
+            activeVideoId = extractVideoIdFromMediaItem(target);
+            currentIsLiveStream = false;
+            switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+            controller.setVolume(currentMuted ? 0f : currentVolume);
+            controller.setPlayWhenReady(true);
+            controller.seekToDefaultPosition(index);
+            controller.prepare();
+            controller.play();
+            prewarmUpcomingControllerItem(controller);
+            startProgressTicker();
+            Map<String, Object> snap = buildQueueSnapshotMap(controller, prevId, false);
+            sendEvent(snap);
+            result.success(snap);
+            maybeTriggerQueueContinuation(controller, false);
+        });
+    }
+
+    private void handleSkipToNext(MethodChannel.Result result) {
+        withController(result, controller -> {
+            int count = controller.getMediaItemCount();
+            if (count == 0) {
+                result.success(null);
+                return;
+            }
+            int currIdx = Math.max(0, controller.getCurrentMediaItemIndex());
+            if (currIdx + 1 < count) {
+                MediaItem target = controller.getMediaItemAt(currIdx + 1);
+                String prevId = activeTrackId;
+                activeTrackId = target.mediaId;
+                activeVideoId = extractVideoIdFromMediaItem(target);
+                switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+                controller.setPlayWhenReady(true);
+                controller.seekToDefaultPosition(currIdx + 1);
+                controller.prepare();
+                controller.play();
+                prewarmUpcomingControllerItem(controller);
+                startProgressTicker();
+                emitQueueSnapshot(controller, prevId, false);
+                maybeTriggerQueueContinuation(controller, false);
+                result.success(null);
+                return;
+            }
+            if (controller.getRepeatMode() == Player.REPEAT_MODE_ALL) {
+                controller.setPlayWhenReady(true);
+                controller.seekToDefaultPosition(0);
+                controller.prepare();
+                controller.play();
+                prewarmUpcomingControllerItem(controller);
+                startProgressTicker();
+                result.success(null);
+                return;
+            }
+            if (infiniteRadioEnabled && canExtendNativeQueue(controller)) {
+                maybeTriggerQueueContinuation(controller, true);
+                result.success(null);
+                return;
+            }
+            // User explicitly skipped past end without radio -> wrap to index 0
+            controller.setPlayWhenReady(true);
+            controller.seekToDefaultPosition(0);
+            controller.prepare();
+            controller.play();
+            result.success(null);
+        });
+    }
+
+    private void handleSkipToPrevious(MethodCall call, MethodChannel.Result result) {
+        boolean forcePrevious = boolArg(call, "forcePrevious", false);
+        withController(result, controller -> {
+            int count = controller.getMediaItemCount();
+            if (count == 0) {
+                result.success(null);
+                return;
+            }
+            int currIdx = Math.max(0, controller.getCurrentMediaItemIndex());
+            if (!forcePrevious && controller.getCurrentPosition() > 3000L) {
+                controller.seekTo(0L);
+                emitPlaybackState(controller);
+                result.success(null);
+                return;
+            }
+            if (currIdx > 0) {
+                MediaItem target = controller.getMediaItemAt(currIdx - 1);
+                String prevId = activeTrackId;
+                activeTrackId = target.mediaId;
+                activeVideoId = extractVideoIdFromMediaItem(target);
+                switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+                controller.setPlayWhenReady(true);
+                controller.seekToDefaultPosition(currIdx - 1);
+                controller.prepare();
+                controller.play();
+                prewarmUpcomingControllerItem(controller);
+                startProgressTicker();
+                emitQueueSnapshot(controller, prevId, false);
+            } else if (controller.getRepeatMode() == Player.REPEAT_MODE_ALL && count > 1) {
+                int lastIdx = count - 1;
+                MediaItem target = controller.getMediaItemAt(lastIdx);
+                String prevId = activeTrackId;
+                activeTrackId = target.mediaId;
+                activeVideoId = extractVideoIdFromMediaItem(target);
+                switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+                controller.setPlayWhenReady(true);
+                controller.seekToDefaultPosition(lastIdx);
+                controller.prepare();
+                controller.play();
+                prewarmUpcomingControllerItem(controller);
+                startProgressTicker();
+                emitQueueSnapshot(controller, prevId, false);
+            } else {
+                controller.seekTo(0L);
+                emitPlaybackState(controller);
+            }
+            result.success(null);
+        });
+    }
+
+    private void handleAddToQueue(MethodCall call, MethodChannel.Result result) {
+        List<Map<String, Object>> rawTracks = call.argument("tracks");
+        if (rawTracks == null || rawTracks.isEmpty()) {
+            result.success(null);
+            return;
+        }
+        List<MediaItem> additions = new ArrayList<>();
+        for (Map<String, Object> raw : rawTracks) {
+            MediaItem item = buildMediaItemFromMap(raw);
+            if (item != null) additions.add(item);
+        }
+        if (additions.isEmpty()) {
+            result.success(null);
+            return;
+        }
+        withController(result, controller -> {
+            if (controller.getMediaItemCount() == 0) {
+                MediaItem first = additions.get(0);
+                activeTrackId = first.mediaId;
+                activeVideoId = extractVideoIdFromMediaItem(first);
+                for (MediaItem item : additions) autoplayTrackIds.remove(item.mediaId);
+                controller.setMediaItems(additions, 0, 0L);
+                controller.prepare();
+                controller.play();
+                emitQueueSnapshot(controller, "", false);
+                result.success(null);
+                return;
+            }
+
+            int currIdx = Math.max(0, controller.getCurrentMediaItemIndex());
+            for (MediaItem item : additions) {
+                autoplayTrackIds.remove(item.mediaId);
+                removeUpcomingAutoplayDuplicate(controller, currIdx, item.mediaId);
+            }
+            int insertIdx = findFirstUpcomingAutoplayIndex(controller, currIdx);
+            controller.addMediaItems(insertIdx, additions);
+            prewarmUpcomingControllerItem(controller);
+            emitQueueSnapshot(controller, activeTrackId, false);
+            result.success(null);
+        });
+    }
+
+    private void handlePlayNext(MethodCall call, MethodChannel.Result result) {
+        List<Map<String, Object>> rawTracks = call.argument("tracks");
+        if (rawTracks == null || rawTracks.isEmpty()) {
+            result.success(null);
+            return;
+        }
+        List<MediaItem> additions = new ArrayList<>();
+        for (Map<String, Object> raw : rawTracks) {
+            MediaItem item = buildMediaItemFromMap(raw);
+            if (item != null) additions.add(item);
+        }
+        if (additions.isEmpty()) {
+            result.success(null);
+            return;
+        }
+        withController(result, controller -> {
+            if (controller.getMediaItemCount() == 0) {
+                MediaItem first = additions.get(0);
+                activeTrackId = first.mediaId;
+                activeVideoId = extractVideoIdFromMediaItem(first);
+                for (MediaItem item : additions) autoplayTrackIds.remove(item.mediaId);
+                controller.setMediaItems(additions, 0, 0L);
+                controller.prepare();
+                controller.play();
+                emitQueueSnapshot(controller, "", false);
+                result.success(null);
+                return;
+            }
+            int currIdx = Math.max(0, controller.getCurrentMediaItemIndex());
+            for (MediaItem item : additions) {
+                autoplayTrackIds.remove(item.mediaId);
+                removeUpcomingAutoplayDuplicate(controller, currIdx, item.mediaId);
+            }
+            int insertIdx = Math.min(controller.getMediaItemCount(), currIdx + 1);
+            controller.addMediaItems(insertIdx, additions);
+            prewarmUpcomingControllerItem(controller);
+            emitQueueSnapshot(controller, activeTrackId, false);
+            result.success(null);
+        });
+    }
+
+    private void handleRemoveFromQueue(MethodCall call, MethodChannel.Result result) {
+        int index = intArg(call, "index", -1);
+        withController(result, controller -> {
+            int count = controller.getMediaItemCount();
+            if (index < 0 || index >= count) {
+                result.success(null);
+                return;
+            }
+            String removedId = controller.getMediaItemAt(index).mediaId;
+            autoplayTrackIds.remove(removedId);
+            if (count == 1) {
+                activeTrackId = "";
+                activeVideoId = "";
+                currentIsLiveStream = false;
+                queueEndpoint = null;
+                queueContinuation = null;
+                controller.stop();
+                controller.clearMediaItems();
+                emitQueueSnapshot(controller, removedId, false);
+                result.success(null);
+                return;
+            }
+            int currIdx = Math.max(0, controller.getCurrentMediaItemIndex());
+            boolean removingCurrent = (index == currIdx);
+            boolean wasPlaying = controller.isPlaying() || controller.getPlayWhenReady();
+            String prevId = activeTrackId;
+            controller.removeMediaItem(index);
+            if (removingCurrent) {
+                MediaItem nextCurrent = controller.getCurrentMediaItem();
+                if (nextCurrent != null) {
+                    activeTrackId = nextCurrent.mediaId;
+                    activeVideoId = extractVideoIdFromMediaItem(nextCurrent);
+                    if (wasPlaying) {
+                        controller.prepare();
+                        controller.play();
+                    }
+                }
+            }
+            prewarmUpcomingControllerItem(controller);
+            emitQueueSnapshot(controller, removingCurrent ? prevId : activeTrackId, false);
+            result.success(null);
+        });
+    }
+
+    private void handleMoveQueueItem(MethodCall call, MethodChannel.Result result) {
+        int fromIndex = intArg(call, "fromIndex", -1);
+        int toIndex = intArg(call, "toIndex", -1);
+        withController(result, controller -> {
+            int count = controller.getMediaItemCount();
+            if (fromIndex >= 0 && fromIndex < count && toIndex >= 0 && toIndex < count && fromIndex != toIndex) {
+                controller.moveMediaItem(fromIndex, toIndex);
+                prewarmUpcomingControllerItem(controller);
+                emitQueueSnapshot(controller, activeTrackId, false);
+            }
+            result.success(null);
+        });
+    }
+
+    private void handleClearUpcomingQueue(MethodChannel.Result result) {
+        withController(result, controller -> {
+            int count = controller.getMediaItemCount();
+            if (count > 1) {
+                int currIdx = Math.max(0, Math.min(controller.getCurrentMediaItemIndex(), count - 1));
+                if (count > currIdx + 1) {
+                    controller.removeMediaItems(currIdx + 1, count);
+                }
+                if (currIdx > 0) {
+                    controller.removeMediaItems(0, currIdx);
+                }
+            }
+            queueContinuation = null;
+            autoplayTrackIds.clear();
+            emitQueueSnapshot(controller, activeTrackId, false);
+            result.success(null);
+        });
+    }
+
+    private void handleReorderUpcomingQueue(MethodCall call, MethodChannel.Result result) {
+        List<Map<String, Object>> rawTracks = call.argument("tracks");
+        String anchorTrackId = strArg(call, "anchorTrackId", "").trim();
+        boolean shuffleUpdate = boolArg(call, "shuffle", this.shuffleEnabled);
+        this.shuffleEnabled = shuffleUpdate;
+        withController(result, controller -> {
+            int count = controller.getMediaItemCount();
+            if (count == 0) {
+                result.success(buildQueueSnapshotMap(controller, activeTrackId, false));
+                return;
+            }
+            int currIdx = Math.max(0, Math.min(controller.getCurrentMediaItemIndex(), count - 1));
+            MediaItem currItem = controller.getMediaItemAt(currIdx);
+            String currId = currItem.mediaId != null ? currItem.mediaId : "";
+
+            // Guard against race where playback already transitioned past anchorTrackId:
+            // never re-insert current track into Up Next or clobber post-transition queue order.
+            if (!anchorTrackId.isEmpty() && !currId.isEmpty() && !anchorTrackId.equals(currId)) {
+                int upcomingCount = count - (currIdx + 1);
+                if (shuffleUpdate && upcomingCount > 1) {
+                    List<MediaItem> existingUpcoming = new ArrayList<>(upcomingCount);
+                    for (int i = currIdx + 1; i < count; i++) {
+                        existingUpcoming.add(controller.getMediaItemAt(i));
+                    }
+                    Collections.shuffle(existingUpcoming);
+                    controller.replaceMediaItems(currIdx + 1, count, existingUpcoming);
+                }
+                prewarmUpcomingControllerItem(controller);
+                Map<String, Object> snap = buildQueueSnapshotMap(controller, activeTrackId, false);
+                sendEvent(snap);
+                result.success(snap);
+                return;
+            }
+
+            List<MediaItem> nextUpcoming = new ArrayList<>();
+            if (rawTracks != null && !rawTracks.isEmpty()) {
+                Set<String> seenUpcomingIds = new HashSet<>();
+                for (Map<String, Object> raw : rawTracks) {
+                    MediaItem item = buildMediaItemFromMap(raw);
+                    if (item == null) continue;
+                    String id = item.mediaId != null ? item.mediaId : "";
+                    if (!currId.isEmpty() && id.equals(currId)) continue;
+                    if (!id.isEmpty() && !seenUpcomingIds.add(id)) continue;
+                    nextUpcoming.add(item);
+                }
+            }
+            controller.replaceMediaItems(currIdx + 1, count, nextUpcoming);
+            prewarmUpcomingControllerItem(controller);
+            Map<String, Object> snap = buildQueueSnapshotMap(controller, activeTrackId, false);
+            sendEvent(snap);
+            result.success(snap);
+        });
+    }
+
+    private void handleSetInfiniteRadio(MethodCall call, MethodChannel.Result result) {
+        this.infiniteRadioEnabled = boolArg(call, "enabled", true);
+        MediaController controller = mediaController;
+        if (controller != null && controller.isConnected() && this.infiniteRadioEnabled) {
+            maybeTriggerQueueContinuation(controller, false);
+        }
+        result.success(null);
+    }
+
+    private void handleSetHideExplicit(MethodCall call, MethodChannel.Result result) {
+        this.hideExplicitEnabled = boolArg(call, "enabled", false);
+        result.success(null);
+    }
+
+    private void handleGetQueueSnapshot(MethodChannel.Result result) {
+        withController(result, controller -> result.success(buildQueueSnapshotMap(controller, activeTrackId, false)));
+    }
+
+    private static void removeUpcomingAutoplayDuplicate(
+            MediaController controller,
+            int currIdx,
+            String trackId
+    ) {
+        // Not strictly limited to autoplay in case user queues an autoplay track earlier in Up Next
+        for (int i = controller.getMediaItemCount() - 1; i > currIdx; i--) {
+            if (trackId.equals(controller.getMediaItemAt(i).mediaId)) {
+                controller.removeMediaItem(i);
+            }
+        }
+    }
+
+    private int findFirstUpcomingAutoplayIndex(MediaController controller, int currIdx) {
+        int count = controller.getMediaItemCount();
+        for (int i = currIdx + 1; i < count; i++) {
+            if (autoplayTrackIds.contains(controller.getMediaItemAt(i).mediaId)) {
+                return i;
+            }
+        }
+        return count;
+    }
+
+    private boolean canExtendNativeQueue(MediaController controller) {
+        if (queueContinuation != null && !queueContinuation.isEmpty()) return true;
+        if (queueEndpoint != null && !queueEndpoint.isEmpty()) return true;
+        if (queueSeedPlaylistId != null && !queueSeedPlaylistId.isEmpty() && !queueSeedPlaylistId.startsWith("local-")) {
+            return true;
+        }
+        int count = controller.getMediaItemCount();
+        for (int i = count - 1; i >= 0; i--) {
+            if (!extractVideoIdFromMediaItem(controller.getMediaItemAt(i)).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void maybeTriggerQueueContinuation(MediaController controller, boolean advanceAndPlayOnAppend) {
+        if (!infiniteRadioEnabled) return;
+        if (controller.getRepeatMode() != Player.REPEAT_MODE_OFF) return;
+        int count = controller.getMediaItemCount();
+        if (count == 0) return;
+
+        int currIdx = Math.max(0, Math.min(controller.getCurrentMediaItemIndex(), count - 1));
+        int remaining = count - 1 - currIdx;
+
+        final String token = this.queueContinuation;
+        final boolean hasContinuation = token != null && !token.isEmpty();
+        if (hasContinuation) {
+            if (!advanceAndPlayOnAppend && remaining > 5) return;
+        } else {
+            if (!advanceAndPlayOnAppend && remaining > 1) return;
+        }
+        if (nextPageInFlight) return;
+
+        InnertubeJsonParser.WatchEndpointSpec targetEndpoint = this.queueEndpoint;
+        String targetContinuation = hasContinuation ? token : null;
+
+        if (!hasContinuation && (targetEndpoint == null || targetEndpoint.isEmpty())) {
+            String seedVid = extractVideoIdFromMediaItem(controller.getMediaItemAt(currIdx));
+            if (seedVid.isEmpty()) {
+                for (int i = count - 1; i >= 0; i--) {
+                    seedVid = extractVideoIdFromMediaItem(controller.getMediaItemAt(i));
+                    if (!seedVid.isEmpty()) break;
+                }
+            }
+            if (seedVid.isEmpty()) {
+                if (advanceAndPlayOnAppend) {
+                    Map<String, Object> ended = new HashMap<>();
+                    ended.put("type", "playbackEnded");
+                    ended.put("trackId", activeTrackId);
+                    sendEvent(ended);
+                }
+                return;
+            }
+            targetEndpoint = InnertubeJsonParser.WatchEndpointSpec.fromVideoId(seedVid);
+        }
+
+        final long gen = playCommandGen.get();
+        final InnertubeJsonParser.WatchEndpointSpec reqEndpoint = targetEndpoint;
+        final String reqContinuation = targetContinuation;
+        nextPageInFlight = true;
+
+        networkExecutor.execute(() -> {
+            try {
+                InnertubeJsonParser.NextPageResult res =
+                        NativeStreamRegistry.getInstance()
+                                .getInnertubeClient()
+                                .fetchNextPage(reqEndpoint, reqContinuation);
+                mainHandler.post(() -> {
+                    nextPageInFlight = false;
+                    MediaController c = mediaController;
+                    if (disposed || c == null || !c.isConnected() || gen != playCommandGen.get()) {
+                        return;
+                    }
+                    queueEndpoint = res != null && res.endpoint != null ? res.endpoint : reqEndpoint;
+                    queueContinuation = res != null ? res.continuation : null;
+
+                    int existingCount = c.getMediaItemCount();
+                    Set<String> existingIds = new HashSet<>();
+                    for (int i = 0; i < existingCount; i++) {
+                        existingIds.add(c.getMediaItemAt(i).mediaId);
+                    }
+
+                    List<MediaItem> additions = new ArrayList<>();
+                    if (res != null && res.items != null) {
+                        for (int i = 0; i < res.items.length(); i++) {
+                            JSONObject obj = res.items.optJSONObject(i);
+                            if (obj == null) continue;
+                            if (hideExplicitEnabled && obj.optBoolean("explicit", false)) continue;
+                            MediaItem item = buildMediaItemFromJson(obj);
+                            if (item != null && existingIds.add(item.mediaId)) {
+                                autoplayTrackIds.add(item.mediaId);
+                                additions.add(item);
+                            }
+                        }
+                    }
+
+                    if (!additions.isEmpty()) {
+                        if (this.shuffleEnabled && additions.size() > 1) {
+                            Collections.shuffle(additions);
+                        }
+                        c.addMediaItems(additions);
+                        prewarmUpcomingControllerItem(c);
+                        emitQueueSnapshot(c, activeTrackId, false);
+                        if (advanceAndPlayOnAppend && c.getMediaItemCount() > existingCount) {
+                            MediaItem nextTarget = c.getMediaItemAt(existingCount);
+                            String prevId = activeTrackId;
+                            activeTrackId = nextTarget.mediaId;
+                            activeVideoId = extractVideoIdFromMediaItem(nextTarget);
+                            switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+                            c.setPlayWhenReady(true);
+                            c.seekToDefaultPosition(existingCount);
+                            c.prepare();
+                            c.play();
+                            startProgressTicker();
+                            emitQueueSnapshot(c, prevId, true);
+                        }
+                    } else if (advanceAndPlayOnAppend) {
+                        Map<String, Object> ended = new HashMap<>();
+                        ended.put("type", "playbackEnded");
+                        ended.put("trackId", activeTrackId);
+                        sendEvent(ended);
+                    }
+                });
+            } catch (Exception ex) {
+                mainHandler.post(() -> {
+                    nextPageInFlight = false;
+                    if (advanceAndPlayOnAppend && gen == playCommandGen.get()) {
+                        Map<String, Object> ended = new HashMap<>();
+                        ended.put("type", "playbackEnded");
+                        ended.put("trackId", activeTrackId);
+                        sendEvent(ended);
+                    }
+                });
+            }
+        });
+    }
+
     private void handleSetRepeatMode(MethodCall call, MethodChannel.Result result) {
         String mode = strArg(call, "mode", "off");
-        int repeatInt = "one".equals(mode) ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF;
+        int repeatInt = switch (mode) {
+            case "one" -> Player.REPEAT_MODE_ONE;
+            case "all" -> Player.REPEAT_MODE_ALL;
+            default -> Player.REPEAT_MODE_OFF;
+        };
         withController(result, controller -> {
             controller.setRepeatMode(repeatInt);
+            emitQueueSnapshot(controller, activeTrackId, false);
             result.success(null);
         });
     }
@@ -602,8 +1370,14 @@ public final class RiVibeFlutterAudioBridge
             activeTrackId = "";
             activeVideoId = "";
             currentIsLiveStream = false;
+            queueEndpoint = null;
+            queueContinuation = null;
+            queueSeedPlaylistId = "";
+            nextPageInFlight = false;
+            autoplayTrackIds.clear();
             controller.stop();
             controller.clearMediaItems();
+            emitQueueSnapshot(controller, "", false);
             emitPlaybackState(controller);
             result.success(null);
         });
@@ -1141,6 +1915,49 @@ public final class RiVibeFlutterAudioBridge
         networkExecutor.shutdownNow();
     }
 
+    @Nullable
+    private MediaItem buildMediaItemFromMap(@Nullable Map<String, Object> obj) {
+        if (obj == null) return null;
+        int durationSec = obj.get("durationSec") instanceof Number n ? n.intValue() : 200;
+        String source = strVal(obj.get("source"), "youtube");
+        boolean explicit = Boolean.TRUE.equals(obj.get("explicit"));
+        int popularity = obj.get("popularity") instanceof Number n ? n.intValue() : 78;
+        return buildMediaItem(
+                strVal(obj.get("trackId"), strVal(obj.get("id"), "")),
+                strVal(obj.get("title"), "RiVibe Track"),
+                strVal(obj.get("artist"), "RiVibe"),
+                strVal(obj.get("album"), "RiVibe"),
+                strVal(obj.get("artworkUrl"), ""),
+                strVal(obj.get("youtubeVideoId"), ""),
+                strVal(obj.get("audioUrl"), ""),
+                durationSec,
+                source,
+                explicit,
+                popularity
+        );
+    }
+
+    @Nullable
+    private MediaItem buildMediaItemFromJson(@Nullable JSONObject obj) {
+        if (obj == null) return null;
+        String vid = obj.optString("youtubeVideoId", "").trim();
+        String rawId = obj.optString("id", "").trim();
+        String trackId = !vid.isEmpty() ? ("yt-" + vid) : rawId;
+        return buildMediaItem(
+                trackId,
+                obj.optString("title", "RiVibe Track"),
+                obj.optString("artist", "YouTube Music"),
+                obj.optString("album", "YouTube Music"),
+                obj.optString("artworkUrl", ""),
+                vid,
+                obj.optString("audioUrl", ""),
+                obj.optInt("durationSec", 200),
+                obj.optString("source", "youtube"),
+                obj.optBoolean("explicit", false),
+                obj.optInt("popularity", 78)
+        );
+    }
+
     private MediaItem buildMediaItem(
             String trackId,
             String title,
@@ -1149,6 +1966,34 @@ public final class RiVibeFlutterAudioBridge
             String artworkUrl,
             String youtubeVideoId,
             String audioUrl
+    ) {
+        return buildMediaItem(
+                trackId,
+                title,
+                artist,
+                album,
+                artworkUrl,
+                youtubeVideoId,
+                audioUrl,
+                200,
+                "youtube",
+                false,
+                78
+        );
+    }
+
+    private MediaItem buildMediaItem(
+            String trackId,
+            String title,
+            String artist,
+            String album,
+            String artworkUrl,
+            String youtubeVideoId,
+            String audioUrl,
+            int durationSec,
+            String source,
+            boolean explicit,
+            int popularity
     ) {
         String cleanVid = youtubeVideoId != null ? youtubeVideoId.replace("yt-", "").trim() : "";
         String cleanAudioUrl = audioUrl != null ? audioUrl.trim() : "";
@@ -1159,21 +2004,78 @@ public final class RiVibeFlutterAudioBridge
         File cachedFile = NativeStreamRegistry.getInstance()
                 .getOfflineCacheManager(appContext)
                 .findCachedFileForKey(trackId, cleanVid);
-        Uri mediaUri = (cachedFile != null && cachedFile.exists() && cachedFile.length() > 0)
-                ? Uri.fromFile(cachedFile)
-                : (!cleanVid.isEmpty()
-                        ? Uri.parse(RiVibePlaybackService.NATIVE_TRACK_SCHEME + "://yt/" + cleanVid)
-                        : Uri.parse(cleanAudioUrl));
-
-        MediaMetadata.Builder metadataBuilder = new MediaMetadata.Builder()
-                .setTitle(title != null && !title.isEmpty() ? title : "RiVibe Track")
-                .setArtist(artist != null && !artist.isEmpty() ? artist : "RiVibe")
-                .setAlbumTitle(album != null && !album.isEmpty() ? album : "RiVibe");
-        if (artworkUrl != null && !artworkUrl.isEmpty()) {
-            metadataBuilder.setArtworkUri(Uri.parse(artworkUrl));
+        boolean hasDirectLocalUri = !cleanAudioUrl.isEmpty()
+                && (cleanAudioUrl.startsWith("content://")
+                        || cleanAudioUrl.startsWith("file://")
+                        || cleanAudioUrl.startsWith("/"));
+        Uri mediaUri;
+        if (hasDirectLocalUri && (cleanVid.isEmpty() || "local".equalsIgnoreCase(source))) {
+            mediaUri = cleanAudioUrl.startsWith("/")
+                    ? Uri.fromFile(new File(cleanAudioUrl))
+                    : Uri.parse(cleanAudioUrl);
+        } else if (cachedFile != null && cachedFile.exists() && cachedFile.length() > 0) {
+            mediaUri = Uri.fromFile(cachedFile);
+        } else if (!cleanVid.isEmpty()) {
+            mediaUri = Uri.parse(RiVibePlaybackService.NATIVE_TRACK_SCHEME + "://yt/" + cleanVid);
+        } else {
+            mediaUri = cleanAudioUrl.startsWith("/")
+                    ? Uri.fromFile(new File(cleanAudioUrl))
+                    : Uri.parse(cleanAudioUrl);
         }
 
-        String resolvedId = (trackId != null && !trackId.isEmpty()) ? trackId : cleanVid;
+        String safeTitle = title != null && !title.isEmpty() ? title : "RiVibe Track";
+        String safeArtist = artist != null && !artist.isEmpty() ? artist : "RiVibe";
+        String safeAlbum = album != null && !album.isEmpty() ? album : "RiVibe";
+        String safeArtwork = artworkUrl != null ? InnertubeJsonParser.toHighResThumbnail(artworkUrl.trim()) : "";
+        if (safeArtwork.isEmpty() && !cleanVid.isEmpty()) {
+            safeArtwork = "https://i.ytimg.com/vi/" + cleanVid + "/hqdefault.jpg";
+        }
+        String resolvedId = (trackId != null && !trackId.isEmpty())
+                ? trackId
+                : (!cleanVid.isEmpty() ? "yt-" + cleanVid : cleanAudioUrl);
+
+        String resolvedSource = (source == null || source.isEmpty())
+                ? (cleanVid.isEmpty() ? "local" : "youtube")
+                : source;
+        int resolvedDuration = durationSec > 0 ? durationSec : 200;
+        int resolvedPopularity = Math.max(1, Math.min(100, popularity));
+
+        Bundle extras = new Bundle();
+        extras.putString("id", resolvedId);
+        extras.putString("title", safeTitle);
+        extras.putString("artist", safeArtist);
+        extras.putString("album", safeAlbum);
+        extras.putString("artworkUrl", safeArtwork);
+        extras.putString("youtubeVideoId", cleanVid);
+        extras.putString("audioUrl", cleanAudioUrl);
+        extras.putInt("durationSec", resolvedDuration);
+        extras.putString("source", resolvedSource);
+        extras.putBoolean("explicit", explicit);
+        extras.putInt("popularity", resolvedPopularity);
+
+        Map<String, Object> cachedTrack = new HashMap<>();
+        cachedTrack.put("id", resolvedId);
+        cachedTrack.put("title", safeTitle);
+        cachedTrack.put("artist", safeArtist);
+        cachedTrack.put("album", safeAlbum);
+        cachedTrack.put("artworkUrl", safeArtwork);
+        cachedTrack.put("youtubeVideoId", cleanVid);
+        cachedTrack.put("audioUrl", cleanAudioUrl);
+        cachedTrack.put("durationSec", resolvedDuration);
+        cachedTrack.put("source", resolvedSource);
+        cachedTrack.put("explicit", explicit);
+        cachedTrack.put("popularity", resolvedPopularity);
+        knownTrackMaps.put(resolvedId, Collections.unmodifiableMap(cachedTrack));
+
+        MediaMetadata.Builder metadataBuilder = new MediaMetadata.Builder()
+                .setTitle(safeTitle)
+                .setArtist(safeArtist)
+                .setAlbumTitle(safeAlbum)
+                .setExtras(extras);
+        if (!safeArtwork.isEmpty()) {
+            metadataBuilder.setArtworkUri(Uri.parse(safeArtwork));
+        }
+
         MediaItem.Builder itemBuilder = new MediaItem.Builder()
                 .setMediaId(resolvedId)
                 .setUri(mediaUri)
@@ -1182,6 +2084,87 @@ public final class RiVibeFlutterAudioBridge
             itemBuilder.setCustomCacheKey(cleanVid);
         }
         return itemBuilder.build();
+    }
+
+    private Map<String, Object> mediaItemToTrackMap(MediaItem item) {
+        Map<String, Object> map = new HashMap<>();
+        MediaMetadata meta = item.mediaMetadata;
+        Bundle extras = meta.extras;
+
+        String vid = extras != null ? extras.getString("youtubeVideoId", "") : "";
+        if (vid.isEmpty()) {
+            vid = extractVideoIdFromMediaItem(item);
+        }
+        String id = extras != null ? extras.getString("id", item.mediaId) : item.mediaId;
+        if (id == null || id.isEmpty()) {
+            id = !vid.isEmpty() ? "yt-" + vid : "";
+        }
+        Map<String, Object> cached = !id.isEmpty() ? knownTrackMaps.get(id) : null;
+
+        if (vid.isEmpty() && cached != null) {
+            Object cachedVid = cached.get("youtubeVideoId");
+            if (cachedVid instanceof String) vid = (String) cachedVid;
+        }
+        String title = extras != null ? extras.getString("title", "") : "";
+        if (title.isEmpty() && meta.title != null) title = meta.title.toString();
+        if (title.isEmpty() && cached != null) {
+            Object cachedTitle = cached.get("title");
+            if (cachedTitle instanceof String) title = (String) cachedTitle;
+        }
+        String artist = extras != null ? extras.getString("artist", "") : "";
+        if (artist.isEmpty() && meta.artist != null) artist = meta.artist.toString();
+        if (artist.isEmpty() && cached != null) {
+            Object cachedArtist = cached.get("artist");
+            if (cachedArtist instanceof String) artist = (String) cachedArtist;
+        }
+        String album = extras != null ? extras.getString("album", "") : "";
+        if (album.isEmpty() && meta.albumTitle != null) album = meta.albumTitle.toString();
+        if (album.isEmpty() && cached != null) {
+            Object cachedAlbum = cached.get("album");
+            if (cachedAlbum instanceof String) album = (String) cachedAlbum;
+        }
+        String artwork = extras != null ? extras.getString("artworkUrl", "") : "";
+        if (artwork.isEmpty() && meta.artworkUri != null) artwork = meta.artworkUri.toString();
+        if (artwork.isEmpty() && cached != null) {
+            Object cachedArtwork = cached.get("artworkUrl");
+            if (cachedArtwork instanceof String) artwork = (String) cachedArtwork;
+        }
+        String audioUrl = extras != null ? extras.getString("audioUrl", "") : "";
+        if (audioUrl.isEmpty() && cached != null) {
+            Object cachedAudio = cached.get("audioUrl");
+            if (cachedAudio instanceof String) audioUrl = (String) cachedAudio;
+        }
+        if (audioUrl.isEmpty() && item.localConfiguration != null && item.localConfiguration.uri != null) {
+            String scheme = item.localConfiguration.uri.getScheme();
+            if (!RiVibePlaybackService.NATIVE_TRACK_SCHEME.equals(scheme)) {
+                audioUrl = item.localConfiguration.uri.toString();
+            }
+        }
+        int durationSec = extras != null
+                ? extras.getInt("durationSec", cached != null && cached.get("durationSec") instanceof Number ? ((Number) cached.get("durationSec")).intValue() : 200)
+                : (cached != null && cached.get("durationSec") instanceof Number ? ((Number) cached.get("durationSec")).intValue() : 200);
+        String source = extras != null
+                ? extras.getString("source", cached != null && cached.get("source") instanceof String ? (String) cached.get("source") : (vid.isEmpty() ? "local" : "youtube"))
+                : (cached != null && cached.get("source") instanceof String ? (String) cached.get("source") : (vid.isEmpty() ? "local" : "youtube"));
+        boolean explicit = extras != null
+                ? extras.getBoolean("explicit", cached != null && Boolean.TRUE.equals(cached.get("explicit")))
+                : (cached != null && Boolean.TRUE.equals(cached.get("explicit")));
+        int popularity = extras != null
+                ? extras.getInt("popularity", cached != null && cached.get("popularity") instanceof Number ? ((Number) cached.get("popularity")).intValue() : 78)
+                : (cached != null && cached.get("popularity") instanceof Number ? ((Number) cached.get("popularity")).intValue() : 78);
+
+        map.put("id", id);
+        map.put("title", title.isEmpty() ? "Untitled" : title);
+        map.put("artist", artist.isEmpty() ? "YouTube Music" : artist);
+        map.put("album", album.isEmpty() ? "YouTube Music" : album);
+        map.put("artworkUrl", artwork);
+        map.put("youtubeVideoId", vid);
+        map.put("audioUrl", audioUrl);
+        map.put("durationSec", durationSec);
+        map.put("source", source);
+        map.put("explicit", explicit);
+        map.put("popularity", popularity);
+        return map;
     }
 
     private String extractVideoIdFromMediaItem(MediaItem item) {
@@ -1308,6 +2291,53 @@ public final class RiVibeFlutterAudioBridge
         sendEvent(map);
     }
 
+    private void emitQueueSnapshot(
+            MediaController controller,
+            String previousTrackId,
+            boolean autoTransition
+    ) {
+        sendEvent(buildQueueSnapshotMap(controller, previousTrackId, autoTransition));
+    }
+
+    private Map<String, Object> buildQueueSnapshotMap(
+            MediaController controller,
+            String previousTrackId,
+            boolean autoTransition
+    ) {
+        Map<String, Object> map = buildSnapshotMap(controller);
+        map.put("type", "queueSnapshot");
+        int count = controller.getMediaItemCount();
+        int currIdx = count > 0
+                ? Math.max(0, Math.min(controller.getCurrentMediaItemIndex(), count - 1))
+                : 0;
+        List<Map<String, Object>> items = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            items.add(mediaItemToTrackMap(controller.getMediaItemAt(i)));
+        }
+        map.put("items", items);
+        map.put("queueIndex", currIdx);
+        map.put("repeatMode", repeatModeToString(controller.getRepeatMode()));
+        map.put("shuffle", shuffleEnabled);
+        map.put("autoplayIds", new ArrayList<>(autoplayTrackIds));
+        map.put("previousTrackId", previousTrackId != null ? previousTrackId : "");
+        map.put("autoTransition", autoTransition);
+        if (count > 0 && currIdx < count) {
+            MediaItem currentItem = controller.getMediaItemAt(currIdx);
+            if (currentItem.mediaId != null && !currentItem.mediaId.isEmpty()) {
+                map.put("trackId", currentItem.mediaId);
+            }
+        }
+        return map;
+    }
+
+    private static String repeatModeToString(int repeatMode) {
+        return switch (repeatMode) {
+            case Player.REPEAT_MODE_ONE -> "one";
+            case Player.REPEAT_MODE_ALL -> "all";
+            default -> "off";
+        };
+    }
+
     private Map<String, Object> buildSnapshotMap(MediaController controller) {
         long posMs = Math.max(0L, controller.getCurrentPosition());
         long rawDurMs = controller.getDuration();
@@ -1321,8 +2351,13 @@ public final class RiVibeFlutterAudioBridge
                 || (controller.getPlayWhenReady()
                         && (controller.getPlaybackState() == Player.STATE_BUFFERING || inSwitchGrace));
 
+        MediaItem currItem = controller.getMediaItemCount() > 0 ? controller.getCurrentMediaItem() : null;
+        String resolvedTrackId = (currItem != null && currItem.mediaId != null && !currItem.mediaId.isEmpty())
+                ? currItem.mediaId
+                : activeTrackId;
+
         Map<String, Object> snapshot = new HashMap<>();
-        snapshot.put("trackId", activeTrackId);
+        snapshot.put("trackId", resolvedTrackId);
         snapshot.put("isPlaying", effectivePlaying);
         snapshot.put("currentTime", posMs / 1000.0);
         snapshot.put("duration", durSec);

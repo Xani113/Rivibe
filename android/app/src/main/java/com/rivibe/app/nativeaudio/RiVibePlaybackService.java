@@ -663,22 +663,17 @@ public final class RiVibePlaybackService extends MediaSessionService {
             return;
         }
 
+        List<MediaItem> beforeItems = new ArrayList<>();
         List<MediaItem> remainingItems = new ArrayList<>();
-        int startRemainingIdx = C.INDEX_UNSET;
-        if (primaryAlreadyAdvanced) {
-            int currIdx = primary.getCurrentMediaItemIndex();
-            if (currIdx != C.INDEX_UNSET && currIdx >= 0) {
-                startRemainingIdx = currIdx + 1;
+        int incomingIdx = primaryAlreadyAdvanced
+                ? primary.getCurrentMediaItemIndex()
+                : primary.getNextMediaItemIndex();
+        int count = primary.getMediaItemCount();
+        if (incomingIdx != C.INDEX_UNSET && incomingIdx >= 0 && incomingIdx < count) {
+            for (int i = 0; i < incomingIdx; i++) {
+                beforeItems.add(primary.getMediaItemAt(i));
             }
-        } else {
-            int nextIdx = primary.getNextMediaItemIndex();
-            if (nextIdx != C.INDEX_UNSET && nextIdx >= 0) {
-                startRemainingIdx = nextIdx + 1;
-            }
-        }
-        if (startRemainingIdx != C.INDEX_UNSET) {
-            int count = primary.getMediaItemCount();
-            for (int i = startRemainingIdx; i < count; i++) {
+            for (int i = incomingIdx + 1; i < count; i++) {
                 remainingItems.add(primary.getMediaItemAt(i));
             }
         }
@@ -711,6 +706,9 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 new PlaybackParameters(currentConfig.playbackSpeed, currentConfig.pitchRatio)
         );
         newPrimary.setRepeatMode(inheritedRepeatMode);
+        if (!beforeItems.isEmpty()) {
+            newPrimary.addMediaItems(0, beforeItems);
+        }
         if (!remainingItems.isEmpty()) {
             newPrimary.addMediaItems(remainingItems);
         }

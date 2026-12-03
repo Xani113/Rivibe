@@ -169,11 +169,11 @@ class _CategoryBrowseSheetState extends ConsumerState<CategoryBrowseSheet> {
                         onPressed: tracks.isEmpty
                             ? null
                             : () {
-                                final shuffled = List<Track>.from(tracks)
-                                  ..shuffle(math.Random());
+                                final picked = tracks[math.Random().nextInt(tracks.length)];
                                 playerNotifier.playTrack(
-                                  shuffled.first,
-                                  contextTracks: shuffled,
+                                  picked,
+                                  contextTracks: tracks,
+                                  enableShuffle: true,
                                 );
                               },
                         style: OutlinedButton.styleFrom(

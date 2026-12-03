@@ -671,6 +671,14 @@ final class MutableDelegatingPlayer implements Player {
     @Override
     public void seekToPreviousMediaItem() {
         hooks.onSeekInitiated();
+        if (delegate.getMediaItemCount() > 0) {
+            if (delegate.getCurrentPosition() <= 3000L && delegate.hasPreviousMediaItem()) {
+                delegate.seekToPreviousMediaItem();
+            } else {
+                delegate.seekTo(0L);
+            }
+            return;
+        }
         if (!NativeStreamRegistry.getInstance().dispatchPreviousRequested()) {
             delegate.seekTo(0L);
         }
@@ -683,10 +691,7 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void seekToPrevious() {
-        hooks.onSeekInitiated();
-        if (!NativeStreamRegistry.getInstance().dispatchPreviousRequested()) {
-            delegate.seekTo(0L);
-        }
+        seekToPreviousMediaItem();
     }
 
     @Override
@@ -697,17 +702,21 @@ final class MutableDelegatingPlayer implements Player {
     @Override
     public void seekToNextMediaItem() {
         hooks.onSeekInitiated();
-        if (!NativeStreamRegistry.getInstance().dispatchNextRequested() && delegate.hasNextMediaItem()) {
+        if (delegate.hasNextMediaItem()) {
             delegate.seekToNextMediaItem();
+            return;
+        }
+        if (!NativeStreamRegistry.getInstance().dispatchNextRequested()) {
+            int count = delegate.getMediaItemCount();
+            if (count > 0) {
+                delegate.seekToDefaultPosition(0);
+            }
         }
     }
 
     @Override
     public void seekToNext() {
-        hooks.onSeekInitiated();
-        if (!NativeStreamRegistry.getInstance().dispatchNextRequested() && delegate.hasNextMediaItem()) {
-            delegate.seekToNext();
-        }
+        seekToNextMediaItem();
     }
 
     @Override
