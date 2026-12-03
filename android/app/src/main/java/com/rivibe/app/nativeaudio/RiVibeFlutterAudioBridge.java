@@ -102,6 +102,9 @@ public final class RiVibeFlutterAudioBridge
     private volatile float currentVolume = 0.85f;
     private volatile boolean currentMuted = false;
     private volatile long switchGraceUntilMs = 0L;
+    private volatile long pendingSeekTargetMs = -1L;
+    private volatile long pendingSeekUntilMs = 0L;
+    private volatile String pendingSeekTrackId = "";
     private volatile boolean disposed = false;
     private volatile String lastEmittedAudioRoute = "";
 
@@ -1341,6 +1344,13 @@ public final class RiVibeFlutterAudioBridge
         double posSec = posNum != null ? posNum.doubleValue() : 0.0;
         long targetMs = Math.max(0L, Math.round(posSec * 1000.0));
         withController(result, controller -> {
+            MediaItem currItem = controller.getMediaItemCount() > 0 ? controller.getCurrentMediaItem() : null;
+            String resolvedId = (currItem != null && currItem.mediaId != null && !currItem.mediaId.isEmpty())
+                    ? currItem.mediaId
+                    : activeTrackId;
+            pendingSeekTargetMs = targetMs;
+            pendingSeekTrackId = resolvedId != null ? resolvedId : "";
+            pendingSeekUntilMs = System.currentTimeMillis() + 900L;
             controller.seekTo(targetMs);
             emitPlaybackState(controller);
             result.success(null);
@@ -2358,6 +2368,18 @@ public final class RiVibeFlutterAudioBridge
         String resolvedTrackId = (currItem != null && currItem.mediaId != null && !currItem.mediaId.isEmpty())
                 ? currItem.mediaId
                 : activeTrackId;
+
+        if (pendingSeekTargetMs >= 0L) {
+            if (!resolvedTrackId.equals(pendingSeekTrackId)
+                    || System.currentTimeMillis() >= pendingSeekUntilMs
+                    || Math.abs(posMs - pendingSeekTargetMs) <= 1500L) {
+                pendingSeekTargetMs = -1L;
+                pendingSeekUntilMs = 0L;
+                pendingSeekTrackId = "";
+            } else {
+                posMs = pendingSeekTargetMs;
+            }
+        }
 
         Map<String, Object> snapshot = new HashMap<>();
         snapshot.put("trackId", resolvedTrackId);

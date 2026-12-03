@@ -2105,6 +2105,67 @@ void main() {
 
     await tester.pump(const Duration(seconds: 5));
   });
+
+  testWidgets('NowPlaying options sheet closes on swipe down and SeekBar scrubs forward/backward without snapback',
+      (tester) async {
+    final bridge = _WidgetFakeBridge();
+    addTearDown(bridge.controller.close);
+    tester.view.physicalSize = const Size(412, 680);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final container = await _pumpRiVibeApp(tester, bridge);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(PlayerBar),
+        matching: find.text('Rakhlo Tum Chupaake'),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 420));
+
+    // Open ... options sheet (tall modal body on compact viewport)
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('ADD TO PLAYLIST'), findsOneWidget);
+
+    // Swipe down directly on scrollable sheet body closes the modal
+    await tester.drag(find.text('ADD TO PLAYLIST'), const Offset(0, 180));
+    await tester.pumpAndSettle();
+    expect(find.text('ADD TO PLAYLIST'), findsNothing);
+
+    // Scrub forward on SeekBar -> seeks cleanly and resists stale native ticks
+    final slider = find.byType(Slider);
+    expect(slider, findsOneWidget);
+    final sliderRect = tester.getRect(slider);
+    final startLeft = Offset(sliderRect.left + 20, sliderRect.center.dy);
+    await tester.dragFrom(startLeft, const Offset(200, 0));
+    await tester.pump();
+    final forwardPos = container.read(playerProvider).currentTime;
+    expect(forwardPos, greaterThan(40));
+
+    final activeId = container.read(playerProvider).currentTrack!.id;
+    final dur = container.read(playerProvider).duration;
+    bridge.controller.add(
+      PlaybackStateEvent(
+        NativePlaybackSnapshot(
+          trackId: activeId,
+          isPlaying: true,
+          currentTime: 2.0,
+          duration: dur,
+          isBuffering: false,
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(container.read(playerProvider).currentTime, closeTo(forwardPos, 0.5));
+
+    // Scrub backward on SeekBar -> moves backward cleanly
+    final midRight = Offset(sliderRect.left + 220, sliderRect.center.dy);
+    await tester.dragFrom(midRight, const Offset(-140, 0));
+    await tester.pump();
+    expect(container.read(playerProvider).currentTime, lessThan(forwardPos - 20));
+  });
 }
 
 class _FixedPlaylistFakeApi extends _WidgetFakeApi {

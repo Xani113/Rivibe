@@ -13,6 +13,7 @@ import 'artwork_image.dart';
 import 'jam_host_sheet.dart';
 import 'lyric_share_sheet.dart';
 import 'queue_list.dart';
+import 'swipe_down_dismiss_sheet.dart';
 
 class NowPlayingSheet extends ConsumerStatefulWidget {
   const NowPlayingSheet({super.key});
@@ -159,54 +160,60 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
           return SafeArea(
             child: ConstrainedBox(
               constraints: BoxConstraints(
-                maxHeight: MediaQuery.sizeOf(ctx).height * 0.82,
+                maxHeight: MediaQuery.sizeOf(ctx).height * 0.84,
               ),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.24),
-                          borderRadius: BorderRadius.circular(2),
+              child: SwipeDownDismissSheet(
+                onDismiss: () => Navigator.of(ctx).pop(),
+                child: SingleChildScrollView(
+                  physics: const ClampingScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'ADD TO PLAYLIST',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.0,
+                          color: RiVibeColors.textMuted,
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'ADD TO PLAYLIST',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.0,
-                        color: RiVibeColors.textMuted,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 160),
-                      child: ListView(
-                        shrinkWrap: true,
-                        children: playlists
-                            .map(
-                              (pl) => ListTile(
-                                dense: true,
-                                title: Text(pl.name, style: const TextStyle(fontSize: 13)),
-                                onTap: () {
-                                  libraryNotifier.addTrackToPlaylist(pl.id, track);
-                                  playerNotifier.showToast('Added to "${pl.name}"');
-                                  Navigator.pop(ctx);
-                                },
-                              ),
-                            )
-                            .toList(),
-                      ),
-                    ),
+                      const SizedBox(height: 6),
+                      if (playlists.length <= 4)
+                        ...playlists.map(
+                          (pl) => ListTile(
+                            dense: true,
+                            title: Text(pl.name, style: const TextStyle(fontSize: 13)),
+                            onTap: () {
+                              libraryNotifier.addTrackToPlaylist(pl.id, track);
+                              playerNotifier.showToast('Added to "${pl.name}"');
+                              Navigator.pop(ctx);
+                            },
+                          ),
+                        )
+                      else
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 160),
+                          child: ListView(
+                            shrinkWrap: true,
+                            physics: const ClampingScrollPhysics(),
+                            children: playlists
+                                .map(
+                                  (pl) => ListTile(
+                                    dense: true,
+                                    title: Text(pl.name, style: const TextStyle(fontSize: 13)),
+                                    onTap: () {
+                                      libraryNotifier.addTrackToPlaylist(pl.id, track);
+                                      playerNotifier.showToast('Added to "${pl.name}"');
+                                      Navigator.pop(ctx);
+                                    },
+                                  ),
+                                )
+                                .toList(),
+                          ),
+                        ),
                     const Divider(color: RiVibeColors.borderSubtle),
                     SwitchListTile.adaptive(
                       dense: true,
@@ -450,6 +457,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                     ),
                   ],
                 ),
+              ),
               ),
             ),
           );
@@ -747,7 +755,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                           : (d) {
                               final v = d.primaryVelocity ?? 0;
                               final dragY = _dragYNotifier.value;
-                              final shouldClose = dragY >= 100 || (v > 520 && dragY >= 24);
+                              final shouldClose = dragY >= 72 || (v > 380 && dragY >= 16);
                               _isDraggingY = false;
                               _dragYNotifier.value = 0;
                               if (shouldClose) overlayNotifier.closeNowPlaying();
@@ -1501,11 +1509,19 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
   }
 }
 
-class _NowPlayingSeekSection extends ConsumerWidget {
+class _NowPlayingSeekSection extends ConsumerStatefulWidget {
   const _NowPlayingSeekSection();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<_NowPlayingSeekSection> createState() => _NowPlayingSeekSectionState();
+}
+
+class _NowPlayingSeekSectionState extends ConsumerState<_NowPlayingSeekSection> {
+  bool _isScrubbing = false;
+  double? _dragValue;
+
+  @override
+  Widget build(BuildContext context) {
     final isOpen = ref.watch(overlayProvider.select((s) => s.nowPlayingOpen));
     if (!isOpen) {
       return const SizedBox(height: 66);
@@ -1514,6 +1530,7 @@ class _NowPlayingSeekSection extends ConsumerWidget {
     final bar = ref.watch(
       playerProvider.select(
         (s) => (
+          trackId: s.currentTrack?.id,
           currentTime: s.currentTime,
           duration: s.duration,
           accentColor: s.activeTint.accentColor,
@@ -1524,39 +1541,78 @@ class _NowPlayingSeekSection extends ConsumerWidget {
     final accentColor = dynamicTint ? bar.accentColor : RiVibeColors.accent;
     final playerNotifier = ref.read(playerProvider.notifier);
     final canSeek = bar.duration.isFinite && bar.duration > 0;
+    final effectiveMax = canSeek ? bar.duration : 1.0;
     final clampedTime = canSeek ? bar.currentTime.clamp(0.0, bar.duration) : 0.0;
+    final displayedTime = (_isScrubbing && _dragValue != null)
+        ? _dragValue!.clamp(0.0, effectiveMax)
+        : clampedTime;
 
     return RepaintBoundary(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SliderTheme(
-            data: SliderTheme.of(context).copyWith(
-              trackHeight: 4.5,
-              activeTrackColor: accentColor,
-              inactiveTrackColor: Colors.white.withValues(alpha: 0.18),
-              thumbColor: accentColor,
-              overlayColor: accentColor.withValues(alpha: 0.2),
-              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-              overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
-              trackShape: const RoundedRectSliderTrackShape(),
-            ),
-            child: Slider(
-              min: 0,
-              max: canSeek ? bar.duration : 1,
-              value: canSeek ? clampedTime : 0,
-              onChanged: canSeek ? (val) => playerNotifier.seekTo(val) : null,
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            // Prevent slight diagonal finger wobble on the seek thumb from triggering vertical swipe-to-close
+            onVerticalDragStart: canSeek ? (_) {} : null,
+            child: SliderTheme(
+              data: SliderTheme.of(context).copyWith(
+                trackHeight: 4.5,
+                activeTrackColor: accentColor,
+                inactiveTrackColor: Colors.white.withValues(alpha: 0.18),
+                thumbColor: accentColor,
+                overlayColor: accentColor.withValues(alpha: 0.2),
+                thumbShape: RoundSliderThumbShape(
+                  enabledThumbRadius: _isScrubbing ? 9.0 : 7.0,
+                ),
+                overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
+                trackShape: const RoundedRectSliderTrackShape(),
+              ),
+              child: Slider(
+                min: 0,
+                max: effectiveMax,
+                value: canSeek ? displayedTime : 0,
+                onChangeStart: canSeek
+                    ? (val) {
+                        setState(() {
+                          _isScrubbing = true;
+                          _dragValue = val.clamp(0.0, effectiveMax);
+                        });
+                      }
+                    : null,
+                onChanged: canSeek
+                    ? (val) {
+                        final target = val.clamp(0.0, effectiveMax);
+                        if (_isScrubbing) {
+                          setState(() => _dragValue = target);
+                        } else {
+                          playerNotifier.seekTo(target);
+                        }
+                      }
+                    : null,
+                onChangeEnd: canSeek
+                    ? (val) {
+                        final target = val.clamp(0.0, effectiveMax);
+                        setState(() {
+                          _isScrubbing = false;
+                          _dragValue = null;
+                        });
+                        playerNotifier.seekTo(target);
+                      }
+                    : null,
+              ),
             ),
           ),
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                formatDuration(clampedTime),
-                style: const TextStyle(
+                formatDuration(displayedTime),
+                style: TextStyle(
                   fontSize: 12,
-                  color: RiVibeColors.textSecondary,
-                  fontFeatures: [FontFeature.tabularFigures()],
+                  fontWeight: _isScrubbing ? FontWeight.w700 : FontWeight.w400,
+                  color: _isScrubbing ? RiVibeColors.textPrimary : RiVibeColors.textSecondary,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
               ),
               Text(

@@ -9,6 +9,7 @@ import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../state/settings_provider.dart';
 import 'artwork_image.dart';
+import 'swipe_down_dismiss_sheet.dart';
 
 class TrackActionSheet extends ConsumerStatefulWidget {
   const TrackActionSheet({super.key, required this.target});
@@ -67,66 +68,61 @@ class _TrackActionSheetState extends ConsumerState<TrackActionSheet> {
                     border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.12))),
                   ),
                   padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 10),
-                  child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const SizedBox(height: 10),
-                  Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.24),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
-                    child: Row(
+                  child: SwipeDownDismissSheet(
+                    onDismiss: overlayNotifier.closeTrackMenu,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        ArtworkImage(
-                          src: track.artworkUrl,
-                          youtubeVideoId: track.youtubeVideoId,
-                          width: 46,
-                          height: 46,
-                          borderRadius: BorderRadius.circular(9),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 8, 12),
+                          child: Row(
                             children: [
-                              Text(
-                                track.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 14.5,
-                                  fontWeight: FontWeight.w700,
-                                  color: RiVibeColors.textPrimary,
+                              ArtworkImage(
+                                src: track.artworkUrl,
+                                youtubeVideoId: track.youtubeVideoId,
+                                width: 46,
+                                height: 46,
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      track.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: RiVibeColors.textPrimary,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${track.artist} · ${formatDuration(track.durationSec.toDouble())}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          fontSize: 12, color: RiVibeColors.textSecondary),
+                                    ),
+                                  ],
                                 ),
                               ),
-                              Text(
-                                '${track.artist} · ${formatDuration(track.durationSec.toDouble())}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(fontSize: 12, color: RiVibeColors.textSecondary),
+                              IconButton(
+                                tooltip: 'Close track menu',
+                                onPressed: overlayNotifier.closeTrackMenu,
+                                icon: const Icon(Icons.close_rounded, color: RiVibeColors.textSecondary),
                               ),
                             ],
                           ),
                         ),
-                        IconButton(
-                          tooltip: 'Close track menu',
-                          onPressed: overlayNotifier.closeTrackMenu,
-                          icon: const Icon(Icons.close_rounded, color: RiVibeColors.textSecondary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Divider(height: 1, color: RiVibeColors.borderSubtle),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(8),
-                      child: Column(
+                        const Divider(height: 1, color: RiVibeColors.borderSubtle),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            physics: const ClampingScrollPhysics(),
+                            padding: const EdgeInsets.all(8),
+                            child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           _MenuItem(
@@ -353,6 +349,7 @@ class _TrackActionSheetState extends ConsumerState<TrackActionSheet> {
       ),
     ),
   ),
+),
 );
   }
 }

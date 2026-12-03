@@ -160,6 +160,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
   double _maxObservedPositionSec = 0.0;
   bool _disposed = false;
   String? _trimAutoSkippedTrackId;
+  double? _pendingSeekTargetSec;
+  double? _pendingSeekOriginSec;
+  String? _pendingSeekTrackId;
+  DateTime? _seekGraceUntil;
   late final String _queueSessionId = 'q-${DateTime.now().millisecondsSinceEpoch}';
 
   int get _tailExtendThreshold =>
@@ -458,9 +462,28 @@ class PlayerNotifier extends Notifier<PlayerState> {
         final active = state.currentTrack;
         if (active == null || snapshot.trackId != active.id) return;
         final nextDur = snapshot.duration > 0 ? snapshot.duration : state.duration;
-        final nextTime = nextDur > 0
+        var nextTime = nextDur > 0
             ? snapshot.currentTime.clamp(0.0, nextDur)
             : math.max(0.0, snapshot.currentTime);
+        if (_pendingSeekTargetSec != null && _pendingSeekTrackId == active.id) {
+          final target = _pendingSeekTargetSec!;
+          final origin = _pendingSeekOriginSec ?? target;
+          final grace = _seekGraceUntil;
+          final isStalePreSeek = target >= origin
+              ? nextTime < target - 2.0 && nextTime <= origin + 3.5
+              : nextTime > target + 2.0 && nextTime >= origin - 2.0;
+          if (!isStalePreSeek ||
+              (nextTime - target).abs() <= 2.0 ||
+              grace == null ||
+              !DateTime.now().isBefore(grace)) {
+            _pendingSeekTargetSec = null;
+            _pendingSeekOriginSec = null;
+            _pendingSeekTrackId = null;
+            _seekGraceUntil = null;
+          } else {
+            nextTime = target;
+          }
+        }
         if (nextTime > _maxObservedPositionSec) {
           _maxObservedPositionSec = nextTime;
         }
@@ -619,6 +642,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
         : (nextDur > 0 ? snapshot.currentTime.clamp(0.0, nextDur) : math.max(0.0, snapshot.currentTime));
 
     if (trackChanged) {
+      _pendingSeekTargetSec = null;
+      _pendingSeekOriginSec = null;
+      _pendingSeekTrackId = null;
+      _seekGraceUntil = null;
       if (prevTrack != null && (previousTrackId.isEmpty || previousTrackId == prevTrack.id)) {
         if (autoTransition) {
           _apply30SecondRule(prevTrack, explicitlySkipped: false, completed: true);
@@ -1697,6 +1724,10 @@ class PlayerNotifier extends Notifier<PlayerState> {
   void seekTo(double seconds) {
     if (!seconds.isFinite || !state.duration.isFinite || state.duration <= 0) return;
     final bounded = seconds.clamp(0.0, state.duration);
+    _pendingSeekOriginSec = state.currentTime;
+    _pendingSeekTargetSec = bounded;
+    _pendingSeekTrackId = state.currentTrack?.id;
+    _seekGraceUntil = DateTime.now().add(const Duration(milliseconds: 900));
     state = state.copyWith(currentTime: bounded);
     unawaited(_bridge.seekTo(bounded));
   }
