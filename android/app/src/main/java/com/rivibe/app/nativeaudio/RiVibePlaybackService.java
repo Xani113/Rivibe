@@ -1,14 +1,17 @@
 package com.rivibe.app.nativeaudio;
 
 import android.app.PendingIntent;
+import android.content.Context;
 import android.content.Intent;
 import android.media.audiofx.BassBoost;
 import android.media.audiofx.LoudnessEnhancer;
 import android.media.audiofx.PresetReverb;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -61,8 +64,17 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
     private ExoPlayer primary;
     private ExoPlayer standby;
+    @Nullable
+    private IframeMedia3Player fallbackPlayer;
     private MutableDelegatingPlayer sessionPlayer;
     private MediaSession mediaSession;
+
+    @Nullable
+    private PowerManager.WakeLock fallbackWakeLock;
+    @Nullable
+    private WifiManager.WifiLock fallbackWifiLock;
+    private String lastFallbackAttemptMediaId = "";
+    private long lastFallbackAttemptElapsedMs = 0L;
 
     private volatile AudioQualityConfig.AudioEngineConfig currentConfig =
             AudioQualityConfig.AudioEngineConfig.defaults();
@@ -279,11 +291,55 @@ public final class RiVibePlaybackService extends MediaSessionService {
         }
     };
 
+    private final IframeMedia3Player.HostCallbacks iframeHostCallbacks =
+            new IframeMedia3Player.HostCallbacks() {
+                @Override
+                public void onFallbackPlayingStateChanged(boolean activelyPlaying) {
+                    if (activelyPlaying) {
+                        acquireFallbackWakeLocks();
+                    } else {
+                        releaseFallbackWakeLocks();
+                    }
+                }
+
+                @Override
+                public void onSwitchToExoPlayerRequested(
+                        @NonNull List<MediaItem> queueItems,
+                        int targetIndex,
+                        long positionMs,
+                        boolean playWhenReady,
+                        int repeatMode,
+                        float volume,
+                        boolean autoTransition
+                ) {
+                    restorePrimaryExoPlayerWithQueue(
+                            queueItems,
+                            targetIndex,
+                            positionMs,
+                            playWhenReady,
+                            repeatMode,
+                            volume,
+                            autoTransition
+                    );
+                }
+            };
+
     private final MutableDelegatingPlayer.TransportHooks transportHooks =
             new MutableDelegatingPlayer.TransportHooks() {
                 @Override
                 public boolean isCrossfadeRamping() {
                     return crossfadeMachine.isCrossfading();
+                }
+
+                @Override
+                public boolean onDelegatePlayerError(
+                        @NonNull Player failingDelegate,
+                        @NonNull PlaybackException error
+                ) {
+                    if (failingDelegate == primary && crossfadeMachine.isIdle()) {
+                        return tryActivateIframeFallback();
+                    }
+                    return false;
                 }
 
                 @Override
@@ -299,6 +355,18 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 @Override
                 public void onMediaItemsReplaced() {
                     cancelCrossfade(false);
+                    if (sessionPlayer != null
+                            && fallbackPlayer != null
+                            && sessionPlayer.getDelegate() == fallbackPlayer) {
+                        releaseFallbackWakeLocks();
+                        fallbackPlayer.deactivate();
+                        if (primary != null) {
+                            primary.setAudioAttributes(audioAttributes, true);
+                            primary.setVolume(sessionPlayer.getTargetVolume());
+                            primaryLoudnessSlot.apply(primary.getAudioSessionId(), currentConfig);
+                            sessionPlayer.restoreDelegateSilent(primary);
+                        }
+                    }
                 }
 
                 @Override
@@ -478,6 +546,9 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
         if (shouldFlushAudioPipeline && crossfadeMachine.isCrossfading()) {
             cancelCrossfade(false);
+        }
+        if (fallbackPlayer != null && fallbackPlayer.isActive()) {
+            fallbackPlayer.setPlaybackParameters(params);
         }
         if (primary != null) {
             primary.setSkipSilenceEnabled(next.skipSilence);
@@ -771,6 +842,177 @@ public final class RiVibePlaybackService extends MediaSessionService {
         }
     }
 
+    @NonNull
+    private IframeMedia3Player ensureFallbackPlayer() {
+        if (fallbackPlayer == null) {
+            fallbackPlayer = new IframeMedia3Player(
+                    getApplicationContext(),
+                    Looper.getMainLooper(),
+                    YouTubeIframeEngine.getInstance(getApplicationContext()),
+                    iframeHostCallbacks
+            );
+        }
+        return fallbackPlayer;
+    }
+
+    private boolean tryActivateIframeFallback() {
+        if (primary == null || sessionPlayer == null) return false;
+        int count = primary.getMediaItemCount();
+        int currIdx = primary.getCurrentMediaItemIndex();
+        if (count == 0 || currIdx < 0 || currIdx >= count) return false;
+
+        MediaItem currItem = primary.getCurrentMediaItem();
+        if (currItem == null) return false;
+        String videoId = extractFallbackVideoId(currItem);
+        if (videoId.isEmpty()) return false;
+
+        long now = SystemClock.elapsedRealtime();
+        if (currItem.mediaId.equals(lastFallbackAttemptMediaId)
+                && (now - lastFallbackAttemptElapsedMs) < 5000L) {
+            return false;
+        }
+        lastFallbackAttemptMediaId = currItem.mediaId;
+        lastFallbackAttemptElapsedMs = now;
+
+        List<MediaItem> snapshotItems = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            snapshotItems.add(primary.getMediaItemAt(i));
+        }
+        long posMs = Math.max(0L, primary.getCurrentPosition());
+        boolean shouldPlay = primary.getPlayWhenReady();
+        int repMode = primary.getRepeatMode();
+        float vol = sessionPlayer.getTargetVolume();
+
+        sessionPlayer.setSuppressingErrorChanged(true);
+        try {
+            primary.setAudioAttributes(audioAttributes, false);
+            primary.setPauseAtEndOfMediaItems(false);
+            primary.pause();
+            primary.stop();
+            primary.clearMediaItems();
+            primaryLoudnessSlot.release();
+
+            IframeMedia3Player fallback = ensureFallbackPlayer();
+            fallback.activateAndPlay(
+                    snapshotItems,
+                    currIdx,
+                    posMs,
+                    shouldPlay,
+                    repMode,
+                    vol,
+                    new PlaybackParameters(currentConfig.playbackSpeed, currentConfig.pitchRatio),
+                    audioAttributes
+            );
+            sessionPlayer.swapDelegate(fallback, false);
+            return true;
+        } finally {
+            sessionPlayer.setSuppressingErrorChanged(false);
+        }
+    }
+
+    private void restorePrimaryExoPlayerWithQueue(
+            @NonNull List<MediaItem> queueItems,
+            int targetIndex,
+            long positionMs,
+            boolean playWhenReady,
+            int repeatMode,
+            float volume,
+            boolean autoTransition
+    ) {
+        releaseFallbackWakeLocks();
+        if (primary == null || sessionPlayer == null || queueItems.isEmpty()) return;
+
+        int safeIdx = Math.max(0, Math.min(targetIndex, queueItems.size() - 1));
+        long safePos = Math.max(0L, positionMs);
+
+        primary.setAudioAttributes(audioAttributes, true);
+        primary.setVolume(volume);
+        primary.setSkipSilenceEnabled(currentConfig.skipSilence);
+        primary.setPlaybackParameters(
+                new PlaybackParameters(currentConfig.playbackSpeed, currentConfig.pitchRatio)
+        );
+        primary.setRepeatMode(repeatMode);
+        primary.setPlayWhenReady(playWhenReady);
+        primary.setMediaItems(queueItems, safeIdx, safePos);
+        primary.prepare();
+        if (playWhenReady) {
+            primary.play();
+        }
+        primaryLoudnessSlot.apply(primary.getAudioSessionId(), currentConfig);
+        sessionPlayer.swapDelegate(primary, autoTransition);
+        if (currentConfig.crossfadeSec > 0 && playWhenReady) {
+            scheduleMonitor();
+        }
+    }
+
+    private static String extractFallbackVideoId(@NonNull MediaItem item) {
+        if (item.mediaMetadata.extras != null) {
+            String source = item.mediaMetadata.extras.getString("source", "");
+            if ("local".equalsIgnoreCase(source)) {
+                return "";
+            }
+            String vid = item.mediaMetadata.extras.getString("youtubeVideoId", "");
+            if (vid != null && !vid.trim().isEmpty()) {
+                return vid.trim();
+            }
+        }
+        if (item.localConfiguration != null && item.localConfiguration.uri != null) {
+            Uri uri = item.localConfiguration.uri;
+            if (NATIVE_TRACK_SCHEME.equals(uri.getScheme())) {
+                String seg = uri.getLastPathSegment();
+                if (seg != null && !seg.isEmpty()) return seg;
+            }
+        }
+        return "";
+    }
+
+    private void acquireFallbackWakeLocks() {
+        try {
+            if (fallbackWakeLock == null) {
+                PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                if (pm != null) {
+                    fallbackWakeLock = pm.newWakeLock(
+                            PowerManager.PARTIAL_WAKE_LOCK,
+                            "rivibe:IframeAudioWakeLock"
+                    );
+                    fallbackWakeLock.setReferenceCounted(false);
+                }
+            }
+            if (fallbackWakeLock != null && !fallbackWakeLock.isHeld()) {
+                fallbackWakeLock.acquire(4 * 60 * 60 * 1000L);
+            }
+        } catch (RuntimeException ignored) {}
+
+        try {
+            if (fallbackWifiLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    fallbackWifiLock = wm.createWifiLock(
+                            WifiManager.WIFI_MODE_FULL_HIGH_PERF,
+                            "rivibe:IframeWifiLock"
+                    );
+                    fallbackWifiLock.setReferenceCounted(false);
+                }
+            }
+            if (fallbackWifiLock != null && !fallbackWifiLock.isHeld()) {
+                fallbackWifiLock.acquire();
+            }
+        } catch (RuntimeException ignored) {}
+    }
+
+    private void releaseFallbackWakeLocks() {
+        try {
+            if (fallbackWakeLock != null && fallbackWakeLock.isHeld()) {
+                fallbackWakeLock.release();
+            }
+        } catch (RuntimeException ignored) {}
+        try {
+            if (fallbackWifiLock != null && fallbackWifiLock.isHeld()) {
+                fallbackWifiLock.release();
+            }
+        } catch (RuntimeException ignored) {}
+    }
+
     @Override
     public MediaSession onGetSession(@NonNull MediaSession.ControllerInfo controllerInfo) {
         return mediaSession;
@@ -778,16 +1020,18 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        if (primary == null
-                || !primary.getPlayWhenReady()
-                || primary.getMediaItemCount() == 0
-                || primary.getPlaybackState() == Player.STATE_ENDED) {
+        Player active = sessionPlayer != null ? sessionPlayer : primary;
+        if (active == null
+                || !active.getPlayWhenReady()
+                || active.getMediaItemCount() == 0
+                || active.getPlaybackState() == Player.STATE_ENDED) {
             stopSelf();
         }
     }
 
     @Override
     public void onDestroy() {
+        releaseFallbackWakeLocks();
         NativeStreamRegistry.getInstance().setAudioConfigChangeListener(null);
         mainHandler.removeCallbacks(monitorRunnable);
         mainHandler.removeCallbacks(rampRunnable);
@@ -801,6 +1045,11 @@ public final class RiVibePlaybackService extends MediaSessionService {
             mediaSession.release();
             mediaSession = null;
         }
+        if (fallbackPlayer != null) {
+            fallbackPlayer.release();
+            fallbackPlayer = null;
+        }
+        YouTubeIframeEngine.getInstance(getApplicationContext()).release();
         if (standby != null) {
             standby.removeListener(standbyListener);
             standby.release();

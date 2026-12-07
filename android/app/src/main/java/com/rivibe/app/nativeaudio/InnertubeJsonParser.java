@@ -497,77 +497,121 @@ public final class InnertubeJsonParser {
         if (streamingData == null) return Collections.emptyList();
 
         JSONArray adaptive = streamingData.optJSONArray("adaptiveFormats");
-        if (adaptive == null) return Collections.emptyList();
-
         List<StreamCandidate> audioFormats = new ArrayList<>();
-        for (int i = 0; i < adaptive.length(); i++) {
-            JSONObject f = adaptive.optJSONObject(i);
-            if (f == null) continue;
-            if (f.has("width") && !f.isNull("width")) continue; // video track
-            String mimeType = f.optString("mimeType", "");
-            if (!mimeType.toLowerCase(Locale.US).startsWith("audio/")) continue;
+        if (adaptive != null) {
+            for (int i = 0; i < adaptive.length(); i++) {
+                JSONObject f = adaptive.optJSONObject(i);
+                if (f == null) continue;
+                if (f.has("width") && !f.isNull("width")) continue; // video track
+                String mimeType = f.optString("mimeType", "");
+                if (!mimeType.toLowerCase(Locale.US).startsWith("audio/")) continue;
 
-            int bitrate = f.optInt("bitrate", 0);
-            if (bitrate <= 0) continue;
+                int bitrate = f.optInt("bitrate", 0);
+                if (bitrate <= 0) continue;
 
-            String url = nonEmpty(f.optString("url", null));
-            String sigCipher = nonEmpty(f.optString("signatureCipher", null));
-            String cipher = nonEmpty(f.optString("cipher", null));
-            if (url == null && sigCipher == null && cipher == null) continue;
+                String url = nonEmpty(f.optString("url", null));
+                String sigCipher = nonEmpty(f.optString("signatureCipher", null));
+                String cipher = nonEmpty(f.optString("cipher", null));
+                if (url == null && sigCipher == null && cipher == null) continue;
 
-            long approxDurationMs = 0L;
-            String approxStr = f.optString("approxDurationMs", "");
-            if (!approxStr.isEmpty()) {
-                try {
-                    approxDurationMs = Long.parseLong(approxStr);
-                } catch (NumberFormatException ignored) {}
+                audioFormats.add(new StreamCandidate(
+                        f.optInt("itag", 0),
+                        url,
+                        sigCipher,
+                        cipher,
+                        mimeType,
+                        bitrate,
+                        f.optInt("audioSampleRate", 44100),
+                        parseApproxDurationMs(f)
+                ));
             }
-
-            audioFormats.add(new StreamCandidate(
-                    f.optInt("itag", 0),
-                    url,
-                    sigCipher,
-                    cipher,
-                    mimeType,
-                    bitrate,
-                    f.optInt("audioSampleRate", 44100),
-                    approxDurationMs
-            ));
         }
 
-        if (audioFormats.isEmpty()) return Collections.emptyList();
+        List<StreamCandidate> candidates = new ArrayList<>();
+        if (!audioFormats.isEmpty()) {
+            int targetBitrate = AudioQualityConfig.targetBitrateForQuality(quality);
 
-        int targetBitrate = AudioQualityConfig.targetBitrateForQuality(quality);
+            Comparator<StreamCandidate> preferHigher = (a, b) -> {
+                int directCmp = Boolean.compare(b.url != null, a.url != null);
+                if (directCmp != 0) return directCmp;
+                int bitCmp = Integer.compare(b.bitrate, a.bitrate);
+                if (bitCmp != 0) return bitCmp;
+                return Integer.compare(codecRank(b.mimeType), codecRank(a.mimeType));
+            };
 
-        Comparator<StreamCandidate> preferHigher = (a, b) -> {
-            int directCmp = Boolean.compare(b.url != null, a.url != null);
-            if (directCmp != 0) return directCmp;
-            int bitCmp = Integer.compare(b.bitrate, a.bitrate);
-            if (bitCmp != 0) return bitCmp;
-            int codecCmp = Integer.compare(codecRank(b.mimeType), codecRank(a.mimeType));
-            return codecCmp;
-        };
+            List<StreamCandidate> belowOrEqual = new ArrayList<>();
+            List<StreamCandidate> aboveTarget = new ArrayList<>();
+            for (StreamCandidate candidate : audioFormats) {
+                if (candidate.bitrate <= targetBitrate) {
+                    belowOrEqual.add(candidate);
+                } else {
+                    aboveTarget.add(candidate);
+                }
+            }
 
-        List<StreamCandidate> belowOrEqual = new ArrayList<>();
-        List<StreamCandidate> aboveTarget = new ArrayList<>();
-        for (StreamCandidate candidate : audioFormats) {
-            if (candidate.bitrate <= targetBitrate) {
-                belowOrEqual.add(candidate);
+            if (!belowOrEqual.isEmpty()) {
+                belowOrEqual.sort(preferHigher);
+                candidates.addAll(belowOrEqual);
             } else {
-                aboveTarget.add(candidate);
+                aboveTarget.sort((a, b) -> {
+                    int directCmp = Boolean.compare(b.url != null, a.url != null);
+                    if (directCmp != 0) return directCmp;
+                    return Integer.compare(a.bitrate, b.bitrate);
+                });
+                candidates.addAll(aboveTarget);
             }
         }
 
-        if (!belowOrEqual.isEmpty()) {
-            belowOrEqual.sort(preferHigher);
-            return belowOrEqual;
+        // Progressive muxed formats (e.g., itag 18 AAC+MP4) as last-resort ExoPlayer audio fallback
+        JSONArray progressive = streamingData.optJSONArray("formats");
+        if (progressive != null) {
+            List<StreamCandidate> progList = new ArrayList<>();
+            for (int i = 0; i < progressive.length(); i++) {
+                JSONObject f = progressive.optJSONObject(i);
+                if (f == null) continue;
+                String mimeType = f.optString("mimeType", "");
+                if (!mimeType.toLowerCase(Locale.US).startsWith("audio/")
+                        && !mimeType.toLowerCase(Locale.US).startsWith("video/")) {
+                    continue;
+                }
+                int bitrate = f.optInt("bitrate", 128000);
+                String url = nonEmpty(f.optString("url", null));
+                String sigCipher = nonEmpty(f.optString("signatureCipher", null));
+                String cipher = nonEmpty(f.optString("cipher", null));
+                if (url == null && sigCipher == null && cipher == null) continue;
+
+                progList.add(new StreamCandidate(
+                        f.optInt("itag", 0),
+                        url,
+                        sigCipher,
+                        cipher,
+                        mimeType,
+                        bitrate,
+                        f.optInt("audioSampleRate", 44100),
+                        parseApproxDurationMs(f)
+                ));
+            }
+            progList.sort((a, b) -> Boolean.compare(b.url != null, a.url != null));
+            candidates.addAll(progList);
         }
-        aboveTarget.sort((a, b) -> {
-            int directCmp = Boolean.compare(b.url != null, a.url != null);
-            if (directCmp != 0) return directCmp;
-            return Integer.compare(a.bitrate, b.bitrate);
-        });
-        return aboveTarget;
+        return candidates;
+    }
+
+    private static long parseApproxDurationMs(JSONObject format) {
+        String approxStr = format.optString("approxDurationMs", "");
+        if (approxStr.isEmpty()) return 0L;
+        try {
+            return Long.parseLong(approxStr);
+        } catch (NumberFormatException ignored) {
+            return 0L;
+        }
+    }
+
+    public static String extractHlsManifestUrl(JSONObject playerResponse) {
+        if (playerResponse == null) return "";
+        JSONObject streamingData = playerResponse.optJSONObject("streamingData");
+        if (streamingData == null) return "";
+        return streamingData.optString("hlsManifestUrl", "").trim();
     }
 
     public static boolean isLikelyPreview(StreamCandidate candidate, long expectedDurationMs) {

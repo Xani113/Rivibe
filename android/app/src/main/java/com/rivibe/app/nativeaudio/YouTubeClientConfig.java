@@ -18,77 +18,105 @@ public final class YouTubeClientConfig {
     public static final String REFERER_YOUTUBE_MUSIC = ORIGIN_YOUTUBE_MUSIC + "/";
     public static final String API_URL_YOUTUBE_MUSIC = ORIGIN_YOUTUBE_MUSIC + "/youtubei/v1/";
     public static final String ORIGIN_YOUTUBE = "https://www.youtube.com";
+    public static final String REFERER_YOUTUBE_WEB = ORIGIN_YOUTUBE + "/";
     public static final String REFERER_YOUTUBE_TV = ORIGIN_YOUTUBE + "/tv";
+    public static final String API_URL_YOUTUBE_WEB = ORIGIN_YOUTUBE + "/youtubei/v1/";
+    public static final String API_URL_YOUTUBE_MOBILE = "https://youtubei.googleapis.com/youtubei/v1/";
 
     public static final YouTubeClientConfig WEB_REMIX = new YouTubeClientConfig(
             "WEB_REMIX", "1.20260114.01.00", "67", USER_AGENT_WEB,
-            null, null, null, null, null, true, false
+            null, null, null, null, null, true, false,
+            API_URL_YOUTUBE_MUSIC, ORIGIN_YOUTUBE_MUSIC, REFERER_YOUTUBE_MUSIC
     );
 
     public static final YouTubeClientConfig IOS = new YouTubeClientConfig(
-            "IOS", "19.29.1", "5",
-            "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
-            "iOS", "17.5.1.21F90", "Apple", "iPhone16,2", null, false, false
+            "IOS", "20.10.4", "5",
+            "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_1 like Mac OS X;)",
+            "iOS", "18.3.1.22D72", "Apple", "iPhone16,2", null, false, false,
+            API_URL_YOUTUBE_MOBILE, null, null
     );
 
     public static final YouTubeClientConfig IOS_MUSIC = new YouTubeClientConfig(
             "IOS_MUSIC", "7.27.0", "26",
-            "com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)",
-            "iOS", "17.5.1.21F90", "Apple", "iPhone16,2", null, false, false
+            "com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 18_3_1 like Mac OS X;)",
+            "iOS", "18.3.1.22D72", "Apple", "iPhone16,2", null, false, false,
+            API_URL_YOUTUBE_MUSIC, null, null
     );
 
     public static final YouTubeClientConfig ANDROID_VR_NO_AUTH = new YouTubeClientConfig(
-            "ANDROID_VR", "1.61.48", "28",
-            "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)",
-            "Android", "12", "Oculus", "Quest 3", "32", false, false
+            "ANDROID_VR", "1.62.27", "28",
+            "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; en_US; Quest 3; Build/SQ3A.220605.009.A1) gzip",
+            "Android", "12L", "Oculus", "Quest 3", "32", false, false,
+            API_URL_YOUTUBE_MOBILE, null, null
     );
 
     public static final YouTubeClientConfig ANDROID_MUSIC = new YouTubeClientConfig(
             "ANDROID_MUSIC", "7.27.52", "21",
             "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002; Cronet/132.0.6834.79) gzip",
-            "Android", "15", "Google", "Pixel 9 Pro", "35", true, false
+            "Android", "15", "Google", "Pixel 9 Pro", "35", true, false,
+            API_URL_YOUTUBE_MUSIC, null, null
     );
 
     public static final YouTubeClientConfig MOBILE = new YouTubeClientConfig(
-            "ANDROID", "21.10.38", "3",
-            "com.google.android.youtube/21.10.38 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002; Cronet/132.0.6834.79) gzip",
-            "Android", "15", "Google", "Pixel 9 Pro", "35", true, false
+            "ANDROID", "20.10.38", "3",
+            "com.google.android.youtube/20.10.38 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002; Cronet/132.0.6834.79) gzip",
+            "Android", "15", "Google", "Pixel 9 Pro", "35", true, false,
+            API_URL_YOUTUBE_MOBILE, null, null
     );
 
     public static final YouTubeClientConfig ANDROID_TESTSUITE = new YouTubeClientConfig(
             "ANDROID_TESTSUITE", "1.9", "30",
             "com.google.android.youtube/1.9 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002) gzip",
-            "Android", "15", "Google", "Pixel 9 Pro", "35", false, false
+            "Android", "15", "Google", "Pixel 9 Pro", "35", false, false,
+            API_URL_YOUTUBE_MOBILE, null, null
+    );
+
+    public static final YouTubeClientConfig TVHTML5 = new YouTubeClientConfig(
+            "TVHTML5", "7.20250923.13.00", "7",
+            "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+            null, null, null, null, null, true, false,
+            API_URL_YOUTUBE_WEB, ORIGIN_YOUTUBE, REFERER_YOUTUBE_TV
     );
 
     public static final YouTubeClientConfig TVHTML5_SIMPLY_EMBEDDED_PLAYER = new YouTubeClientConfig(
             "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "85",
             "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15",
-            null, null, null, null, null, true, true
+            null, null, null, null, null, true, true,
+            API_URL_YOUTUBE_WEB, ORIGIN_YOUTUBE, REFERER_YOUTUBE_TV
+    );
+
+    public static final YouTubeClientConfig WEB_EMBEDDED_PLAYER = new YouTubeClientConfig(
+            "WEB_EMBEDDED_PLAYER", "1.20250923.21.00", "56", USER_AGENT_WEB,
+            null, null, null, null, null, true, true,
+            API_URL_YOUTUBE_WEB, ORIGIN_YOUTUBE, REFERER_YOUTUBE_WEB
     );
 
     public static final YouTubeClientConfig VISIONOS = new YouTubeClientConfig(
             "VISIONOS", "0.1", "101",
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15",
-            "visionOS", "1.3.21O771", "Apple", "RealityDevice14,1", null, false, false
+            "visionOS", "1.3.21O771", "Apple", "RealityDevice14,1", null, false, false,
+            API_URL_YOUTUBE_WEB, null, null
     );
 
     public static final YouTubeClientConfig WEB = new YouTubeClientConfig(
             "WEB", "2.20260114.00.00", "1", USER_AGENT_WEB,
-            null, null, null, null, null, false, false
+            null, null, null, null, null, true, false,
+            API_URL_YOUTUBE_WEB, ORIGIN_YOUTUBE, REFERER_YOUTUBE_WEB
     );
 
     public static final YouTubeClientConfig[] STREAM_CLIENTS = new YouTubeClientConfig[] {
-            IOS,
             ANDROID_VR_NO_AUTH,
+            TVHTML5,
+            TVHTML5_SIMPLY_EMBEDDED_PLAYER,
+            WEB_EMBEDDED_PLAYER,
+            IOS,
+            WEB_REMIX,
+            WEB,
             MOBILE,
             ANDROID_MUSIC,
             IOS_MUSIC,
             ANDROID_TESTSUITE,
-            VISIONOS,
-            TVHTML5_SIMPLY_EMBEDDED_PLAYER,
-            WEB_REMIX,
-            WEB
+            VISIONOS
     };
 
     public final String clientName;
@@ -102,6 +130,9 @@ public final class YouTubeClientConfig {
     public final String androidSdkVersion;
     public final boolean useSignatureTimestamp;
     public final boolean isEmbedded;
+    public final String apiBaseUrl;
+    public final String originHeader;
+    public final String refererHeader;
 
     private YouTubeClientConfig(
             String clientName,
@@ -114,7 +145,10 @@ public final class YouTubeClientConfig {
             String deviceModel,
             String androidSdkVersion,
             boolean useSignatureTimestamp,
-            boolean isEmbedded
+            boolean isEmbedded,
+            String apiBaseUrl,
+            String originHeader,
+            String refererHeader
     ) {
         this.clientName = clientName;
         this.clientVersion = clientVersion;
@@ -127,6 +161,9 @@ public final class YouTubeClientConfig {
         this.androidSdkVersion = androidSdkVersion;
         this.useSignatureTimestamp = useSignatureTimestamp;
         this.isEmbedded = isEmbedded;
+        this.apiBaseUrl = apiBaseUrl;
+        this.originHeader = originHeader;
+        this.refererHeader = refererHeader;
     }
 
     public boolean needsServiceIntegrity() {
@@ -183,9 +220,10 @@ public final class YouTubeClientConfig {
     public static String resolveUserAgent(String clientParam) {
         if (clientParam == null) return ANDROID_VR_NO_AUTH.userAgent;
         String c = clientParam.trim().toUpperCase(Locale.US);
-        if (c.equals("WEB_REMIX") || c.equals("WEB") || c.equals("WEB_CREATOR")) {
+        if (c.equals("WEB_REMIX") || c.equals("WEB") || c.equals("WEB_CREATOR") || c.equals("WEB_EMBEDDED_PLAYER")) {
             return USER_AGENT_WEB;
         }
+        if (c.equals("TVHTML5")) return TVHTML5.userAgent;
         if (c.startsWith("TVHTML5")) return TVHTML5_SIMPLY_EMBEDDED_PLAYER.userAgent;
         if (c.equals("IOS_MUSIC")) return IOS_MUSIC.userAgent;
         if (c.startsWith("IOS")) return IOS.userAgent;
@@ -200,10 +238,10 @@ public final class YouTubeClientConfig {
     public static String resolveOrigin(String clientParam) {
         if (clientParam == null) return null;
         String c = clientParam.trim().toUpperCase(Locale.US);
-        if (c.equals("WEB_REMIX") || c.equals("WEB") || c.equals("WEB_CREATOR")) {
+        if (c.equals("WEB_REMIX")) {
             return ORIGIN_YOUTUBE_MUSIC;
         }
-        if (c.startsWith("TVHTML5")) {
+        if (c.equals("WEB") || c.equals("WEB_CREATOR") || c.equals("WEB_EMBEDDED_PLAYER") || c.startsWith("TVHTML5")) {
             return ORIGIN_YOUTUBE;
         }
         return null;
@@ -212,8 +250,11 @@ public final class YouTubeClientConfig {
     public static String resolveReferer(String clientParam) {
         if (clientParam == null) return null;
         String c = clientParam.trim().toUpperCase(Locale.US);
-        if (c.equals("WEB_REMIX") || c.equals("WEB") || c.equals("WEB_CREATOR")) {
+        if (c.equals("WEB_REMIX")) {
             return REFERER_YOUTUBE_MUSIC;
+        }
+        if (c.equals("WEB") || c.equals("WEB_CREATOR") || c.equals("WEB_EMBEDDED_PLAYER")) {
+            return REFERER_YOUTUBE_WEB;
         }
         if (c.startsWith("TVHTML5")) {
             return REFERER_YOUTUBE_TV;

@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="referrer" content="strict-origin-when-cross-origin" />
+  <style>
+    html, body, #player {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="player"></div>
+  <script>
+    (function () {
+      var ORIGIN = 'https://appassets.androidplatform.net';
+      var player = null;
+      var ready = false;
+      var pendingLoad = null;
+      var pendingVolume = 100;
+      var pendingRate = 1.0;
+      var timeTicker = null;
+
+      function notify(fnName) {
+        try {
+          if (window.RiVibeBridge && typeof window.RiVibeBridge[fnName] === 'function') {
+            var args = Array.prototype.slice.call(arguments, 1);
+            window.RiVibeBridge[fnName].apply(window.RiVibeBridge, args);
+          }
+        } catch (_) {}
+      }
+
+      function safeTime(val) {
+        return typeof val === 'number' && isFinite(val) && val >= 0 ? val : 0;
+      }
+
+      function emitProgress() {
+        if (!player || !ready) return;
+        try {
+          var pos = safeTime(player.getCurrentTime ? player.getCurrentTime() : 0);
+          var dur = safeTime(player.getDuration ? player.getDuration() : 0);
+          var frac = safeTime(player.getVideoLoadedFraction ? player.getVideoLoadedFraction() : 0);
+          notify('onTimeUpdate', pos, dur, frac);
+        } catch (_) {}
+      }
+
+      function startTicker() {
+        if (timeTicker !== null) return;
+        timeTicker = setInterval(emitProgress, 250);
+      }
+
+      function stopTicker() {
+        if (timeTicker !== null) {
+          clearInterval(timeTicker);
+          timeTicker = null;
+        }
+      }
+
+      window.onYouTubeIframeAPIReady = function () {
+        player = new YT.Player('player', {
+          width: '100%',
+          height: '100%',
+          playerVars: {
+            playsinline: 1,
+            controls: 0,
+            disablekb: 1,
+            enablejsapi: 1,
+            fs: 0,
+            iv_load_policy: 3,
+            modestbranding: 1,
+            rel: 0,
+            origin: ORIGIN
+          },
+          events: {
+            onReady: function () {
+              ready = true;
+              try {
+                player.setVolume(pendingVolume);
+                if (pendingRate !== 1.0 && player.setPlaybackRate) {
+                  player.setPlaybackRate(pendingRate);
+                }
+              } catch (_) {}
+              notify('onReady');
+              if (pendingLoad) {
+                var job = pendingLoad;
+                pendingLoad = null;
+                window.rivibeIframe.loadVideo(job.videoId, job.startSec, job.autoplay);
+              }
+            },
+            onStateChange: function (event) {
+              var state = event && typeof event.data === 'number' ? event.data : -1;
+              if (state === 1 || state === 3) {
+                startTicker();
+              } else {
+                stopTicker();
+              }
+              var pos = 0;
+              var dur = 0;
+              try {
+                pos = safeTime(player.getCurrentTime ? player.getCurrentTime() : 0);
+                dur = safeTime(player.getDuration ? player.getDuration() : 0);
+              } catch (_) {}
+              notify('onStateChange', state, pos, dur);
+            },
+            onError: function (event) {
+              stopTicker();
+              var code = event && typeof event.data === 'number' ? event.data : -1;
+              notify('onError', code);
+            }
+          }
+        });
+      };
+
+      window.rivibeIframe = {
+        loadVideo: function (videoId, startSec, autoplay) {
+          if (!videoId) return;
+          var sec = safeTime(startSec);
+          if (!player || !ready) {
+            pendingLoad = { videoId: videoId, startSec: sec, autoplay: !!autoplay };
+            return;
+          }
+          try {
+            if (autoplay) {
+              player.loadVideoById({ videoId: videoId, startSeconds: sec });
+            } else {
+              player.cueVideoById({ videoId: videoId, startSeconds: sec });
+            }
+            startTicker();
+          } catch (_) {
+            notify('onError', -1);
+          }
+        },
+        play: function () {
+          if (!player || !ready) {
+            if (pendingLoad) pendingLoad.autoplay = true;
+            return;
+          }
+          try {
+            player.playVideo();
+            startTicker();
+          } catch (_) {}
+        },
+        pause: function () {
+          if (pendingLoad) pendingLoad.autoplay = false;
+          if (!player || !ready) return;
+          try {
+            player.pauseVideo();
+            stopTicker();
+            emitProgress();
+          } catch (_) {}
+        },
+        stop: function () {
+          pendingLoad = null;
+          stopTicker();
+          if (!player || !ready) return;
+          try {
+            player.stopVideo();
+          } catch (_) {}
+        },
+        seekTo: function (seconds) {
+          var sec = safeTime(seconds);
+          if (!player || !ready) {
+            if (pendingLoad) pendingLoad.startSec = sec;
+            return;
+          }
+          try {
+            player.seekTo(sec, true);
+            emitProgress();
+          } catch (_) {}
+        },
+        setVolume: function (percent) {
+          var clamped = Math.max(0, Math.min(100, Math.round(percent)));
+          pendingVolume = clamped;
+          if (!player || !ready) return;
+          try {
+            if (clamped === 0) {
+              player.mute();
+            } else {
+              player.unMute();
+              player.setVolume(clamped);
+            }
+          } catch (_) {}
+        },
+        setPlaybackRate: function (rate) {
+          var r = typeof rate === 'number' && isFinite(rate) ? rate : 1.0;
+          pendingRate = r;
+          if (!player || !ready) return;
+          try {
+            if (player.setPlaybackRate) {
+              player.setPlaybackRate(r);
+            }
+          } catch (_) {}
+        }
+      };
+
+      var tag = document.createElement('script');
+      tag.src = 'https://www.youtube.com/iframe_api';
+      tag.async = true;
+      var firstScript = document.getElementsByTagName('script')[0];
+      firstScript.parentNode.insertBefore(tag, firstScript);
+    })();
+  </script>
+</body>
+</html>

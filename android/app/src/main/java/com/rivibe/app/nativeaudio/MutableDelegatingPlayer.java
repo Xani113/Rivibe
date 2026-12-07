@@ -24,19 +24,19 @@ import androidx.media3.common.text.Cue;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.common.util.Size;
 import androidx.media3.common.util.UnstableApi;
-import androidx.media3.exoplayer.ExoPlayer;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
  * Mutable delegating Media3 Player wrapper that keeps a single MediaSession bound
- * while allowing atomic primary/standby ExoPlayer swaps during crossfade handoffs.
+ * while allowing atomic swaps between primary/standby ExoPlayers and the hidden IFrame fallback.
  */
 @OptIn(markerClass = UnstableApi.class)
 final class MutableDelegatingPlayer implements Player {
 
     interface TransportHooks {
         boolean isCrossfadeRamping();
+        boolean onDelegatePlayerError(@NonNull Player failingDelegate, @NonNull PlaybackException error);
         void onUserPauseOrStop();
         void onSeekInitiated();
         void onMediaItemsReplaced();
@@ -47,7 +47,8 @@ final class MutableDelegatingPlayer implements Player {
 
     private final CopyOnWriteArraySet<Listener> listeners = new CopyOnWriteArraySet<>();
     private final TransportHooks hooks;
-    private ExoPlayer delegate;
+    private Player delegate;
+    private boolean suppressingErrorChanged = false;
     private float targetVolume = 1.0f;
 
     private final Listener delegateListener = new Listener() {
@@ -193,6 +194,9 @@ final class MutableDelegatingPlayer implements Player {
 
         @Override
         public void onPlayerError(@NonNull PlaybackException error) {
+            if (hooks.onDelegatePlayerError(delegate, error)) {
+                return;
+            }
             for (Listener l : listeners) {
                 l.onPlayerError(error);
             }
@@ -200,6 +204,9 @@ final class MutableDelegatingPlayer implements Player {
 
         @Override
         public void onPlayerErrorChanged(@Nullable PlaybackException error) {
+            if (suppressingErrorChanged && error != null) {
+                return;
+            }
             for (Listener l : listeners) {
                 l.onPlayerErrorChanged(error);
             }
@@ -341,14 +348,14 @@ final class MutableDelegatingPlayer implements Player {
         }
     };
 
-    MutableDelegatingPlayer(@NonNull ExoPlayer initialDelegate, @NonNull TransportHooks hooks) {
+    MutableDelegatingPlayer(@NonNull Player initialDelegate, @NonNull TransportHooks hooks) {
         this.delegate = initialDelegate;
         this.hooks = hooks;
         this.delegate.addListener(delegateListener);
     }
 
     @NonNull
-    ExoPlayer getDelegate() {
+    Player getDelegate() {
         return delegate;
     }
 
@@ -356,8 +363,21 @@ final class MutableDelegatingPlayer implements Player {
         return targetVolume;
     }
 
-    void swapDelegate(@NonNull ExoPlayer nextPrimary, boolean emitAutoAdvance) {
-        ExoPlayer oldPrimary = this.delegate;
+    void setSuppressingErrorChanged(boolean suppress) {
+        this.suppressingErrorChanged = suppress;
+    }
+
+    void restoreDelegateSilent(@NonNull Player nextPrimary) {
+        Player oldPrimary = this.delegate;
+        if (oldPrimary != nextPrimary) {
+            oldPrimary.removeListener(delegateListener);
+            this.delegate = nextPrimary;
+            nextPrimary.addListener(delegateListener);
+        }
+    }
+
+    void swapDelegate(@NonNull Player nextPrimary, boolean emitAutoAdvance) {
+        Player oldPrimary = this.delegate;
         if (oldPrimary != nextPrimary) {
             oldPrimary.removeListener(delegateListener);
             this.delegate = nextPrimary;
@@ -515,7 +535,7 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void clearMediaItems() {
-        hooks.onUserPauseOrStop();
+        hooks.onMediaItemsReplaced();
         delegate.clearMediaItems();
     }
 

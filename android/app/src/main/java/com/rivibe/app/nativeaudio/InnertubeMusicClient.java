@@ -809,7 +809,6 @@ public final class InnertubeMusicClient {
 
             List<InnertubeJsonParser.StreamCandidate> candidates =
                     InnertubeJsonParser.selectAudioCandidates(playerRes, normalizedQuality);
-            if (candidates.isEmpty()) continue;
 
             JSONObject streamingData = playerRes.optJSONObject("streamingData");
             int expiresInSeconds = streamingData != null ? streamingData.optInt("expiresInSeconds", 18000) : 18000;
@@ -854,6 +853,21 @@ public final class InnertubeMusicClient {
                 }
             }
             if (reCaptchaError != null) break;
+
+            String hlsUrl = InnertubeJsonParser.extractHlsManifestUrl(playerRes);
+            if (!hlsUrl.isEmpty() && validateManifestStatus(hlsUrl, client)) {
+                int finalDurationSec = detailsDuration > 0 ? detailsDuration : 200;
+                ResolvedStream resolved = new ResolvedStream(
+                        hlsUrl,
+                        "application/x-mpegURL",
+                        128000,
+                        finalDurationSec,
+                        client.clientName,
+                        System.currentTimeMillis() + (expiresInSeconds * 1000L)
+                );
+                streamCache.put(cacheKey, resolved);
+                return resolved;
+            }
         }
 
         if (reCaptchaError != null) {
@@ -1051,20 +1065,26 @@ public final class InnertubeMusicClient {
     private JSONObject postInnertube(String endpoint, YouTubeClientConfig client, JSONObject jsonBody)
             throws IOException, JSONException {
         String sep = endpoint.contains("?") ? "&" : "?";
-        String url = YouTubeClientConfig.API_URL_YOUTUBE_MUSIC + endpoint + sep + "prettyPrint=false";
+        String baseUrl = (client.apiBaseUrl != null && !client.apiBaseUrl.isEmpty())
+                ? client.apiBaseUrl
+                : YouTubeClientConfig.API_URL_YOUTUBE_MUSIC;
+        String url = baseUrl + endpoint + sep + "prettyPrint=false";
         RequestBody body = RequestBody.create(jsonBody.toString(), JSON_MEDIA_TYPE);
 
-        Request request = new Request.Builder()
+        Request.Builder reqBuilder = new Request.Builder()
                 .url(url)
                 .header("Content-Type", "application/json")
                 .header("X-Goog-Api-Format-Version", "1")
                 .header("X-YouTube-Client-Name", client.clientId)
                 .header("X-YouTube-Client-Version", client.clientVersion)
-                .header("X-Origin", YouTubeClientConfig.ORIGIN_YOUTUBE_MUSIC)
-                .header("Referer", YouTubeClientConfig.REFERER_YOUTUBE_MUSIC)
-                .header("User-Agent", client.userAgent)
-                .post(body)
-                .build();
+                .header("User-Agent", client.userAgent);
+        if (client.originHeader != null && !client.originHeader.isEmpty()) {
+            reqBuilder.header("X-Origin", client.originHeader);
+        }
+        if (client.refererHeader != null && !client.refererHeader.isEmpty()) {
+            reqBuilder.header("Referer", client.refererHeader);
+        }
+        Request request = reqBuilder.post(body).build();
 
         try (Response res = apiClient.newCall(request).execute()) {
             if (!res.isSuccessful()) {
@@ -1084,28 +1104,36 @@ public final class InnertubeMusicClient {
         String origin = YouTubeClientConfig.resolveOrigin(cParam);
         String referer = YouTubeClientConfig.resolveReferer(cParam);
 
-        String[] probeRanges = YouTubeClientConfig.isWebLikeClient(cParam)
-                ? new String[] { "bytes=0-0", "bytes=262144-262145" }
-                : new String[] { "bytes=0-0" };
+        Request.Builder reqBuilder = new Request.Builder()
+                .url(streamUrl)
+                .get()
+                .header("User-Agent", ua)
+                .header("Range", "bytes=0-0");
+        if (origin != null) reqBuilder.header("Origin", origin);
+        if (referer != null) reqBuilder.header("Referer", referer);
 
-        for (String range : probeRanges) {
-            Request.Builder reqBuilder = new Request.Builder()
-                    .url(streamUrl)
-                    .get()
-                    .header("User-Agent", ua)
-                    .header("Range", range);
-            if (origin != null) reqBuilder.header("Origin", origin);
-            if (referer != null) reqBuilder.header("Referer", referer);
-
-            try (Response res = probeClient.newCall(reqBuilder.build()).execute()) {
-                int code = res.code();
-                if (code == 403) return false;
-                if ((code < 200 || code >= 400) && code != 416) return false;
-            } catch (Exception ignored) {
-                return false;
-            }
+        try (Response res = probeClient.newCall(reqBuilder.build()).execute()) {
+            int code = res.code();
+            if (code == 403) return false;
+            return (code >= 200 && code < 400) || code == 416;
+        } catch (Exception ignored) {
+            return false;
         }
-        return true;
+    }
+
+    private boolean validateManifestStatus(String hlsUrl, YouTubeClientConfig client) {
+        Request.Builder reqBuilder = new Request.Builder()
+                .url(hlsUrl)
+                .get()
+                .header("User-Agent", client.userAgent);
+        if (client.originHeader != null) reqBuilder.header("Origin", client.originHeader);
+        if (client.refererHeader != null) reqBuilder.header("Referer", client.refererHeader);
+        try (Response res = probeClient.newCall(reqBuilder.build()).execute()) {
+            int code = res.code();
+            return code >= 200 && code < 400;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private static boolean isBotDetectionReason(String reason) {

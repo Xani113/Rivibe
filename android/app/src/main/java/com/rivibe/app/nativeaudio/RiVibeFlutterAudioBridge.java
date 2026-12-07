@@ -246,6 +246,7 @@ public final class RiVibeFlutterAudioBridge
             this.audioDeviceCallback = null;
         }
         this.lastEmittedAudioRoute = detectCurrentAudioRoute();
+        YouTubeIframeEngine.getInstance(appContext).attachToActivity(activity);
 
         NativeStreamRegistry.getInstance().setMediaTransportListener(
                 new NativeStreamRegistry.MediaTransportActionListener() {
@@ -1892,6 +1893,7 @@ public final class RiVibeFlutterAudioBridge
 
     public void dispose() {
         disposed = true;
+        YouTubeIframeEngine.getInstance(appContext).detachFromActivity(activity);
         NativeStreamRegistry.getInstance().setMediaTransportListener(null);
         if (audioManager != null
                 && audioDeviceCallback != null

@@ -3,6 +3,7 @@ package com.rivibe.app.nativeaudio;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import java.util.HashSet;
@@ -512,5 +513,89 @@ public class InnertubeJsonParserTest {
         );
         assertFalse(queries.isEmpty());
         assertEquals("Perfect Ed Sheeran", queries.get(0));
+    }
+
+    @Test
+    public void selectAudioCandidates_fallsBackToProgressiveFormatsAndExtractsHlsUrl() throws Exception {
+        String playerJson = "{"
+                + "\"streamingData\":{"
+                + "\"hlsManifestUrl\":\"https://manifest.googlevideo.com/api/manifest/hls_variant/example.m3u8\","
+                + "\"adaptiveFormats\":["
+                + "{\"itag\":251,\"mimeType\":\"audio/webm; codecs=\\\"opus\\\"\",\"bitrate\":135000,\"approxDurationMs\":\"215000\",\"url\":\"https://adaptive.example\"}"
+                + "],"
+                + "\"formats\":["
+                + "{\"itag\":18,\"mimeType\":\"video/mp4; codecs=\\\"avc1.42001E, mp4a.40.2\\\"\",\"bitrate\":512000,\"approxDurationMs\":\"215000\",\"url\":\"https://progressive.example\"}"
+                + "]"
+                + "}}";
+
+        JSONObject root = new JSONObject(playerJson);
+        List<InnertubeJsonParser.StreamCandidate> ranked =
+                InnertubeJsonParser.selectAudioCandidates(root, "HIGHEST");
+        assertEquals(2, ranked.size());
+        assertEquals(251, ranked.get(0).itag);
+        assertEquals(18, ranked.get(1).itag);
+        assertEquals(
+                "https://manifest.googlevideo.com/api/manifest/hls_variant/example.m3u8",
+                InnertubeJsonParser.extractHlsManifestUrl(root)
+        );
+
+        String progressiveOnlyJson = "{"
+                + "\"streamingData\":{"
+                + "\"adaptiveFormats\":[],"
+                + "\"formats\":["
+                + "{\"itag\":18,\"mimeType\":\"video/mp4\",\"bitrate\":384000,\"url\":\"https://prog-only.example\"}"
+                + "]"
+                + "}}";
+        List<InnertubeJsonParser.StreamCandidate> progOnly =
+                InnertubeJsonParser.selectAudioCandidates(new JSONObject(progressiveOnlyJson), "HIGHEST");
+        assertEquals(1, progOnly.size());
+        assertEquals(18, progOnly.get(0).itag);
+        assertEquals("", InnertubeJsonParser.extractHlsManifestUrl(new JSONObject(progressiveOnlyJson)));
+    }
+
+    @Test
+    public void youtubeClientConfig_routesEndpointsAndHeadersPerClient() {
+        assertEquals(
+                YouTubeClientConfig.API_URL_YOUTUBE_WEB,
+                YouTubeClientConfig.WEB_EMBEDDED_PLAYER.apiBaseUrl
+        );
+        assertEquals("https://www.youtube.com", YouTubeClientConfig.WEB_EMBEDDED_PLAYER.originHeader);
+        assertEquals("https://www.youtube.com/", YouTubeClientConfig.WEB_EMBEDDED_PLAYER.refererHeader);
+
+        assertEquals(
+                YouTubeClientConfig.API_URL_YOUTUBE_WEB,
+                YouTubeClientConfig.TVHTML5.apiBaseUrl
+        );
+        assertEquals(
+                YouTubeClientConfig.API_URL_YOUTUBE_MOBILE,
+                YouTubeClientConfig.IOS.apiBaseUrl
+        );
+        assertNull(YouTubeClientConfig.IOS.originHeader);
+        assertNull(YouTubeClientConfig.IOS.refererHeader);
+
+        assertEquals(
+                YouTubeClientConfig.API_URL_YOUTUBE_MOBILE,
+                YouTubeClientConfig.ANDROID_VR_NO_AUTH.apiBaseUrl
+        );
+        assertNull(YouTubeClientConfig.ANDROID_VR_NO_AUTH.originHeader);
+        assertNull(YouTubeClientConfig.ANDROID_VR_NO_AUTH.refererHeader);
+
+        assertTrue(YouTubeClientConfig.WEB_REMIX.originHeader.contains("music.youtube.com"));
+        assertTrue(YouTubeClientConfig.WEB.apiBaseUrl.contains("www.youtube.com"));
+        assertEquals(
+                YouTubeClientConfig.API_URL_YOUTUBE_MOBILE,
+                YouTubeClientConfig.MOBILE.apiBaseUrl
+        );
+    }
+
+    @Test
+    public void youtubeIframeEngine_describesStandardAndEmbedErrors() {
+        assertFalse(YouTubeIframeEngine.describeIframeError(2).isEmpty());
+        assertFalse(YouTubeIframeEngine.describeIframeError(5).isEmpty());
+        assertFalse(YouTubeIframeEngine.describeIframeError(100).isEmpty());
+        assertFalse(YouTubeIframeEngine.describeIframeError(150).isEmpty());
+        String err153 = YouTubeIframeEngine.describeIframeError(153);
+        assertFalse(err153.isEmpty());
+        assertTrue(err153.contains("153") || err153.toLowerCase().contains("referer") || err153.toLowerCase().contains("embed"));
     }
 }
