@@ -22,12 +22,22 @@
   <script>
     (function () {
       var ORIGIN = 'https://appassets.androidplatform.net';
+      var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
       var player = null;
       var ready = false;
+      var currentVideoId = '';
       var pendingLoad = null;
       var pendingVolume = 100;
       var pendingRate = 1.0;
       var timeTicker = null;
+
+      function normalizeVideoId(raw) {
+        if (!raw) return '';
+        var s = String(raw).replace(/^yt-/, '').trim();
+        if (VIDEO_ID_RE.test(s)) return s;
+        var match = s.match(/(?:[?&]v=|youtu\.be\/|\/embed\/|\/shorts\/)([A-Za-z0-9_-]{11})/);
+        return match ? match[1] : '';
+      }
 
       function notify(fnName) {
         try {
@@ -112,6 +122,9 @@
             },
             onError: function (event) {
               stopTicker();
+              if (!currentVideoId && !pendingLoad) {
+                return;
+              }
               var code = event && typeof event.data === 'number' ? event.data : -1;
               notify('onError', code);
             }
@@ -121,17 +134,25 @@
 
       window.rivibeIframe = {
         loadVideo: function (videoId, startSec, autoplay) {
-          if (!videoId) return;
-          var sec = safeTime(startSec);
-          if (!player || !ready) {
-            pendingLoad = { videoId: videoId, startSec: sec, autoplay: !!autoplay };
+          var id = normalizeVideoId(videoId);
+          if (!id) {
+            currentVideoId = '';
+            pendingLoad = null;
+            notify('onError', 2);
             return;
           }
+          var sec = safeTime(startSec);
+          if (!player || !ready) {
+            pendingLoad = { videoId: id, startSec: sec, autoplay: !!autoplay };
+            return;
+          }
+          currentVideoId = id;
+          pendingLoad = null;
           try {
             if (autoplay) {
-              player.loadVideoById({ videoId: videoId, startSeconds: sec });
+              player.loadVideoById({ videoId: id, startSeconds: sec });
             } else {
-              player.cueVideoById({ videoId: videoId, startSeconds: sec });
+              player.cueVideoById({ videoId: id, startSeconds: sec });
             }
             startTicker();
           } catch (_) {
@@ -143,6 +164,14 @@
             if (pendingLoad) pendingLoad.autoplay = true;
             return;
           }
+          if (!currentVideoId) {
+            if (pendingLoad && pendingLoad.videoId) {
+              var job = pendingLoad;
+              pendingLoad = null;
+              window.rivibeIframe.loadVideo(job.videoId, job.startSec, true);
+            }
+            return;
+          }
           try {
             player.playVideo();
             startTicker();
@@ -150,7 +179,7 @@
         },
         pause: function () {
           if (pendingLoad) pendingLoad.autoplay = false;
-          if (!player || !ready) return;
+          if (!player || !ready || !currentVideoId) return;
           try {
             player.pauseVideo();
             stopTicker();
@@ -159,6 +188,7 @@
         },
         stop: function () {
           pendingLoad = null;
+          currentVideoId = '';
           stopTicker();
           if (!player || !ready) return;
           try {
@@ -206,6 +236,7 @@
       tag.async = true;
       var firstScript = document.getElementsByTagName('script')[0];
       firstScript.parentNode.insertBefore(tag, firstScript);
+      notify('onDomLoaded');
     })();
   </script>
 </body>

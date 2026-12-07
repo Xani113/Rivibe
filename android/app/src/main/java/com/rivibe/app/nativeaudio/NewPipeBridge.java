@@ -55,7 +55,8 @@ public final class NewPipeBridge {
         ensureInitialized(httpClient);
 
         String rawUrl = candidate.url;
-        if (rawUrl == null || rawUrl.isEmpty()) {
+        boolean hasDirectUrl = rawUrl != null && !rawUrl.isEmpty();
+        if (!hasDirectUrl) {
             String cipherStr = candidate.signatureCipher != null
                     ? candidate.signatureCipher
                     : candidate.cipher;
@@ -80,9 +81,14 @@ public final class NewPipeBridge {
                     .toString();
         }
 
-        String deobfuscated = deobfuscateThrottlingWithRetry(videoId, rawUrl);
+        HttpUrl parsedRaw = HttpUrl.parse(rawUrl);
+        boolean needsThrottlingDeobfuscation =
+                parsedRaw != null && parsedRaw.queryParameter("n") != null;
+        String resolved = needsThrottlingDeobfuscation
+                ? deobfuscateThrottlingWithRetry(videoId, rawUrl)
+                : rawUrl;
 
-        HttpUrl parsedFinal = HttpUrl.parse(deobfuscated);
+        HttpUrl parsedFinal = HttpUrl.parse(resolved);
         if (parsedFinal != null) {
             HttpUrl.Builder builder = parsedFinal.newBuilder();
             if (clientConfig != null && parsedFinal.queryParameter("cver") != null) {
@@ -91,10 +97,10 @@ public final class NewPipeBridge {
             if (poToken != null && !poToken.isEmpty() && parsedFinal.queryParameter("pot") == null) {
                 builder.addQueryParameter("pot", poToken);
             }
-            deobfuscated = builder.build().toString();
+            resolved = builder.build().toString();
         }
 
-        return deobfuscated;
+        return resolved;
     }
 
     private static String deobfuscateThrottlingWithRetry(String videoId, String url) {

@@ -355,6 +355,8 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 @Override
                 public void onMediaItemsReplaced() {
                     cancelCrossfade(false);
+                    lastFallbackAttemptMediaId = "";
+                    lastFallbackAttemptElapsedMs = 0L;
                     if (sessionPlayer != null
                             && fallbackPlayer != null
                             && sessionPlayer.getDelegate() == fallbackPlayer) {
@@ -863,7 +865,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
         MediaItem currItem = primary.getCurrentMediaItem();
         if (currItem == null) return false;
-        String videoId = extractFallbackVideoId(currItem);
+        String videoId = IframeMedia3Player.extractVideoId(currItem);
         if (videoId.isEmpty()) return false;
 
         long now = SystemClock.elapsedRealtime();
@@ -885,13 +887,6 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
         sessionPlayer.setSuppressingErrorChanged(true);
         try {
-            primary.setAudioAttributes(audioAttributes, false);
-            primary.setPauseAtEndOfMediaItems(false);
-            primary.pause();
-            primary.stop();
-            primary.clearMediaItems();
-            primaryLoudnessSlot.release();
-
             IframeMedia3Player fallback = ensureFallbackPlayer();
             fallback.activateAndPlay(
                     snapshotItems,
@@ -904,6 +899,13 @@ public final class RiVibePlaybackService extends MediaSessionService {
                     audioAttributes
             );
             sessionPlayer.swapDelegate(fallback, false);
+
+            primary.setAudioAttributes(audioAttributes, false);
+            primary.setPauseAtEndOfMediaItems(false);
+            primary.pause();
+            primary.stop();
+            primary.clearMediaItems();
+            primaryLoudnessSlot.release();
             return true;
         } finally {
             sessionPlayer.setSuppressingErrorChanged(false);
@@ -920,6 +922,10 @@ public final class RiVibePlaybackService extends MediaSessionService {
             boolean autoTransition
     ) {
         releaseFallbackWakeLocks();
+        if (!autoTransition) {
+            lastFallbackAttemptMediaId = "";
+            lastFallbackAttemptElapsedMs = 0L;
+        }
         if (primary == null || sessionPlayer == null || queueItems.isEmpty()) return;
 
         int safeIdx = Math.max(0, Math.min(targetIndex, queueItems.size() - 1));
@@ -943,27 +949,6 @@ public final class RiVibePlaybackService extends MediaSessionService {
         if (currentConfig.crossfadeSec > 0 && playWhenReady) {
             scheduleMonitor();
         }
-    }
-
-    private static String extractFallbackVideoId(@NonNull MediaItem item) {
-        if (item.mediaMetadata.extras != null) {
-            String source = item.mediaMetadata.extras.getString("source", "");
-            if ("local".equalsIgnoreCase(source)) {
-                return "";
-            }
-            String vid = item.mediaMetadata.extras.getString("youtubeVideoId", "");
-            if (vid != null && !vid.trim().isEmpty()) {
-                return vid.trim();
-            }
-        }
-        if (item.localConfiguration != null && item.localConfiguration.uri != null) {
-            Uri uri = item.localConfiguration.uri;
-            if (NATIVE_TRACK_SCHEME.equals(uri.getScheme())) {
-                String seg = uri.getLastPathSegment();
-                if (seg != null && !seg.isEmpty()) return seg;
-            }
-        }
-        return "";
     }
 
     private void acquireFallbackWakeLocks() {

@@ -759,10 +759,12 @@ public final class InnertubeMusicClient {
         }
 
         ensureVisitorData();
-        Integer signatureTimestamp = NewPipeBridge.getSignatureTimestampOrNull(apiClient, videoId);
+        Integer signatureTimestamp = null;
+        boolean signatureTimestampFetched = false;
 
         long expectedDurationMs = 0L;
         boolean sawBotDetection = false;
+        boolean sawAgeRestriction = false;
         ReCaptchaException reCaptchaError = null;
         long now = System.currentTimeMillis();
 
@@ -773,6 +775,11 @@ public final class InnertubeMusicClient {
             }
             if (blockedUntil != null) {
                 failedClientsUntil.remove(client.clientName);
+            }
+
+            if (client.useSignatureTimestamp && !signatureTimestampFetched) {
+                signatureTimestamp = NewPipeBridge.getSignatureTimestampOrNull(apiClient, videoId);
+                signatureTimestampFetched = true;
             }
 
             String poToken = null;
@@ -791,7 +798,9 @@ public final class InnertubeMusicClient {
             String status = statusObj != null ? statusObj.optString("status", "") : "";
             if (!"OK".equalsIgnoreCase(status)) {
                 String reason = statusObj != null ? statusObj.optString("reason", "") : "";
-                if (isBotDetectionReason(reason)) {
+                if (isAgeRestrictedReason(reason)) {
+                    sawAgeRestriction = true;
+                } else if (isBotDetectionReason(reason)) {
                     sawBotDetection = true;
                     failedClientsUntil.put(client.clientName, System.currentTimeMillis() + FAILED_CLIENT_BACKOFF_MS);
                 }
@@ -831,7 +840,7 @@ public final class InnertubeMusicClient {
                     );
                 } catch (ReCaptchaException rec) {
                     reCaptchaError = rec;
-                    break;
+                    continue;
                 } catch (Exception ignored) {
                     continue;
                 }
@@ -852,7 +861,6 @@ public final class InnertubeMusicClient {
                     return resolved;
                 }
             }
-            if (reCaptchaError != null) break;
 
             String hlsUrl = InnertubeJsonParser.extractHlsManifestUrl(playerRes);
             if (!hlsUrl.isEmpty() && validateManifestStatus(hlsUrl, client)) {
@@ -870,6 +878,9 @@ public final class InnertubeMusicClient {
             }
         }
 
+        if (sawAgeRestriction) {
+            throw new IOException("This track is age-restricted on YouTube — please try another version.");
+        }
         if (reCaptchaError != null) {
             throw new IOException("YouTube temporarily requested human verification — please try another track.", reCaptchaError);
         }
@@ -1136,12 +1147,20 @@ public final class InnertubeMusicClient {
         }
     }
 
-    private static boolean isBotDetectionReason(String reason) {
+    static boolean isAgeRestrictedReason(String reason) {
         if (reason == null) return false;
         String lower = reason.toLowerCase(Locale.US);
-        return lower.contains("sign in")
-                || lower.contains("bot")
-                || (lower.contains("confirm") && lower.contains("not a"))
+        return lower.contains("confirm your age")
+                || lower.contains("inappropriate for some users")
+                || lower.contains("age-restricted");
+    }
+
+    static boolean isBotDetectionReason(String reason) {
+        if (reason == null || isAgeRestrictedReason(reason)) return false;
+        String lower = reason.toLowerCase(Locale.US);
+        return lower.contains("not a bot")
+                || lower.contains("unusual traffic")
+                || (lower.contains("confirm") && lower.contains("bot"))
                 || (lower.contains("verify") && lower.contains("human"));
     }
 

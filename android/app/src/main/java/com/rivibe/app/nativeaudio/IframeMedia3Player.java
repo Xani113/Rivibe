@@ -281,6 +281,11 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
 
     @Override
     protected ListenableFuture<?> handleSetPlayWhenReady(boolean playWhenReady) {
+        if (playWhenReady && (playerError != null || playbackState == STATE_IDLE)
+                && currentIndex >= 0 && currentIndex < playlist.size()) {
+            switchToExoPlayer(currentIndex, Math.max(0L, positionMs), true, false);
+            return Futures.immediateVoidFuture();
+        }
         this.playWhenReady = playWhenReady;
         if (playWhenReady) {
             playerError = null;
@@ -356,20 +361,7 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
         long safePos = positionMs == C.TIME_UNSET ? 0L : Math.max(0L, positionMs);
 
         if (clampedIdx != C.INDEX_UNSET && clampedIdx != currentIndex) {
-            List<MediaItem> snapshotItems = new ArrayList<>(playlist);
-            boolean keepPlay = playWhenReady;
-            int rep = repeatMode;
-            float vol = targetVolume;
-            deactivate();
-            hostCallbacks.onSwitchToExoPlayerRequested(
-                    snapshotItems,
-                    clampedIdx,
-                    safePos,
-                    keepPlay,
-                    rep,
-                    vol,
-                    false
-            );
+            switchToExoPlayer(clampedIdx, safePos, playWhenReady, false);
             return Futures.immediateVoidFuture();
         }
 
@@ -392,19 +384,7 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
         List<MediaItem> snapshotItems = new ArrayList<>(mediaItems);
         int idx = snapshotItems.isEmpty() ? 0 : Math.max(0, Math.min(startIndex, snapshotItems.size() - 1));
         long pos = startPositionMs == C.TIME_UNSET ? 0L : Math.max(0L, startPositionMs);
-        boolean keepPlay = playWhenReady;
-        int rep = repeatMode;
-        float vol = targetVolume;
-        deactivate();
-        hostCallbacks.onSwitchToExoPlayerRequested(
-                snapshotItems,
-                idx,
-                pos,
-                keepPlay,
-                rep,
-                vol,
-                false
-        );
+        switchToExoPlayer(snapshotItems, idx, pos, playWhenReady, false);
         return Futures.immediateVoidFuture();
     }
 
@@ -477,12 +457,7 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
         }
         if (removedCurrent) {
             int nextIdx = Math.max(0, Math.min(from, playlist.size() - 1));
-            List<MediaItem> copy = new ArrayList<>(playlist);
-            boolean keepPlay = playWhenReady;
-            int rep = repeatMode;
-            float vol = targetVolume;
-            deactivate();
-            hostCallbacks.onSwitchToExoPlayerRequested(copy, nextIdx, 0L, keepPlay, rep, vol, false);
+            switchToExoPlayer(nextIdx, 0L, playWhenReady, false);
             return Futures.immediateVoidFuture();
         }
         if (currentIndex >= to) {
@@ -587,11 +562,7 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
         }
         int nextIdx = computeNextIndex();
         if (nextIdx != C.INDEX_UNSET) {
-            List<MediaItem> copy = new ArrayList<>(playlist);
-            int rep = repeatMode;
-            float vol = targetVolume;
-            deactivate();
-            hostCallbacks.onSwitchToExoPlayerRequested(copy, nextIdx, 0L, true, rep, vol, true);
+            switchToExoPlayer(nextIdx, 0L, true, true);
             return;
         }
         playbackState = STATE_ENDED;
@@ -633,21 +604,57 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
         return sec > 0 ? sec * 1000L : C.TIME_UNSET;
     }
 
-    private static String extractVideoId(@Nullable MediaItem item) {
+    private void switchToExoPlayer(
+            int targetIdx,
+            long startPosMs,
+            boolean keepPlayWhenReady,
+            boolean autoTransition
+    ) {
+        switchToExoPlayer(new ArrayList<>(playlist), targetIdx, startPosMs, keepPlayWhenReady, autoTransition);
+    }
+
+    private void switchToExoPlayer(
+            @NonNull List<MediaItem> queueItems,
+            int targetIdx,
+            long startPosMs,
+            boolean keepPlayWhenReady,
+            boolean autoTransition
+    ) {
+        int rep = repeatMode;
+        float vol = targetVolume;
+        deactivate();
+        hostCallbacks.onSwitchToExoPlayerRequested(
+                queueItems,
+                targetIdx,
+                startPosMs,
+                keepPlayWhenReady,
+                rep,
+                vol,
+                autoTransition
+        );
+    }
+
+    static String extractVideoId(@Nullable MediaItem item) {
         if (item == null) return "";
         if (item.mediaMetadata.extras != null) {
-            String vid = item.mediaMetadata.extras.getString("youtubeVideoId", "");
-            if (vid != null && !vid.trim().isEmpty()) return vid.trim();
+            String source = item.mediaMetadata.extras.getString("source", "");
+            if ("local".equalsIgnoreCase(source)) {
+                return "";
+            }
+            String vid = YouTubeIframeEngine.extractCleanVideoId(
+                    item.mediaMetadata.extras.getString("youtubeVideoId", "")
+            );
+            if (!vid.isEmpty()) return vid;
         }
         if (item.localConfiguration != null) {
-            if (item.localConfiguration.customCacheKey != null
-                    && !item.localConfiguration.customCacheKey.isEmpty()) {
-                return item.localConfiguration.customCacheKey;
+            String cacheVid = YouTubeIframeEngine.extractCleanVideoId(item.localConfiguration.customCacheKey);
+            if (!cacheVid.isEmpty()) {
+                return cacheVid;
             }
             Uri uri = item.localConfiguration.uri;
             if (uri != null && RiVibePlaybackService.NATIVE_TRACK_SCHEME.equals(uri.getScheme())) {
-                String seg = uri.getLastPathSegment();
-                if (seg != null) return seg;
+                String segVid = YouTubeIframeEngine.extractCleanVideoId(uri.getLastPathSegment());
+                if (!segVid.isEmpty()) return segVid;
             }
         }
         return "";

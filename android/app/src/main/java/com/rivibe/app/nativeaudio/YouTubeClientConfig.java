@@ -86,7 +86,7 @@ public final class YouTubeClientConfig {
     );
 
     public static final YouTubeClientConfig WEB_EMBEDDED_PLAYER = new YouTubeClientConfig(
-            "WEB_EMBEDDED_PLAYER", "1.20250923.21.00", "56", USER_AGENT_WEB,
+            "WEB_EMBEDDED_PLAYER", "2.20261204.00.00", "56", USER_AGENT_WEB,
             null, null, null, null, null, true, true,
             API_URL_YOUTUBE_WEB, ORIGIN_YOUTUBE, REFERER_YOUTUBE_WEB
     );
@@ -105,14 +105,13 @@ public final class YouTubeClientConfig {
     );
 
     public static final YouTubeClientConfig[] STREAM_CLIENTS = new YouTubeClientConfig[] {
+            IOS,
+            MOBILE,
             ANDROID_VR_NO_AUTH,
             TVHTML5,
-            TVHTML5_SIMPLY_EMBEDDED_PLAYER,
             WEB_EMBEDDED_PLAYER,
-            IOS,
             WEB_REMIX,
             WEB,
-            MOBILE,
             ANDROID_MUSIC,
             IOS_MUSIC,
             ANDROID_TESTSUITE,

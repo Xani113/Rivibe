@@ -598,4 +598,23 @@ public class InnertubeJsonParserTest {
         assertFalse(err153.isEmpty());
         assertTrue(err153.contains("153") || err153.toLowerCase().contains("referer") || err153.toLowerCase().contains("embed"));
     }
+
+    @Test
+    public void youtubeIframeEngine_extractsClean11CharVideoIdAcrossInputs() {
+        assertEquals("DRAQoxKXIa8", YouTubeIframeEngine.extractCleanVideoId("DRAQoxKXIa8"));
+        assertEquals("DRAQoxKXIa8", YouTubeIframeEngine.extractCleanVideoId("yt-DRAQoxKXIa8"));
+        assertEquals("DRAQoxKXIa8", YouTubeIframeEngine.extractCleanVideoId("https://www.youtube.com/watch?v=DRAQoxKXIa8&si=abc"));
+        assertEquals("DRAQoxKXIa8", YouTubeIframeEngine.extractCleanVideoId("https://youtu.be/DRAQoxKXIa8?feature=shared"));
+        assertEquals("", YouTubeIframeEngine.extractCleanVideoId(""));
+        assertEquals("", YouTubeIframeEngine.extractCleanVideoId("not-a-valid-video-id"));
+    }
+
+    @Test
+    public void innertubeClient_distinguishesAgeRestrictionFromBotDetectionAndPrioritizesIosAndroid() {
+        assertTrue(InnertubeMusicClient.isAgeRestrictedReason("Sign in to confirm your age"));
+        assertFalse(InnertubeMusicClient.isBotDetectionReason("Sign in to confirm your age"));
+        assertTrue(InnertubeMusicClient.isBotDetectionReason("Sign in to confirm you’re not a bot"));
+        assertEquals(YouTubeClientConfig.IOS, YouTubeClientConfig.STREAM_CLIENTS[0]);
+        assertEquals(YouTubeClientConfig.MOBILE, YouTubeClientConfig.STREAM_CLIENTS[1]);
+    }
 }

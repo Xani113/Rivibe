@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.content.MutableContextWrapper;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.View;
@@ -22,7 +23,11 @@ import androidx.annotation.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.ref.WeakReference;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Hosts an invisible 1x1 official YouTube IFrame Player API WebView with a valid HTTPS
@@ -41,6 +46,10 @@ public final class YouTubeIframeEngine {
     private static final String VIRTUAL_ORIGIN = "https://appassets.androidplatform.net";
     private static final String PLAYER_ASSET_NAME = "youtube_iframe_player.html";
     private static final String PLAYER_URL = VIRTUAL_ORIGIN + "/assets/" + PLAYER_ASSET_NAME;
+    private static final Pattern VIDEO_ID_PATTERN = Pattern.compile("^[A-Za-z0-9_-]{11}$");
+    private static final Pattern URL_VIDEO_ID_PATTERN = Pattern.compile(
+            "(?:[?&]v=|youtu\\.be/|/embed/|/shorts/)([A-Za-z0-9_-]{11})"
+    );
 
     public interface Listener {
         void onIframeReady();
@@ -61,7 +70,15 @@ public final class YouTubeIframeEngine {
     @Nullable
     private FrameLayout hostContainer;
     private WeakReference<Activity> attachedActivity = new WeakReference<>(null);
-    private boolean pageLoaded = false;
+    private boolean pageNavigationStarted = false;
+    private boolean domReady = false;
+    private boolean hasPendingLoad = false;
+    private String pendingVideoId = "";
+    private double pendingStartSec = 0.0;
+    private boolean pendingAutoplay = false;
+    private String activeVideoId = "";
+    private float targetVolume = 1.0f;
+    private float targetRate = 1.0f;
 
     private YouTubeIframeEngine(@NonNull Context context) {
         this.appContext = context.getApplicationContext();
@@ -118,14 +135,24 @@ public final class YouTubeIframeEngine {
     }
 
     public void loadVideo(@NonNull String videoId, double startSec, boolean autoplay) {
-        String cleanVid = videoId.replace("yt-", "").trim();
-        if (cleanVid.isEmpty()) return;
-        double safeStart = Math.max(0.0, startSec);
-        String escapedVid = cleanVid.replace("'", "");
+        String cleanVid = extractCleanVideoId(videoId);
+        double safeStart = Double.isFinite(startSec) ? Math.max(0.0, startSec) : 0.0;
+        if (cleanVid.isEmpty()) {
+            runOnMain(() -> {
+                for (Listener l : listeners) {
+                    l.onIframeError(2, describeIframeError(2));
+                }
+            });
+            return;
+        }
         runOnMain(() -> {
+            activeVideoId = cleanVid;
+            pendingVideoId = cleanVid;
+            pendingStartSec = safeStart;
+            pendingAutoplay = autoplay;
+            hasPendingLoad = true;
             ensureWebViewReady();
-            evalJs("window.rivibeIframe && window.rivibeIframe.loadVideo('"
-                    + escapedVid + "', " + safeStart + ", " + autoplay + ");");
+            flushPendingIfDomReady();
         });
     }
 
@@ -136,32 +163,71 @@ public final class YouTubeIframeEngine {
                 webView.onResume();
                 webView.resumeTimers();
             }
-            evalJs("window.rivibeIframe && window.rivibeIframe.play();");
+            if (hasPendingLoad) {
+                pendingAutoplay = true;
+                flushPendingIfDomReady();
+                return;
+            }
+            if (domReady && !activeVideoId.isEmpty()) {
+                evalJs("window.rivibeIframe && window.rivibeIframe.play();");
+            }
         });
     }
 
     public void pause() {
-        runOnMain(() -> evalJs("window.rivibeIframe && window.rivibeIframe.pause();"));
+        runOnMain(() -> {
+            if (hasPendingLoad) {
+                pendingAutoplay = false;
+            }
+            if (domReady) {
+                evalJs("window.rivibeIframe && window.rivibeIframe.pause();");
+            }
+        });
     }
 
     public void stop() {
-        runOnMain(() -> evalJs("window.rivibeIframe && window.rivibeIframe.stop();"));
+        runOnMain(() -> {
+            hasPendingLoad = false;
+            pendingVideoId = "";
+            pendingAutoplay = false;
+            activeVideoId = "";
+            if (domReady) {
+                evalJs("window.rivibeIframe && window.rivibeIframe.stop();");
+            }
+        });
     }
 
     public void seekTo(double seconds) {
         double safe = Math.max(0.0, Double.isFinite(seconds) ? seconds : 0.0);
-        runOnMain(() -> evalJs("window.rivibeIframe && window.rivibeIframe.seekTo(" + safe + ");"));
+        runOnMain(() -> {
+            if (hasPendingLoad) {
+                pendingStartSec = safe;
+            }
+            if (domReady && !activeVideoId.isEmpty()) {
+                evalJs("window.rivibeIframe && window.rivibeIframe.seekTo(" + safe + ");");
+            }
+        });
     }
 
     public void setVolume(float volume0to1) {
         float clamped = Float.isFinite(volume0to1) ? Math.max(0f, Math.min(1f, volume0to1)) : 1f;
-        int pct = Math.round(clamped * 100f);
-        runOnMain(() -> evalJs("window.rivibeIframe && window.rivibeIframe.setVolume(" + pct + ");"));
+        runOnMain(() -> {
+            targetVolume = clamped;
+            if (domReady) {
+                int pct = Math.round(clamped * 100f);
+                evalJs("window.rivibeIframe && window.rivibeIframe.setVolume(" + pct + ");");
+            }
+        });
     }
 
     public void setPlaybackRate(float rate) {
         float safe = Float.isFinite(rate) ? Math.max(0.25f, Math.min(2.0f, rate)) : 1.0f;
-        runOnMain(() -> evalJs("window.rivibeIframe && window.rivibeIframe.setPlaybackRate(" + safe + ");"));
+        runOnMain(() -> {
+            targetRate = safe;
+            if (domReady) {
+                evalJs("window.rivibeIframe && window.rivibeIframe.setPlaybackRate(" + safe + ");");
+            }
+        });
     }
 
     public void release() {
@@ -178,7 +244,12 @@ public final class YouTubeIframeEngine {
                 webView = null;
             }
             hostContainer = null;
-            pageLoaded = false;
+            pageNavigationStarted = false;
+            domReady = false;
+            hasPendingLoad = false;
+            pendingVideoId = "";
+            pendingAutoplay = false;
+            activeVideoId = "";
         });
     }
 
@@ -192,7 +263,6 @@ public final class YouTubeIframeEngine {
             settings.setMediaPlaybackRequiresUserGesture(false);
             settings.setCacheMode(WebSettings.LOAD_DEFAULT);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
-            settings.setUserAgentString(YouTubeClientConfig.USER_AGENT_WEB);
 
             wv.setFocusable(false);
             wv.setFocusableInTouchMode(false);
@@ -219,10 +289,28 @@ public final class YouTubeIframeEngine {
                     if (url.startsWith(VIRTUAL_ORIGIN + "/assets/")) {
                         try {
                             InputStream is = appContext.getAssets().open(PLAYER_ASSET_NAME);
-                            return new WebResourceResponse("text/html", "utf-8", is);
+                            Map<String, String> headers = new HashMap<>();
+                            headers.put("Referrer-Policy", "strict-origin-when-cross-origin");
+                            headers.put("Cache-Control", "no-store");
+                            return new WebResourceResponse(
+                                    "text/html",
+                                    "utf-8",
+                                    200,
+                                    "OK",
+                                    headers,
+                                    is
+                            );
                         } catch (IOException ignored) {}
                     }
                     return super.shouldInterceptRequest(view, request);
+                }
+
+                @Override
+                public void onPageFinished(WebView view, String url) {
+                    if (url != null && url.startsWith(VIRTUAL_ORIGIN)) {
+                        domReady = true;
+                        flushPendingIfDomReady();
+                    }
                 }
             });
 
@@ -230,12 +318,13 @@ public final class YouTubeIframeEngine {
             container.setAlpha(0f);
             container.setClickable(false);
             container.setFocusable(false);
-            container.addView(wv, new FrameLayout.LayoutParams(1, 1));
+            container.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            container.addView(wv, new FrameLayout.LayoutParams(2, 2));
             container.measure(
-                    View.MeasureSpec.makeMeasureSpec(1, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(1, View.MeasureSpec.EXACTLY)
+                    View.MeasureSpec.makeMeasureSpec(2, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(2, View.MeasureSpec.EXACTLY)
             );
-            container.layout(0, 0, 1, 1);
+            container.layout(0, 0, 2, 2);
 
             this.webView = wv;
             this.hostContainer = container;
@@ -254,8 +343,9 @@ public final class YouTubeIframeEngine {
         if (webView != null) {
             webView.onResume();
             webView.resumeTimers();
-            if (!pageLoaded) {
-                pageLoaded = true;
+            if (!pageNavigationStarted) {
+                pageNavigationStarted = true;
+                domReady = false;
                 webView.loadUrl(PLAYER_URL);
             }
         }
@@ -268,16 +358,63 @@ public final class YouTubeIframeEngine {
         if (container.getParent() instanceof ViewGroup oldParent) {
             oldParent.removeView(container);
         }
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(1, 1);
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(2, 2);
         container.setAlpha(0f);
-        container.setTranslationX(-4f);
+        container.setTranslationX(0f);
         contentGroup.addView(container, 0, lp);
     }
 
+    private void flushPendingIfDomReady() {
+        if (!domReady || webView == null) return;
+        int pct = Math.round(targetVolume * 100f);
+        evalJs("if(window.rivibeIframe){"
+                + "window.rivibeIframe.setVolume(" + pct + ");"
+                + "window.rivibeIframe.setPlaybackRate(" + targetRate + ");"
+                + "}");
+        if (hasPendingLoad && !pendingVideoId.isEmpty()) {
+            String escapedVid = pendingVideoId.replace("'", "");
+            double safeStart = Math.max(0.0, pendingStartSec);
+            boolean auto = pendingAutoplay;
+            hasPendingLoad = false;
+            evalJs("window.rivibeIframe && window.rivibeIframe.loadVideo('"
+                    + escapedVid + "', " + safeStart + ", " + auto + ");");
+        }
+    }
+
     private void evalJs(@NonNull String script) {
-        if (webView != null && pageLoaded) {
+        if (webView != null && domReady) {
             webView.evaluateJavascript(script, null);
         }
+    }
+
+    /**
+     * Normalizes a raw track ID, `yt-` prefixed ID, or YouTube URL into an 11-char YouTube video ID.
+     * Returns empty string when the input does not represent a valid YouTube video ID.
+     */
+    @NonNull
+    public static String extractCleanVideoId(@Nullable String raw) {
+        if (raw == null) return "";
+        String clean = raw.replace("yt-", "").trim();
+        if (clean.isEmpty()) return "";
+        if (VIDEO_ID_PATTERN.matcher(clean).matches()) {
+            return clean;
+        }
+        Matcher matcher = URL_VIDEO_ID_PATTERN.matcher(clean);
+        if (matcher.find()) {
+            return matcher.group(1);
+        }
+        try {
+            Uri uri = Uri.parse(clean);
+            String queryVid = uri.getQueryParameter("v");
+            if (queryVid != null && VIDEO_ID_PATTERN.matcher(queryVid.trim()).matches()) {
+                return queryVid.trim();
+            }
+            String seg = uri.getLastPathSegment();
+            if (seg != null && VIDEO_ID_PATTERN.matcher(seg.trim()).matches()) {
+                return seg.trim();
+            }
+        } catch (RuntimeException ignored) {}
+        return "";
     }
 
     private void runOnMain(@NonNull Runnable r) {
@@ -302,8 +439,18 @@ public final class YouTubeIframeEngine {
 
     private final class JsBridge {
         @JavascriptInterface
+        public void onDomLoaded() {
+            mainHandler.post(() -> {
+                domReady = true;
+                flushPendingIfDomReady();
+            });
+        }
+
+        @JavascriptInterface
         public void onReady() {
             mainHandler.post(() -> {
+                domReady = true;
+                flushPendingIfDomReady();
                 for (Listener l : listeners) {
                     l.onIframeReady();
                 }
