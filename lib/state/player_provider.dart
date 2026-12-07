@@ -1739,21 +1739,42 @@ class PlayerNotifier extends Notifier<PlayerState> {
       state = state.copyWith(isPlaying: false);
     } else if (_bridge.isNativeAvailable && !_nativeQueueHydrated && state.queue.isNotEmpty) {
       _nativeQueueHydrated = true;
-      await _bridge.playQueue(
-        mode: 'list',
-        tracks: state.queue.map(_applyLocalFilePreference).toList(),
-        startIndex: state.queueIndex.clamp(0, state.queue.length - 1),
-        playlistId: state.activePlaylistContextId ?? '',
-        infiniteRadio: state.infiniteRadio,
-        hideExplicit: ref.read(settingsProvider).hideExplicit,
-        shuffle: state.shuffle,
-        alreadyShuffled: true,
-        playWhenReady: true,
-      );
-      state = state.copyWith(isPlaying: true);
+      state = state.copyWith(clearPlaybackNotice: true, isPlaying: true);
+      try {
+        final snap = await _bridge.playQueue(
+          mode: 'list',
+          tracks: state.queue.map(_applyLocalFilePreference).toList(),
+          startIndex: state.queueIndex.clamp(0, state.queue.length - 1),
+          playlistId: state.activePlaylistContextId ?? '',
+          infiniteRadio: state.infiniteRadio,
+          hideExplicit: ref.read(settingsProvider).hideExplicit,
+          shuffle: state.shuffle,
+          alreadyShuffled: true,
+          playWhenReady: true,
+        );
+        if (_disposed) return;
+        if (snap != null) {
+          _applyNativeQueueSnapshot(
+            items: snap.items,
+            queueIndex: snap.queueIndex,
+            snapshot: snap.snapshot,
+            repeatMode: snap.repeatMode,
+            shuffle: snap.shuffle,
+            autoplayIds: snap.autoplayIds,
+            previousTrackId: snap.previousTrackId,
+            autoTransition: false,
+          );
+        }
+      } catch (e) {
+        if (_disposed) return;
+        state = state.copyWith(
+          isPlaying: false,
+          playbackNotice: 'Could not start stream for "${state.currentTrack?.title ?? 'track'}": $e',
+        );
+      }
     } else {
+      state = state.copyWith(clearPlaybackNotice: true, isPlaying: true);
       await _bridge.resume();
-      state = state.copyWith(isPlaying: true);
     }
   }
 

@@ -12,7 +12,7 @@
       height: 100%;
       background: transparent;
       overflow: hidden;
-      opacity: 0;
+      opacity: 0.02;
       pointer-events: none;
     }
   </style>
@@ -21,11 +21,14 @@
   <div id="player"></div>
   <script>
     (function () {
-      var ORIGIN = 'https://appassets.androidplatform.net';
+      var ORIGIN = (window.location && window.location.origin && window.location.origin !== 'null')
+        ? window.location.origin
+        : 'https://appassets.androidplatform.net';
       var VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
       var player = null;
       var ready = false;
       var currentVideoId = '';
+      var wantAutoplay = false;
       var pendingLoad = null;
       var pendingVolume = 100;
       var pendingRate = 1.0;
@@ -107,6 +110,19 @@
             },
             onStateChange: function (event) {
               var state = event && typeof event.data === 'number' ? event.data : -1;
+              if (state === 5 && wantAutoplay && currentVideoId) {
+                try {
+                  player.playVideo();
+                } catch (_) {}
+              }
+              if (state === 1) {
+                try {
+                  if (pendingVolume > 0 && player.isMuted && player.isMuted()) {
+                    player.unMute();
+                    player.setVolume(pendingVolume);
+                  }
+                } catch (_) {}
+              }
               if (state === 1 || state === 3) {
                 startTicker();
               } else {
@@ -137,19 +153,21 @@
           var id = normalizeVideoId(videoId);
           if (!id) {
             currentVideoId = '';
+            wantAutoplay = false;
             pendingLoad = null;
             notify('onError', 2);
             return;
           }
           var sec = safeTime(startSec);
+          wantAutoplay = !!autoplay;
           if (!player || !ready) {
-            pendingLoad = { videoId: id, startSec: sec, autoplay: !!autoplay };
+            pendingLoad = { videoId: id, startSec: sec, autoplay: wantAutoplay };
             return;
           }
           currentVideoId = id;
           pendingLoad = null;
           try {
-            if (autoplay) {
+            if (wantAutoplay) {
               player.loadVideoById({ videoId: id, startSeconds: sec });
             } else {
               player.cueVideoById({ videoId: id, startSeconds: sec });
@@ -160,6 +178,7 @@
           }
         },
         play: function () {
+          wantAutoplay = true;
           if (!player || !ready) {
             if (pendingLoad) pendingLoad.autoplay = true;
             return;
@@ -178,6 +197,7 @@
           } catch (_) {}
         },
         pause: function () {
+          wantAutoplay = false;
           if (pendingLoad) pendingLoad.autoplay = false;
           if (!player || !ready || !currentVideoId) return;
           try {
@@ -189,6 +209,7 @@
         stop: function () {
           pendingLoad = null;
           currentVideoId = '';
+          wantAutoplay = false;
           stopTicker();
           if (!player || !ready) return;
           try {

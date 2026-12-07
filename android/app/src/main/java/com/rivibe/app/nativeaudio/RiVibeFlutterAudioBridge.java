@@ -164,7 +164,7 @@ public final class RiVibeFlutterAudioBridge
             activeTrackId = mediaItem.mediaId;
             activeVideoId = extractVideoIdFromMediaItem(mediaItem);
             currentIsLiveStream = false;
-            switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+            switchGraceUntilMs = System.currentTimeMillis() + 5500L;
             prewarmUpcomingControllerItem(controller);
             startProgressTicker();
             emitQueueSnapshot(
@@ -509,7 +509,7 @@ public final class RiVibeFlutterAudioBridge
             activeTrackId = mediaItem.mediaId;
             activeVideoId = cleanVid;
             currentIsLiveStream = isLive;
-            switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+            switchGraceUntilMs = System.currentTimeMillis() + 5500L;
             controller.setVolume(currentMuted ? 0f : currentVolume);
             controller.setPlayWhenReady(true);
             controller.setMediaItem(mediaItem, true);
@@ -659,7 +659,7 @@ public final class RiVibeFlutterAudioBridge
                     activeTrackId = seedItem.mediaId;
                     activeVideoId = seedVid;
                     currentIsLiveStream = false;
-                    switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+                    switchGraceUntilMs = System.currentTimeMillis() + 5500L;
                     controller.setVolume(currentMuted ? 0f : currentVolume);
                     controller.setPlayWhenReady(playWhenReady);
                     controller.setMediaItems(Collections.singletonList(seedItem), 0, 0L);
@@ -711,7 +711,7 @@ public final class RiVibeFlutterAudioBridge
             activeTrackId = seedItem.mediaId;
             activeVideoId = seedVid;
             currentIsLiveStream = false;
-            switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+            switchGraceUntilMs = System.currentTimeMillis() + 5500L;
             controller.setVolume(currentMuted ? 0f : currentVolume);
             controller.setPlayWhenReady(playWhenReady);
             controller.setMediaItems(orderedItems, clampedStart, 0L);
@@ -800,7 +800,7 @@ public final class RiVibeFlutterAudioBridge
             activeTrackId = target.mediaId;
             activeVideoId = extractVideoIdFromMediaItem(target);
             currentIsLiveStream = false;
-            switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+            switchGraceUntilMs = System.currentTimeMillis() + 5500L;
             controller.setVolume(currentMuted ? 0f : currentVolume);
             controller.setPlayWhenReady(true);
             controller.seekToDefaultPosition(index);
@@ -828,7 +828,7 @@ public final class RiVibeFlutterAudioBridge
                 String prevId = activeTrackId;
                 activeTrackId = target.mediaId;
                 activeVideoId = extractVideoIdFromMediaItem(target);
-                switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+                switchGraceUntilMs = System.currentTimeMillis() + 5500L;
                 controller.setPlayWhenReady(true);
                 controller.seekToDefaultPosition(currIdx + 1);
                 controller.prepare();
@@ -884,7 +884,7 @@ public final class RiVibeFlutterAudioBridge
                 String prevId = activeTrackId;
                 activeTrackId = target.mediaId;
                 activeVideoId = extractVideoIdFromMediaItem(target);
-                switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+                switchGraceUntilMs = System.currentTimeMillis() + 5500L;
                 controller.setPlayWhenReady(true);
                 controller.seekToDefaultPosition(currIdx - 1);
                 controller.prepare();
@@ -898,7 +898,7 @@ public final class RiVibeFlutterAudioBridge
                 String prevId = activeTrackId;
                 activeTrackId = target.mediaId;
                 activeVideoId = extractVideoIdFromMediaItem(target);
-                switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+                switchGraceUntilMs = System.currentTimeMillis() + 5500L;
                 controller.setPlayWhenReady(true);
                 controller.seekToDefaultPosition(lastIdx);
                 controller.prepare();
@@ -1277,7 +1277,7 @@ public final class RiVibeFlutterAudioBridge
                             String prevId = activeTrackId;
                             activeTrackId = nextTarget.mediaId;
                             activeVideoId = extractVideoIdFromMediaItem(nextTarget);
-                            switchGraceUntilMs = System.currentTimeMillis() + 3500L;
+                            switchGraceUntilMs = System.currentTimeMillis() + 5500L;
                             c.setPlayWhenReady(true);
                             c.seekToDefaultPosition(existingCount);
                             c.prepare();
@@ -1330,9 +1330,14 @@ public final class RiVibeFlutterAudioBridge
     }
 
     private void handleResume(MethodChannel.Result result) {
-        switchGraceUntilMs = System.currentTimeMillis() + 2000L;
+        switchGraceUntilMs = System.currentTimeMillis() + 5500L;
         withController(result, controller -> {
+            controller.setVolume(currentMuted ? 0f : currentVolume);
             controller.setPlayWhenReady(true);
+            if (controller.getPlaybackState() == Player.STATE_IDLE
+                    && controller.getMediaItemCount() > 0) {
+                controller.prepare();
+            }
             controller.play();
             startProgressTicker();
             emitPlaybackState(controller);

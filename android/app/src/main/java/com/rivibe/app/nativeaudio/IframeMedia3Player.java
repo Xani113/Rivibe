@@ -100,6 +100,8 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
 
     private boolean active = false;
     private boolean receiversRegistered = false;
+    private boolean reachedPlayingForCurrentItem = false;
+    private boolean retriedInitialPause = false;
     private long sessionGeneration = 0L;
     @Nullable
     private AudioFocusRequest focusRequest = null;
@@ -197,6 +199,8 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
         this.playWhenReady = shouldPlay;
         this.playbackState = currentIndex != C.INDEX_UNSET ? STATE_BUFFERING : STATE_IDLE;
         this.isLoading = currentIndex != C.INDEX_UNSET;
+        this.reachedPlayingForCurrentItem = false;
+        this.retriedInitialPause = false;
 
         registerBecomingNoisyReceiver();
         if (shouldPlay) {
@@ -314,6 +318,8 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
                 playerError = null;
                 playbackState = STATE_BUFFERING;
                 isLoading = true;
+                reachedPlayingForCurrentItem = false;
+                retriedInitialPause = false;
                 iframeEngine.loadVideo(vid, positionMs / 1000.0, playWhenReady);
                 invalidateState();
             }
@@ -498,6 +504,8 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
                     invalidateState();
                     return;
                 }
+                reachedPlayingForCurrentItem = true;
+                retriedInitialPause = false;
                 playbackState = STATE_READY;
                 isLoading = false;
                 playerError = null;
@@ -505,6 +513,14 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
                 invalidateState();
             }
             case YouTubeIframeEngine.YT_STATE_PAUSED -> {
+                if (playbackState == STATE_BUFFERING
+                        && playWhenReady
+                        && !reachedPlayingForCurrentItem
+                        && !retriedInitialPause) {
+                    retriedInitialPause = true;
+                    iframeEngine.play();
+                    return;
+                }
                 if (playbackState == STATE_BUFFERING || playbackState == STATE_READY) {
                     playbackState = STATE_READY;
                     isLoading = false;
@@ -513,9 +529,14 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
                     invalidateState();
                 }
             }
+            case YouTubeIframeEngine.YT_STATE_CUED -> {
+                if (playWhenReady) {
+                    iframeEngine.play();
+                }
+            }
             case YouTubeIframeEngine.YT_STATE_ENDED -> handleTrackEnded();
             default -> {
-                // UNSTARTED / CUED
+                // UNSTARTED
             }
         }
     }

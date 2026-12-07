@@ -10,6 +10,7 @@ import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -113,6 +114,12 @@ public final class YouTubeIframeEngine {
                 mountContainerIntoActivity(activity, hostContainer);
             }
         });
+        mainHandler.postDelayed(() -> {
+            Activity current = attachedActivity.get();
+            if (current != null && !current.isFinishing() && !current.isDestroyed()) {
+                ensureWebViewReady();
+            }
+        }, 800L);
     }
 
     public void detachFromActivity(@Nullable Activity activity) {
@@ -256,7 +263,17 @@ public final class YouTubeIframeEngine {
     @SuppressLint("SetJavaScriptEnabled")
     private void ensureWebViewReady() {
         if (webView == null) {
-            WebView wv = new WebView(webContextWrapper);
+            WebView wv = new WebView(webContextWrapper) {
+                @Override
+                protected void onWindowVisibilityChanged(int visibility) {
+                    // Keep media pipeline active when backgrounded or screen is locked during playback.
+                    if (!activeVideoId.isEmpty() || hasPendingLoad) {
+                        super.onWindowVisibilityChanged(View.VISIBLE);
+                    } else {
+                        super.onWindowVisibilityChanged(visibility);
+                    }
+                }
+            };
             WebSettings settings = wv.getSettings();
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
@@ -264,10 +281,15 @@ public final class YouTubeIframeEngine {
             settings.setCacheMode(WebSettings.LOAD_DEFAULT);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
+            CookieManager cookies = CookieManager.getInstance();
+            cookies.setAcceptCookie(true);
+            cookies.setAcceptThirdPartyCookies(wv, true);
+
+            wv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
             wv.setFocusable(false);
             wv.setFocusableInTouchMode(false);
             wv.setClickable(false);
-            wv.setAlpha(0f);
+            wv.setAlpha(1.0f);
 
             wv.addJavascriptInterface(new JsBridge(), "RiVibeBridge");
             wv.setWebChromeClient(new WebChromeClient() {
@@ -314,17 +336,20 @@ public final class YouTubeIframeEngine {
                 }
             });
 
+            int playerSizePx = computeEmbedSizePx();
             FrameLayout container = new FrameLayout(webContextWrapper);
-            container.setAlpha(0f);
+            // Non-zero View alpha + >=240dp CSS viewport avoids Chromium/YouTube invisible-player culling,
+            // while CSS opacity: 0.02 + placing behind FlutterView keeps screen 100% opaque to the user.
+            container.setAlpha(0.1f);
             container.setClickable(false);
             container.setFocusable(false);
             container.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-            container.addView(wv, new FrameLayout.LayoutParams(2, 2));
+            container.addView(wv, new FrameLayout.LayoutParams(playerSizePx, playerSizePx));
             container.measure(
-                    View.MeasureSpec.makeMeasureSpec(2, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(2, View.MeasureSpec.EXACTLY)
+                    View.MeasureSpec.makeMeasureSpec(playerSizePx, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(playerSizePx, View.MeasureSpec.EXACTLY)
             );
-            container.layout(0, 0, 2, 2);
+            container.layout(0, 0, playerSizePx, playerSizePx);
 
             this.webView = wv;
             this.hostContainer = container;
@@ -351,6 +376,12 @@ public final class YouTubeIframeEngine {
         }
     }
 
+    private int computeEmbedSizePx() {
+        float density = appContext.getResources().getDisplayMetrics().density;
+        float safeDensity = density > 0f ? density : 2.0f;
+        return Math.max(240, Math.round(240f * safeDensity));
+    }
+
     private void mountContainerIntoActivity(@NonNull Activity activity, @NonNull FrameLayout container) {
         View root = activity.findViewById(android.R.id.content);
         if (!(root instanceof ViewGroup contentGroup)) return;
@@ -358,8 +389,9 @@ public final class YouTubeIframeEngine {
         if (container.getParent() instanceof ViewGroup oldParent) {
             oldParent.removeView(container);
         }
-        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(2, 2);
-        container.setAlpha(0f);
+        int playerSizePx = computeEmbedSizePx();
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(playerSizePx, playerSizePx);
+        container.setAlpha(0.1f);
         container.setTranslationX(0f);
         contentGroup.addView(container, 0, lp);
     }

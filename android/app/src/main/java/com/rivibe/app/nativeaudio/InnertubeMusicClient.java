@@ -1115,18 +1115,19 @@ public final class InnertubeMusicClient {
         String origin = YouTubeClientConfig.resolveOrigin(cParam);
         String referer = YouTubeClientConfig.resolveReferer(cParam);
 
+        // Probe without Range first (matching ExoPlayer OkHttpDataSource GET); YouTube returns 403
+        // immediately on un-ranged requests when a full-stream session requires PoToken/WebView.
         Request.Builder reqBuilder = new Request.Builder()
                 .url(streamUrl)
                 .get()
-                .header("User-Agent", ua)
-                .header("Range", "bytes=0-0");
+                .header("User-Agent", ua);
         if (origin != null) reqBuilder.header("Origin", origin);
         if (referer != null) reqBuilder.header("Referer", referer);
 
         try (Response res = probeClient.newCall(reqBuilder.build()).execute()) {
             int code = res.code();
             if (code == 403) return false;
-            return (code >= 200 && code < 400) || code == 416;
+            return code >= 200 && code < 400;
         } catch (Exception ignored) {
             return false;
         }
