@@ -8,6 +8,7 @@ class AuthSyncService {
 
   final AccountDb _db;
   final http.Client _client;
+  final Set<String> _migratedLocalAccountIds = <String>{};
 
   Future<UserAccount> signUp({
     required String displayName,
@@ -25,7 +26,9 @@ class AuthSyncService {
           'password': password,
         },
       );
-      await _db.upsertMirrorUser(account: remote, password: password);
+      final migrated =
+          await _db.upsertMirrorUser(account: remote, password: password);
+      if (migrated) _migratedLocalAccountIds.add(remote.id);
       return remote;
     }
 
@@ -47,7 +50,9 @@ class AuthSyncService {
         '$cleanBackend/api/auth/login',
         {'email': email.trim(), 'password': password},
       );
-      await _db.upsertMirrorUser(account: remote, password: password);
+      final migrated =
+          await _db.upsertMirrorUser(account: remote, password: password);
+      if (migrated) _migratedLocalAccountIds.add(remote.id);
       return remote;
     }
 
@@ -139,6 +144,7 @@ class AuthSyncService {
   }) async {
     final cleanBackend = backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
     final token = account.remoteToken;
+    final migratedFromLocal = _migratedLocalAccountIds.remove(account.id);
     if (cleanBackend.isNotEmpty && token != null && token.isNotEmpty) {
       try {
         final res = await _client
@@ -149,21 +155,114 @@ class AuthSyncService {
             .timeout(const Duration(seconds: 8));
         if (res.statusCode == 200) {
           final parsed = jsonDecode(res.body) as Map<String, dynamic>;
-          final snapshot = _decodeRemoteLibrary(parsed);
-          if (snapshot != null) {
+          final remoteSnap = _decodeRemoteLibrary(parsed);
+          if (remoteSnap != null) {
+            final localMigrated =
+                migratedFromLocal ? await _db.loadSnapshot(account.id) : null;
+            final merged = localMigrated != null
+                ? _mergeSnapshots(localMigrated, remoteSnap)
+                : remoteSnap;
             await _db.saveSnapshot(
               userId: account.id,
-              tasteProfile: snapshot.tasteProfile,
-              playlists: snapshot.playlists,
-              tracks: snapshot.tracks,
+              tasteProfile: merged.tasteProfile,
+              playlists: merged.playlists,
+              tracks: merged.tracks,
             );
-            return snapshot;
+            return merged;
           }
         }
       } catch (_) {}
     }
 
     return _db.loadSnapshot(account.id);
+  }
+
+  static AccountSnapshot _mergeSnapshots(
+    AccountSnapshot local,
+    AccountSnapshot remote,
+  ) {
+    final trackMap = <String, Track>{
+      for (final t in local.tracks)
+        if (t.id.isNotEmpty) t.id: t,
+      for (final t in remote.tracks)
+        if (t.id.isNotEmpty) t.id: t,
+    };
+
+    final mergedLiked = <String>[
+      ...remote.tasteProfile.likedTrackIds,
+      ...local.tasteProfile.likedTrackIds.where(
+        (id) => !remote.tasteProfile.likedTrackIds.contains(id),
+      ),
+    ];
+
+    final plById = <String, Playlist>{};
+    for (final pl in remote.playlists) {
+      if (pl.id != 'pl-liked') plById[pl.id] = pl;
+    }
+    for (final pl in local.playlists) {
+      if (pl.id == 'pl-liked') continue;
+      final existing = plById[pl.id];
+      if (existing == null) {
+        plById[pl.id] = pl;
+      } else {
+        plById[pl.id] = existing.copyWith(
+          trackIds: [
+            ...existing.trackIds,
+            ...pl.trackIds.where((id) => !existing.trackIds.contains(id)),
+          ],
+        );
+      }
+    }
+
+    final likedPlaylist = Playlist(
+      id: 'pl-liked',
+      name: 'Liked Songs',
+      description: 'Tracks you hearted',
+      coverUrl: (mergedLiked.isNotEmpty ? trackMap[mergedLiked.first]?.artworkUrl : null) ??
+          remote.playlists.firstOrNull?.coverUrl ??
+          '',
+      trackIds: mergedLiked,
+      createdAt: 0,
+      isSystem: true,
+    );
+
+    final mergedTaste = TasteProfile(
+      genreWeights: {
+        ...local.tasteProfile.genreWeights,
+        ...remote.tasteProfile.genreWeights,
+      },
+      artistWeights: {
+        ...local.tasteProfile.artistWeights,
+        ...remote.tasteProfile.artistWeights,
+      },
+      moodWeights: {
+        ...local.tasteProfile.moodWeights,
+        ...remote.tasteProfile.moodWeights,
+      },
+      likedTrackIds: mergedLiked,
+      dislikedTrackIds: {
+        ...remote.tasteProfile.dislikedTrackIds,
+        ...local.tasteProfile.dislikedTrackIds,
+      }.toList(growable: false),
+      recentTrackIds: [
+        ...remote.tasteProfile.recentTrackIds,
+        ...local.tasteProfile.recentTrackIds.where(
+          (id) => !remote.tasteProfile.recentTrackIds.contains(id),
+        ),
+      ].take(60).toList(growable: false),
+      seedArtists: {
+        ...remote.tasteProfile.seedArtists,
+        ...local.tasteProfile.seedArtists,
+      }.take(30).toList(growable: false),
+      preferredMood: remote.tasteProfile.preferredMood,
+    );
+
+    return AccountSnapshot(
+      tasteProfile: mergedTaste,
+      playlists: [likedPlaylist, ...plById.values],
+      tracks: trackMap.values.toList(growable: false),
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
   }
 
   Future<UserAccount> _remoteAuth(String url, Map<String, dynamic> body) async {
@@ -177,8 +276,12 @@ class AuthSyncService {
     final decoded = jsonDecode(res.body);
     if (res.statusCode >= 200 && res.statusCode < 300 && decoded is Map<String, dynamic>) {
       final userMap = decoded['user'] as Map<String, dynamic>? ?? const {};
+      final id = (userMap['id']?.toString() ?? '').trim();
+      if (id.isEmpty) {
+        throw const AccountAuthException('Server returned an invalid account record.');
+      }
       return UserAccount(
-        id: userMap['id']?.toString() ?? '',
+        id: id,
         email: userMap['email']?.toString() ?? body['email'].toString(),
         displayName: userMap['displayName']?.toString() ?? 'Listener',
         createdAtMs: (userMap['createdAt'] as num?)?.toInt() ?? DateTime.now().millisecondsSinceEpoch,

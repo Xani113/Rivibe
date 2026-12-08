@@ -238,7 +238,7 @@ class AccountDb {
     );
   }
 
-  Future<void> upsertMirrorUser({
+  Future<bool> upsertMirrorUser({
     required UserAccount account,
     required String password,
   }) async {
@@ -247,39 +247,142 @@ class AccountDb {
     final hash = _hashPassword(password, salt);
 
     if (_useMemoryOnly) {
+      final existingByEmail = _memUsersByEmail[normEmail];
+      final migrated =
+          existingByEmail != null && existingByEmail.account.id != account.id;
+      if (migrated) {
+        final oldSnap = _memSnapshots.remove(existingByEmail.account.id);
+        if (oldSnap != null && !_memSnapshots.containsKey(account.id)) {
+          _memSnapshots[account.id] = oldSnap;
+        }
+      }
+      _memUsersByEmail.removeWhere(
+        (key, rec) => rec.account.id == account.id && key != normEmail,
+      );
       _memUsersByEmail[normEmail] = _MemoryUserRecord(
         account: account,
         salt: salt,
         passwordHash: hash,
       );
-      return;
+      return migrated;
     }
 
     final db = await _getDb();
-    final updated = await db.update(
-      'users',
-      {
-        'email': normEmail,
-        'display_name': account.displayName,
-        'password_hash': hash,
-        'salt': salt,
-      },
-      where: 'id = ?',
-      whereArgs: [account.id],
-    );
-    if (updated == 0) {
-      await db.insert(
+    return db.transaction((txn) async {
+      var migrated = false;
+      AccountSnapshot? migratedSnapshot;
+
+      final existingByEmail = await txn.query(
+        'users',
+        columns: ['id'],
+        where: 'email = ?',
+        whereArgs: [normEmail],
+        limit: 1,
+      );
+      if (existingByEmail.isNotEmpty) {
+        final oldId = (existingByEmail.first['id'] ?? '').toString();
+        if (oldId.isNotEmpty && oldId != account.id) {
+          migrated = true;
+          final oldSnapRows = await txn.query(
+            'account_snapshots',
+            where: 'user_id = ?',
+            whereArgs: [oldId],
+            limit: 1,
+          );
+          if (oldSnapRows.isNotEmpty) {
+            migratedSnapshot = _decodeSnapshotRow(oldSnapRows.first);
+          }
+          // Free the UNIQUE email constraint before inserting the cloud user ID.
+          await txn.delete('users', where: 'id = ?', whereArgs: [oldId]);
+        }
+      }
+
+      final updated = await txn.update(
         'users',
         {
-          'id': account.id,
           'email': normEmail,
           'display_name': account.displayName,
           'password_hash': hash,
           'salt': salt,
-          'created_at': account.createdAtMs,
         },
-        conflictAlgorithm: ConflictAlgorithm.ignore,
+        where: 'id = ?',
+        whereArgs: [account.id],
       );
+      if (updated == 0) {
+        await txn.insert(
+          'users',
+          {
+            'id': account.id,
+            'email': normEmail,
+            'display_name': account.displayName,
+            'password_hash': hash,
+            'salt': salt,
+            'created_at': account.createdAtMs,
+          },
+          conflictAlgorithm: ConflictAlgorithm.replace,
+        );
+      }
+
+      if (migratedSnapshot != null) {
+        final existingTargetSnap = await txn.query(
+          'account_snapshots',
+          columns: ['user_id'],
+          where: 'user_id = ?',
+          whereArgs: [account.id],
+          limit: 1,
+        );
+        if (existingTargetSnap.isEmpty) {
+          await txn.insert(
+            'account_snapshots',
+            _encodeSnapshotRow(account.id, migratedSnapshot),
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+        }
+      }
+
+      return migrated;
+    });
+  }
+
+  static Map<String, Object?> _encodeSnapshotRow(
+    String userId,
+    AccountSnapshot snapshot,
+  ) {
+    return {
+      'user_id': userId,
+      'taste_json': jsonEncode(snapshot.tasteProfile.toJson()),
+      'playlists_json': jsonEncode(
+        snapshot.playlists.map((p) => p.toJson()).toList(),
+      ),
+      'tracks_json': jsonEncode(
+        snapshot.tracks.map((t) => t.toJson()).toList(),
+      ),
+      'updated_at': snapshot.updatedAtMs,
+    };
+  }
+
+  static AccountSnapshot? _decodeSnapshotRow(Map<String, Object?> row) {
+    try {
+      final tasteMap =
+          jsonDecode(row['taste_json'] as String) as Map<String, dynamic>;
+      final plList = jsonDecode(row['playlists_json'] as String) as List<dynamic>;
+      final trList = jsonDecode(row['tracks_json'] as String) as List<dynamic>;
+      final playlists = plList
+          .whereType<Map>()
+          .map((m) => Playlist.fromJson(Map<String, dynamic>.from(m)))
+          .toList(growable: false);
+      final tracks = trList
+          .whereType<Map>()
+          .map((m) => Track.fromJson(Map<String, dynamic>.from(m)))
+          .toList(growable: false);
+      return AccountSnapshot(
+        tasteProfile: TasteProfile.fromJson(tasteMap),
+        playlists: playlists.isNotEmpty ? playlists : defaultPlaylists,
+        tracks: tracks,
+        updatedAtMs: (row['updated_at'] as num?)?.toInt() ?? 0,
+      );
+    } catch (_) {
+      return null;
     }
   }
 
@@ -305,13 +408,7 @@ class AccountDb {
     final db = await _getDb();
     await db.insert(
       'account_snapshots',
-      {
-        'user_id': userId,
-        'taste_json': jsonEncode(tasteProfile.toJson()),
-        'playlists_json': jsonEncode(playlists.map((p) => p.toJson()).toList()),
-        'tracks_json': jsonEncode(tracks.map((t) => t.toJson()).toList()),
-        'updated_at': now,
-      },
+      _encodeSnapshotRow(userId, snap),
       conflictAlgorithm: ConflictAlgorithm.replace,
     );
   }
@@ -329,28 +426,7 @@ class AccountDb {
       limit: 1,
     );
     if (rows.isEmpty) return null;
-    final row = rows.first;
-    try {
-      final tasteMap = jsonDecode(row['taste_json'] as String) as Map<String, dynamic>;
-      final plList = jsonDecode(row['playlists_json'] as String) as List<dynamic>;
-      final trList = jsonDecode(row['tracks_json'] as String) as List<dynamic>;
-      final playlists = plList
-          .whereType<Map>()
-          .map((m) => Playlist.fromJson(Map<String, dynamic>.from(m)))
-          .toList(growable: false);
-      final tracks = trList
-          .whereType<Map>()
-          .map((m) => Track.fromJson(Map<String, dynamic>.from(m)))
-          .toList(growable: false);
-      return AccountSnapshot(
-        tasteProfile: TasteProfile.fromJson(tasteMap),
-        playlists: playlists.isNotEmpty ? playlists : defaultPlaylists,
-        tracks: tracks,
-        updatedAtMs: (row['updated_at'] as num?)?.toInt() ?? 0,
-      );
-    } catch (_) {
-      return null;
-    }
+    return _decodeSnapshotRow(rows.first);
   }
 
   Future<Map<String, dynamic>> exportVaultMap() async {
