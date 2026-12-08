@@ -1,14 +1,48 @@
+import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
 
-export const metadata = {
-  title: 'RiVibe Cloud API',
-  description: 'Next.js backend for RiVibe user accounts, cloud playlists, and YouTube/public-apis music catalog',
+export const viewport: Viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  maximumScale: 1,
+  viewportFit: 'cover',
+  themeColor: '#120e0b',
+};
+
+export const metadata: Metadata = {
+  title: 'RiVibe — Music Streaming & Cloud Player',
+  description:
+    'Online music streaming PWA for iPhone Safari, macOS, and Windows/Linux laptops synced with your RiVibe account.',
+  applicationName: 'RiVibe',
+  manifest: '/manifest.webmanifest',
+  appleWebApp: {
+    capable: true,
+    title: 'RiVibe',
+    statusBarStyle: 'black-translucent',
+  },
+  icons: {
+    icon: [
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <body style={{ margin: 0, background: '#120e0b', color: '#fbf7f2', fontFamily: 'system-ui, sans-serif' }}>
+      <body
+        style={{
+          margin: 0,
+          background: '#120e0b',
+          color: '#fbf7f2',
+          fontFamily:
+            '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif',
+          overscrollBehavior: 'none',
+          WebkitTapHighlightColor: 'transparent',
+        }}
+      >
         {children}
       </body>
     </html>
