@@ -140,6 +140,11 @@ describe('synced LRC lyrics parser & network-only PWA config', () => {
     expect(webPlayerSrc).toContain('align-items: flex-start;');
     expect(webPlayerSrc).toMatch(/\.rv-sq-art\s*\{[\s\S]*?position:\s*absolute;\s*inset:\s*0;/);
     expect(webPlayerSrc).toContain('fallbackYtPlaceholderOnLoad');
+    // Mobile Chrome / Safari Android APK UI layout guards
+    expect(webPlayerSrc).toContain('rv-mobile-topbar');
+    expect(webPlayerSrc).toContain('rv-mobile-shuffle-fab');
+    expect(webPlayerSrc).toContain('rv-mobile-np-controls');
+    expect(webPlayerSrc).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));');
   });
 
   it('parses YouTube Music Up Next, RDAMVM automix, continuation, and related tab cleanly', () => {

@@ -29,7 +29,7 @@ function fallbackYtPlaceholderOnLoad(e: SyntheticEvent<HTMLImageElement>) {
   }
 }
 
-type WebTab = 'home' | 'search' | 'library' | 'jam' | 'account';
+type WebTab = 'home' | 'search' | 'library' | 'history' | 'jam' | 'account';
 type WatchTab = 'up_next' | 'lyrics' | 'related';
 
 const HOME_MOODS = ['All', 'Chill', 'Focus', 'Late Night', 'Workout', 'Indie', 'Jazz'] as const;
@@ -41,6 +41,8 @@ export function WebPlayerApp() {
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<CloudTrack[]>([]);
   const [searching, setSearching] = useState(false);
+  const [libSubTab, setLibSubTab] = useState<'playlists' | 'liked'>('playlists');
+  const [historyFilter, setHistoryFilter] = useState('');
 
   const [watchOpen, setWatchOpen] = useState(false);
   const [watchTab, setWatchTab] = useState<WatchTab>('up_next');
@@ -60,6 +62,11 @@ export function WebPlayerApp() {
 
   const quickPicksScrollRef = useRef<HTMLDivElement | null>(null);
   const keepStripScrollRef = useRef<HTMLDivElement | null>(null);
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    mainScrollRef.current?.scrollTo({ top: 0 });
+  }, [tab]);
 
   useEffect(() => {
     const clean = searchQuery.trim();
@@ -131,11 +138,13 @@ export function WebPlayerApp() {
     const pool =
       tab === 'search' && searchResults.length > 0
         ? searchResults
-        : tab === 'library' && selectedPlaylist && selectedPlaylist.tracks.length > 0
-          ? selectedPlaylist.tracks
-          : tab === 'library' && player.likedTracks.length > 0
-            ? player.likedTracks
-            : player.homeTracks;
+        : tab === 'history' && player.recentTracks.length > 0
+          ? player.recentTracks
+          : tab === 'library' && selectedPlaylist && selectedPlaylist.tracks.length > 0
+            ? selectedPlaylist.tracks
+            : tab === 'library' && (libSubTab === 'liked' || player.likedTracks.length > 0) && player.likedTracks.length > 0
+              ? player.likedTracks
+              : player.homeTracks;
     if (pool.length === 0) {
       player.setNotice('No tracks available to shuffle yet.');
       return;
@@ -149,7 +158,7 @@ export function WebPlayerApp() {
     }
     player.setShuffle(true);
     void player.playTrack(copy[0]!, copy, { appendSimilar: false, sourceLabel: 'Shuffled Mix' });
-  }, [player, searchResults, selectedPlaylist, tab]);
+  }, [libSubTab, player, searchResults, selectedPlaylist, tab]);
 
   const handleToggleMute = () => {
     if (player.volume > 0.01) {
@@ -216,8 +225,8 @@ export function WebPlayerApp() {
         }}
       />
 
-      {/* Sticky Full-Width Top Navigation Bar (YouTube Music Web style) */}
-      <header className="rv-topbar">
+      {/* Sticky Full-Width Top Navigation Bar (YouTube Music Web style on Desktop) */}
+      <header className="rv-topbar rv-desktop-only">
         <div className="rv-topbar-brand">
           <button
             type="button"
@@ -321,6 +330,69 @@ export function WebPlayerApp() {
         </div>
       </header>
 
+      {/* Mobile Chrome / Safari Header (matches Android _ObsidianTopBar) */}
+      <header className="rv-mobile-topbar">
+        <button
+          type="button"
+          onClick={() => {
+            setTab('account');
+            setWatchOpen(false);
+          }}
+          className="rv-avatar-badge"
+          style={{ flexShrink: 0 }}
+          aria-label={player.user ? `${player.user.displayName} account` : 'Sign In & Sync'}
+        >
+          {userInitial}
+          {player.user && <span className="rv-online-dot" />}
+        </button>
+
+        {tab === 'home' ? (
+          <div className="rv-mobile-mood-strip" role="tablist" aria-label="Mood filters">
+            {HOME_MOODS.map((mood) => {
+              const active = player.activeMood === mood;
+              return (
+                <button
+                  key={mood}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => void player.selectMood(mood)}
+                  className={`rv-mood-pill ${active ? 'active' : ''}`}
+                >
+                  {mood}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="rv-mobile-header-title">
+            {tab === 'search'
+              ? 'Search'
+              : tab === 'library'
+                ? 'Your Library'
+                : tab === 'history'
+                  ? 'Your History'
+                  : tab === 'jam'
+                    ? 'Shared Jam'
+                    : 'Your Account'}
+          </div>
+        )}
+
+        {player.jamRoom && (
+          <button
+            type="button"
+            onClick={() => {
+              setTab('jam');
+              setWatchOpen(false);
+            }}
+            className="rv-jam-live-pill"
+            style={{ flexShrink: 0 }}
+          >
+            JAM · {player.jamRoom.code}
+          </button>
+        )}
+      </header>
+
       {/* Main Workspace Area: Collapsible Left Rail + Full-Width Content Feed */}
       <div className="rv-workspace">
         <aside className={`rv-sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}>
@@ -330,6 +402,7 @@ export function WebPlayerApp() {
                 ['home', 'Home', HomeIcon],
                 ['search', 'Explore', SearchIcon],
                 ['library', 'Library', LibraryIcon],
+                ['history', 'History', HistoryIcon],
                 ['jam', 'Shared Jam', JamIcon],
               ] as const
             ).map(([id, label, Icon]) => (
@@ -400,7 +473,7 @@ export function WebPlayerApp() {
           )}
         </aside>
 
-        <main className="rv-main">
+        <main ref={mainScrollRef} className="rv-main">
           <div className="rv-content-inner">
             {player.isIosSafariTip && (
               <div className="rv-ios-tip">
@@ -423,8 +496,8 @@ export function WebPlayerApp() {
             {/* HOME TAB */}
             {tab === 'home' && (
               <section className="rv-section">
-                {/* Mood / Activity Filter Chips */}
-                <div className="rv-mood-strip" role="tablist" aria-label="Mood filters">
+                {/* Mood / Activity Filter Chips (Desktop inline; Mobile shows in sticky topbar) */}
+                <div className="rv-mood-strip rv-desktop-only" role="tablist" aria-label="Mood filters">
                   {HOME_MOODS.map((mood) => {
                     const active = player.activeMood === mood;
                     return (
@@ -598,6 +671,28 @@ export function WebPlayerApp() {
             {/* SEARCH TAB */}
             {tab === 'search' && (
               <section className="rv-section">
+                <div className="rv-mobile-search-box">
+                  <SearchIcon size={18} />
+                  <input
+                    type="search"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="What do you want to listen to?"
+                    className="rv-top-search-input"
+                    aria-label="What do you want to listen to?"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="rv-search-clear-x"
+                      aria-label="Clear search"
+                    >
+                      <CloseIcon size={16} />
+                    </button>
+                  )}
+                </div>
+
                 <div className="rv-section-head">
                   <div>
                     <div className="rv-eyebrow">YOUTUBE MUSIC · AUDIUS · CATALOG</div>
@@ -715,109 +810,230 @@ export function WebPlayerApp() {
                   </div>
                 ) : (
                   <>
-                    <form
-                      className="rv-create-pl"
-                      onSubmit={(e) => {
-                        e.preventDefault();
-                        if (newPlaylistName.trim()) {
-                          void player.createPlaylist(newPlaylistName);
-                          setNewPlaylistName('');
-                        }
-                      }}
-                    >
-                      <input
-                        value={newPlaylistName}
-                        onChange={(e) => setNewPlaylistName(e.target.value)}
-                        placeholder="New playlist name..."
-                        className="rv-input"
-                      />
-                      <button type="submit" className="rv-accent-btn">
-                        Create Playlist
+                    {/* Android-style sub-tab chips for Mobile Chrome / Safari (web-supported tabs only) */}
+                    <div className="rv-mobile-subtabs">
+                      <button
+                        type="button"
+                        onClick={() => setLibSubTab('playlists')}
+                        className={`rv-mood-pill ${libSubTab === 'playlists' ? 'active' : ''}`}
+                      >
+                        Playlists ({player.playlists.length})
                       </button>
-                    </form>
-
-                    <div
-                      className="rv-liked-hero"
-                      onClick={() => {
-                        if (player.likedTracks.length > 0) {
-                          void player.playTrack(player.likedTracks[0]!, player.likedTracks, {
-                            appendSimilar: false,
-                            sourceLabel: 'Liked Songs',
-                          });
-                        }
-                      }}
-                    >
-                      <div className="rv-liked-heart-badge">
-                        <HeartIcon size={24} filled />
-                      </div>
-                      <div>
-                        <div style={{ fontSize: 16, fontWeight: 700 }}>Liked Music</div>
-                        <div className="rv-muted">
-                          {player.likedTracks.length} {player.likedTracks.length === 1 ? 'track' : 'tracks'} · Click to play
-                        </div>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setLibSubTab('liked')}
+                        className={`rv-mood-pill ${libSubTab === 'liked' ? 'active' : ''}`}
+                      >
+                        Liked ({player.likedTracks.length})
+                      </button>
                     </div>
 
-                    <h2 className="rv-section-title" style={{ marginTop: 20, marginBottom: 12 }}>
-                      Playlists ({player.playlists.length})
-                    </h2>
-                    <div className="rv-pl-grid">
-                      {player.playlists.map((pl) => (
-                        <button
-                          key={pl.id}
-                          type="button"
-                          className="rv-pl-card"
-                          onClick={() => setSelectedPlaylistId(pl.id)}
-                        >
-                          <div className="rv-pl-art-wrap">
-                            {pl.coverUrl || pl.tracks[0]?.artworkUrl ? (
-                              <img
-                                src={pl.coverUrl || pl.tracks[0]?.artworkUrl}
-                                alt=""
-                                className="rv-pl-art"
-                                onLoad={fallbackYtPlaceholderOnLoad}
-                                onError={fallbackArtworkOnError}
-                              />
-                            ) : (
-                              <div className="rv-pl-art-placeholder">
-                                <LibraryIcon size={22} />
-                              </div>
-                            )}
-                          </div>
-                          <div className="rv-pl-name">{pl.name}</div>
-                          <div className="rv-muted">{pl.tracks.length} tracks</div>
+                    <div className={`rv-lib-section ${libSubTab === 'playlists' ? 'mobile-visible' : ''}`}>
+                      <form
+                        className="rv-create-pl"
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          if (newPlaylistName.trim()) {
+                            void player.createPlaylist(newPlaylistName);
+                            setNewPlaylistName('');
+                          }
+                        }}
+                      >
+                        <input
+                          value={newPlaylistName}
+                          onChange={(e) => setNewPlaylistName(e.target.value)}
+                          placeholder="New playlist name..."
+                          className="rv-input"
+                        />
+                        <button type="submit" className="rv-accent-btn">
+                          Create Playlist
                         </button>
-                      ))}
-                    </div>
+                      </form>
 
-                    <h2 className="rv-section-title" style={{ marginTop: 24, marginBottom: 10 }}>
-                      Liked Songs ({player.likedTracks.length})
-                    </h2>
-                    <div className="rv-list">
-                      {player.likedTracks.map((item) => (
-                        <TrackListRow
-                          key={item.id}
-                          track={item}
-                          active={track?.id === item.id}
-                          isPlaying={player.isPlaying && track?.id === item.id}
-                          liked
-                          onPlay={() =>
-                            void player.playTrack(item, player.likedTracks, {
+                      <div
+                        className="rv-liked-hero"
+                        onClick={() => {
+                          if (player.likedTracks.length > 0) {
+                            void player.playTrack(player.likedTracks[0]!, player.likedTracks, {
                               appendSimilar: false,
                               sourceLabel: 'Liked Songs',
-                            })
+                            });
                           }
-                          onQueue={() => player.addToQueue(item)}
-                          onToggleLike={() => void player.toggleLike(item)}
-                          onStartRadio={() => void player.startTrackRadio(item)}
-                        />
-                      ))}
-                      {player.likedTracks.length === 0 && (
-                        <div className="rv-empty">Tap the heart on any song to save it to Liked Music.</div>
-                      )}
+                        }}
+                      >
+                        <div className="rv-liked-heart-badge">
+                          <HeartIcon size={24} filled />
+                        </div>
+                        <div>
+                          <div style={{ fontSize: 16, fontWeight: 700 }}>Liked Music</div>
+                          <div className="rv-muted">
+                            {player.likedTracks.length} {player.likedTracks.length === 1 ? 'track' : 'tracks'} · Click to play
+                          </div>
+                        </div>
+                      </div>
+
+                      <h2 className="rv-section-title" style={{ marginTop: 20, marginBottom: 12 }}>
+                        Playlists ({player.playlists.length})
+                      </h2>
+                      <div className="rv-pl-grid">
+                        {player.playlists.map((pl) => (
+                          <button
+                            key={pl.id}
+                            type="button"
+                            className="rv-pl-card"
+                            onClick={() => setSelectedPlaylistId(pl.id)}
+                          >
+                            <div className="rv-pl-art-wrap">
+                              {pl.coverUrl || pl.tracks[0]?.artworkUrl ? (
+                                <img
+                                  src={pl.coverUrl || pl.tracks[0]?.artworkUrl}
+                                  alt=""
+                                  className="rv-pl-art"
+                                  onLoad={fallbackYtPlaceholderOnLoad}
+                                  onError={fallbackArtworkOnError}
+                                />
+                              ) : (
+                                <div className="rv-pl-art-placeholder">
+                                  <LibraryIcon size={22} />
+                                </div>
+                              )}
+                            </div>
+                            <div className="rv-pl-name">{pl.name}</div>
+                            <div className="rv-muted">{pl.tracks.length} tracks</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className={`rv-lib-section ${libSubTab === 'liked' ? 'mobile-visible' : ''}`}>
+                      <div className="rv-section-head" style={{ marginTop: 24, marginBottom: 10 }}>
+                        <h2 className="rv-section-title">
+                          Liked Songs ({player.likedTracks.length})
+                        </h2>
+                        {player.likedTracks.length > 0 && (
+                          <button
+                            type="button"
+                            className="rv-playall-pill"
+                            onClick={() =>
+                              void player.playTrack(player.likedTracks[0]!, player.likedTracks, {
+                                appendSimilar: false,
+                                sourceLabel: 'Liked Songs',
+                              })
+                            }
+                          >
+                            Play all
+                          </button>
+                        )}
+                      </div>
+                      <div className="rv-list">
+                        {player.likedTracks.map((item) => (
+                          <TrackListRow
+                            key={item.id}
+                            track={item}
+                            active={track?.id === item.id}
+                            isPlaying={player.isPlaying && track?.id === item.id}
+                            liked
+                            onPlay={() =>
+                              void player.playTrack(item, player.likedTracks, {
+                                appendSimilar: false,
+                                sourceLabel: 'Liked Songs',
+                              })
+                            }
+                            onQueue={() => player.addToQueue(item)}
+                            onToggleLike={() => void player.toggleLike(item)}
+                            onStartRadio={() => void player.startTrackRadio(item)}
+                          />
+                        ))}
+                        {player.likedTracks.length === 0 && (
+                          <div className="rv-empty">Tap the heart on any song to save it to Liked Music.</div>
+                        )}
+                      </div>
                     </div>
                   </>
                 )}
+              </section>
+            )}
+
+            {/* HISTORY TAB */}
+            {tab === 'history' && (
+              <section className="rv-section">
+                <div className="rv-mobile-search-box" style={{ marginBottom: 12 }}>
+                  <SearchIcon size={17} />
+                  <input
+                    type="search"
+                    value={historyFilter}
+                    onChange={(e) => setHistoryFilter(e.target.value)}
+                    placeholder="Filter listening history..."
+                    className="rv-top-search-input"
+                    aria-label="Filter listening history"
+                  />
+                  {historyFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setHistoryFilter('')}
+                      className="rv-search-clear-x"
+                      aria-label="Clear history filter"
+                    >
+                      <CloseIcon size={15} />
+                    </button>
+                  )}
+                </div>
+
+                <div className="rv-section-head">
+                  <div>
+                    <div className="rv-eyebrow">RECENTLY PLAYED</div>
+                    <h2 className="rv-section-title">Listening History ({player.recentTracks.length})</h2>
+                  </div>
+                  {player.recentTracks.length > 0 && (
+                    <button
+                      type="button"
+                      className="rv-playall-pill"
+                      onClick={() =>
+                        void player.playTrack(player.recentTracks[0]!, player.recentTracks, {
+                          appendSimilar: false,
+                          sourceLabel: 'History',
+                        })
+                      }
+                    >
+                      Play all
+                    </button>
+                  )}
+                </div>
+
+                <div className="rv-list">
+                  {player.recentTracks
+                    .filter((item) => {
+                      const q = historyFilter.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        item.title.toLowerCase().includes(q) ||
+                        item.artist.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((item) => (
+                      <TrackListRow
+                        key={`hist-${item.id}`}
+                        track={item}
+                        active={track?.id === item.id}
+                        isPlaying={player.isPlaying && track?.id === item.id}
+                        liked={likedIds.has(item.id)}
+                        onPlay={() =>
+                          void player.playTrack(item, player.recentTracks, {
+                            appendSimilar: true,
+                            sourceLabel: 'History',
+                          })
+                        }
+                        onQueue={() => player.addToQueue(item)}
+                        onToggleLike={() => void player.toggleLike(item)}
+                        onStartRadio={() => void player.startTrackRadio(item)}
+                        playlists={player.playlists}
+                        onAddToPlaylist={(pid) => void player.addTrackToPlaylist(pid, item)}
+                      />
+                    ))}
+                  {player.recentTracks.length === 0 && (
+                    <div className="rv-empty">Songs you play here appear in your listening history.</div>
+                  )}
+                </div>
               </section>
             )}
 
@@ -964,6 +1180,30 @@ export function WebPlayerApp() {
           <div className="rv-watch-grid">
             {/* Left Stage: Large Artwork & Quick Actions */}
             <div className="rv-watch-stage">
+              {/* Mobile Android NowPlayingSheet Header */}
+              <div className="rv-mobile-np-header">
+                <button
+                  type="button"
+                  className="rv-icon-circle-btn"
+                  onClick={() => setWatchOpen(false)}
+                  aria-label="Collapse player"
+                >
+                  <span style={{ display: 'inline-flex', transform: 'rotate(180deg)' }}>
+                    <ChevronUpIcon size={22} />
+                  </span>
+                </button>
+                <div className="rv-mobile-np-ctx">{player.queueContextLabel.toUpperCase()}</div>
+                <button
+                  type="button"
+                  className="rv-icon-circle-btn"
+                  onClick={() => void player.startTrackRadio(track)}
+                  aria-label="Start Radio"
+                  style={{ color: '#a78bfa' }}
+                >
+                  <RadioIcon size={19} />
+                </button>
+              </div>
+
               <div className="rv-watch-art-wrap">
                 <img
                   src={track.artworkUrl || '/icons/icon-512.png'}
@@ -975,7 +1215,7 @@ export function WebPlayerApp() {
               </div>
               <div className="rv-watch-meta">
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="rv-eyebrow">
+                  <div className="rv-eyebrow rv-desktop-only">
                     {player.queueContextLabel.toUpperCase()}
                   </div>
                   <div className="rv-watch-title">{track.title}</div>
@@ -985,7 +1225,7 @@ export function WebPlayerApp() {
                   <button
                     type="button"
                     onClick={() => void player.startTrackRadio(track)}
-                    className="rv-squircle-btn"
+                    className="rv-squircle-btn rv-desktop-only"
                     title="Build radio from this song"
                     aria-label="Build radio from this song"
                     style={{ color: '#a78bfa' }}
@@ -1000,6 +1240,79 @@ export function WebPlayerApp() {
                     aria-label={likedIds.has(track.id) ? 'Unlike' : 'Like'}
                   >
                     <HeartIcon size={18} filled={likedIds.has(track.id)} />
+                  </button>
+                </div>
+              </div>
+
+              {/* Mobile Android NowPlayingSheet Scrubber + 5-Button Transport */}
+              <div className="rv-mobile-np-controls">
+                <div className="rv-mobile-np-seek">
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(1, player.duration)}
+                    value={Math.min(player.duration || 1, player.currentTime)}
+                    onChange={(e) => player.seekTo(Number(e.target.value))}
+                    aria-label="Seek timeline"
+                    className="rv-mobile-seek-input"
+                    style={{
+                      background: `linear-gradient(to right, #a78bfa ${pct}%, rgba(255,255,255,0.16) ${pct}%)`,
+                    }}
+                  />
+                  <div className="rv-mobile-np-times">
+                    <span>{formatTime(player.currentTime)}</span>
+                    <span>{formatTime(player.duration)}</span>
+                  </div>
+                </div>
+
+                <div className="rv-mobile-np-transport">
+                  <button
+                    type="button"
+                    className={`rv-bar-ico-btn ${player.shuffle ? 'active' : ''}`}
+                    onClick={() => player.setShuffle((s) => !s)}
+                    aria-label="Toggle shuffle"
+                  >
+                    <ShuffleIcon size={20} />
+                  </button>
+                  <button
+                    type="button"
+                    className="rv-bar-ico-btn"
+                    onClick={() => void player.prevTrack()}
+                    aria-label="Previous track"
+                  >
+                    <PrevIcon size={26} />
+                  </button>
+                  <button
+                    type="button"
+                    className="rv-mobile-np-play"
+                    onClick={() => void player.togglePlay()}
+                    aria-label={player.isPlaying ? 'Pause' : 'Play'}
+                  >
+                    {player.isLoadingStream ? (
+                      <span className="rv-spin-dot" />
+                    ) : player.isPlaying ? (
+                      <PauseIcon size={28} />
+                    ) : (
+                      <PlayIcon size={28} />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    className="rv-bar-ico-btn"
+                    onClick={() => void player.nextTrack(true)}
+                    aria-label="Next track"
+                  >
+                    <NextIcon size={26} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`rv-bar-ico-btn ${player.repeatMode !== 'off' ? 'active' : ''}`}
+                    onClick={() =>
+                      player.setRepeatMode((m) => (m === 'off' ? 'all' : m === 'all' ? 'one' : 'off'))
+                    }
+                    aria-label={`Repeat: ${player.repeatMode}`}
+                  >
+                    <RepeatIcon size={20} one={player.repeatMode === 'one'} />
                   </button>
                 </div>
               </div>
@@ -1173,7 +1486,20 @@ export function WebPlayerApp() {
         </div>
       )}
 
-      {/* PERSISTENT FULL-WIDTH YOUTUBE MUSIC BOTTOM BAR (72px with interactive top scrubber) */}
+      {/* Mobile Floating Global Shuffle FAB (matches Android _GlobalShuffleFab) */}
+      {!watchOpen && (
+        <button
+          type="button"
+          className="rv-mobile-shuffle-fab"
+          onClick={handleGlobalShuffle}
+          title="Shuffle play"
+          aria-label="Shuffle play"
+        >
+          <ShuffleIcon size={22} />
+        </button>
+      )}
+
+      {/* PERSISTENT FULL-WIDTH YOUTUBE MUSIC BOTTOM BAR (Desktop) / FLOATING ANDROID PILL (Mobile) */}
       <footer className="rv-playerbar">
         <div className="rv-bar-scrubber">
           <div className="rv-bar-scrubber-fill" style={{ width: `${pct}%` }} />
@@ -1191,8 +1517,8 @@ export function WebPlayerApp() {
         </div>
 
         <div className="rv-bar-body">
-          {/* Left Transport + Time */}
-          <div className="rv-bar-left-transport">
+          {/* Desktop Left Transport + Time (hidden cleanly on mobile Android pill) */}
+          <div className="rv-bar-left-transport rv-desktop-only">
             <button
               type="button"
               className="rv-bar-ico-btn"
@@ -1287,6 +1613,44 @@ export function WebPlayerApp() {
 
           {/* Right Utility Controls + Watch Drawer Chevron */}
           <div className="rv-bar-right-utils">
+            {/* Android Pill Right Action Cluster on Mobile: Like | Prev | White Play Circle */}
+            <div className="rv-mobile-bar-actions">
+              {track && (
+                <button
+                  type="button"
+                  className={`rv-bar-ico-btn ${likedIds.has(track.id) ? 'active' : ''}`}
+                  onClick={() => void player.toggleLike(track)}
+                  aria-label={likedIds.has(track.id) ? 'Unlike track' : 'Like track'}
+                >
+                  <HeartIcon size={19} filled={likedIds.has(track.id)} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="rv-bar-ico-btn"
+                onClick={() => void player.prevTrack()}
+                disabled={!track}
+                aria-label="Previous track"
+              >
+                <PrevIcon size={21} />
+              </button>
+              <button
+                type="button"
+                className="rv-bar-play"
+                onClick={() => void player.togglePlay()}
+                disabled={!track}
+                aria-label={player.isPlaying ? 'Pause' : 'Play'}
+              >
+                {player.isLoadingStream ? (
+                  <span className="rv-spin-dot" />
+                ) : player.isPlaying ? (
+                  <PauseIcon size={18} />
+                ) : (
+                  <PlayIcon size={18} />
+                )}
+              </button>
+            </div>
+
             <div className="rv-vol-wrap rv-desktop-only">
               <button
                 type="button"
@@ -1333,7 +1697,7 @@ export function WebPlayerApp() {
             {track && (
               <button
                 type="button"
-                className={`rv-bar-ico-btn ${watchOpen ? 'active' : ''}`}
+                className={`rv-bar-ico-btn rv-desktop-only ${watchOpen ? 'active' : ''}`}
                 onClick={() => setWatchOpen((o) => !o)}
                 aria-label={watchOpen ? 'Close player view' : 'Open player view'}
                 title={watchOpen ? 'Close Watch View' : 'Open Up Next / Lyrics / Related'}
@@ -1350,13 +1714,14 @@ export function WebPlayerApp() {
         </div>
       </footer>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (matches Android _ObsidianBottomNav with web-supported tabs) */}
       <nav className="rv-bottom-nav" aria-label="Mobile navigation">
         {(
           [
             ['home', 'Home', HomeIcon],
             ['search', 'Search', SearchIcon],
             ['library', 'Library', LibraryIcon],
+            ['history', 'History', HistoryIcon],
             ['jam', 'Jam', JamIcon],
           ] as const
         ).map(([id, label, Icon]) => (
@@ -1369,7 +1734,7 @@ export function WebPlayerApp() {
             }}
             className={`rv-bnav-btn ${tab === id && !watchOpen ? 'active' : ''}`}
           >
-            <Icon size={19} active={tab === id && !watchOpen} />
+            <Icon size={20} active={tab === id && !watchOpen} />
             <span>{label}</span>
           </button>
         ))}
@@ -1884,6 +2249,8 @@ export function WebPlayerApp() {
 
         .rv-watch-panel {
           height: min(620px, 100%);
+          width: 100%;
+          min-width: 0;
           background: rgba(15, 19, 27, 0.88);
           border: 1px solid rgba(255, 255, 255, 0.09);
           border-radius: 18px;
@@ -1915,7 +2282,9 @@ export function WebPlayerApp() {
         }
         .rv-watch-panel-body {
           flex: 1;
+          min-width: 0;
           overflow-y: auto;
+          overflow-x: hidden;
           padding: 12px 14px;
         }
         .rv-upnext-bar {
@@ -1953,12 +2322,17 @@ export function WebPlayerApp() {
         }
         .rv-q-list {
           display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          min-width: 0;
           gap: 3px;
         }
         .rv-q-row {
           display: flex;
           align-items: center;
           gap: 6px;
+          min-width: 0;
+          width: 100%;
+          overflow: hidden;
           border-radius: 10px;
           border: 1px solid transparent;
         }
@@ -2306,10 +2680,14 @@ export function WebPlayerApp() {
           border-radius: 10px;
           font-size: 13px;
           font-weight: 700;
+          white-space: nowrap;
+          flex-shrink: 0;
           cursor: pointer;
         }
         .rv-list {
           display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          min-width: 0;
           gap: 4px;
         }
         .rv-card-banner {
@@ -2449,74 +2827,306 @@ export function WebPlayerApp() {
           color: rgba(244, 245, 247, 0.54);
           font-size: 13.5px;
         }
-        .rv-bottom-nav {
+        .rv-bottom-nav,
+        .rv-mobile-topbar,
+        .rv-mobile-search-box,
+        .rv-mobile-subtabs,
+        .rv-mobile-shuffle-fab,
+        .rv-mobile-bar-actions,
+        .rv-mobile-np-header,
+        .rv-mobile-np-controls {
           display: none;
         }
 
-        /* Portrait Mobile (< 768px) */
+        /* Mobile Chrome / Safari Portrait: Android APK UI */
         @media (max-width: 767px) {
           .rv-sidebar,
           .rv-desktop-only {
+            display: none !important;
+          }
+          .rv-mobile-topbar {
+            position: sticky;
+            top: 0;
+            z-index: 30;
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: calc(env(safe-area-inset-top, 0px) + 8px) 16px 8px;
+            background: linear-gradient(
+              180deg,
+              rgba(9, 11, 16, 0.96) 0%,
+              rgba(9, 11, 16, 0.84) 75%,
+              rgba(9, 11, 16, 0) 100%
+            );
+            backdrop-filter: blur(14px);
+            flex-shrink: 0;
+          }
+          .rv-mobile-mood-strip {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            scrollbar-width: none;
+          }
+          .rv-mobile-mood-strip::-webkit-scrollbar {
             display: none;
           }
+          .rv-mobile-header-title {
+            flex: 1;
+            min-width: 0;
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            color: #f4f5f7;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .rv-mobile-search-box {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            padding: 0 12px;
+            height: 44px;
+            border-radius: 14px;
+            background: #141821;
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            color: rgba(244, 245, 247, 0.65);
+            margin-bottom: 14px;
+          }
+          .rv-mobile-subtabs {
+            display: flex;
+            gap: 8px;
+            overflow-x: auto;
+            margin-bottom: 14px;
+            scrollbar-width: none;
+          }
+          .rv-lib-section {
+            display: none;
+          }
+          .rv-lib-section.mobile-visible {
+            display: block;
+          }
+          .rv-pl-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+          }
           .rv-content-inner {
-            padding: 12px 14px calc(env(safe-area-inset-bottom, 0px) + 148px);
+            padding: 6px 14px calc(env(safe-area-inset-bottom, 0px) + 190px);
+          }
+          .rv-section-title {
+            font-size: 18px;
           }
           .rv-ytm-quickpicks {
-            grid-auto-columns: minmax(270px, 88%);
+            grid-auto-columns: 88%;
+            scroll-snap-type: x mandatory;
           }
+          .rv-hstrip {
+            gap: 10px;
+          }
+          .rv-grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 10px;
+          }
+
+          /* Android Full-Screen Vertical NowPlayingSheet */
           .rv-watch-overlay {
-            bottom: calc(126px + env(safe-area-inset-bottom, 0px));
-            padding: 16px;
+            inset: 0;
+            top: 0;
+            bottom: 0;
+            z-index: 60;
+            padding: calc(env(safe-area-inset-top, 0px) + 8px) 18px calc(env(safe-area-inset-bottom, 0px) + 16px);
+            background:
+              radial-gradient(circle at 50% 20%, rgba(124, 92, 255, 0.3), transparent 58%),
+              linear-gradient(180deg, #0d111b 0%, #090b10 100%);
           }
           .rv-watch-grid {
-            grid-template-columns: 1fr;
-            gap: 18px;
+            grid-template-columns: minmax(0, 1fr);
+            height: auto;
+            gap: 16px;
             align-items: start;
+          }
+          .rv-watch-stage {
+            gap: 12px;
+            width: 100%;
+          }
+          .rv-mobile-np-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            width: 100%;
+            gap: 8px;
+          }
+          .rv-mobile-np-ctx {
+            font-size: 11px;
+            font-weight: 700;
+            letter-spacing: 0.12em;
+            color: rgba(244, 245, 247, 0.72);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+          }
+          .rv-watch-art-wrap {
+            width: min(296px, 74vw, 35dvh);
+            border-radius: 20px;
+          }
+          .rv-watch-meta {
+            width: 100%;
+          }
+          .rv-watch-title {
+            font-size: 20px;
+          }
+          .rv-mobile-np-controls {
+            display: grid;
+            gap: 10px;
+            width: 100%;
+          }
+          .rv-mobile-np-seek {
+            display: grid;
+            gap: 5px;
+          }
+          .rv-mobile-seek-input {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 4px;
+            border-radius: 999px;
+            outline: none;
+            cursor: pointer;
+          }
+          .rv-mobile-seek-input::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 14px;
+            height: 14px;
+            border-radius: 999px;
+            background: #f4f5f7;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+          }
+          .rv-mobile-np-times {
+            display: flex;
+            justify-content: space-between;
+            font-size: 11.5px;
+            color: rgba(244, 245, 247, 0.62);
+            font-variant-numeric: tabular-nums;
+          }
+          .rv-mobile-np-transport {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 2px 4px;
+          }
+          .rv-mobile-np-play {
+            width: 62px;
+            height: 62px;
+            border-radius: 999px;
+            border: none;
+            background: #f4f5f7;
+            color: #090b10;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            cursor: pointer;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
           }
           .rv-watch-panel {
             height: auto;
-            max-height: 46dvh;
+            min-height: 240px;
+            max-height: 42dvh;
           }
+
+          /* Floating Shuffle FAB (matches Android _GlobalShuffleFab) */
+          .rv-mobile-shuffle-fab {
+            position: fixed;
+            right: 16px;
+            bottom: calc(env(safe-area-inset-bottom, 0px) + 132px);
+            z-index: 44;
+            width: 50px;
+            height: 50px;
+            border-radius: 16px;
+            border: none;
+            background: #7c3aed;
+            color: #fff;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            box-shadow: 0 10px 24px rgba(124, 58, 237, 0.45);
+            cursor: pointer;
+          }
+
+          /* Floating Pill Mini PlayerBar (matches Android lib/widgets/player_bar.dart) */
           .rv-playerbar {
-            bottom: calc(58px + env(safe-area-inset-bottom, 0px));
-            height: 68px;
+            left: 8px;
+            right: 8px;
+            bottom: calc(env(safe-area-inset-bottom, 0px) + 56px);
+            height: 64px;
+            border-radius: 18px;
+            border: 1px solid rgba(255, 255, 255, 0.11);
+            background: rgba(13, 16, 24, 0.96);
+            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+            overflow: hidden;
           }
           .rv-bar-body {
-            grid-template-columns: auto 1fr auto;
-            padding: 0 12px;
+            grid-template-columns: minmax(0, 1fr) auto;
+            padding: 0 10px;
+            gap: 8px;
           }
           .rv-bar-center {
             justify-content: flex-start;
           }
+          .rv-mobile-bar-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 2px;
+            flex-shrink: 0;
+          }
+          .rv-bar-right-utils {
+            gap: 0;
+          }
+          .rv-row-art {
+            width: 44px;
+            height: 44px;
+            max-width: 44px;
+            max-height: 44px;
+            border-radius: 10px;
+          }
+
+          /* Translucent Obsidian Bottom Nav (matches Android _ObsidianBottomNav) */
           .rv-bottom-nav {
             position: fixed;
             left: 0;
             right: 0;
             bottom: 0;
             z-index: 46;
-            height: calc(58px + env(safe-area-inset-bottom, 0px));
+            height: calc(54px + env(safe-area-inset-bottom, 0px));
             padding-bottom: env(safe-area-inset-bottom, 0px);
-            background: #090b10;
-            border-top: 1px solid rgba(255, 255, 255, 0.08);
+            background: linear-gradient(
+              180deg,
+              rgba(9, 11, 16, 0) 0%,
+              rgba(9, 11, 16, 0.85) 35%,
+              rgba(9, 11, 16, 0.98) 100%
+            );
+            backdrop-filter: blur(12px);
             display: grid;
-            grid-template-columns: repeat(4, 1fr);
+            grid-template-columns: repeat(5, 1fr);
           }
           .rv-bnav-btn {
             background: transparent;
             border: none;
-            color: rgba(244, 245, 247, 0.56);
-            font-size: 11px;
-            font-weight: 600;
+            color: rgba(255, 255, 255, 0.65);
+            font-size: 10.5px;
+            font-weight: 500;
             display: flex;
             flex-direction: column;
             align-items: center;
             justify-content: center;
-            gap: 3px;
+            gap: 2px;
             cursor: pointer;
           }
           .rv-bnav-btn.active {
-            color: #a78bfa;
+            color: #ffffff;
+            font-weight: 700;
           }
         }
       `}</style>
@@ -2541,8 +3151,7 @@ function SquareTrackCard({
 }) {
   return (
     <div
-      className={`rv-sq-card ${active ? 'active' : ''}`}
-      style={stripWidth ? { width: 158, minWidth: 158, maxWidth: 158, flexShrink: 0 } : undefined}
+      className={`rv-sq-card ${stripWidth ? 'rv-sq-card--strip' : ''} ${active ? 'active' : ''}`}
     >
       <div className="rv-sq-art-box" onClick={onPlay}>
         <img
@@ -2590,6 +3199,24 @@ function SquareTrackCard({
           overflow: hidden;
           transition-property: background-color, border-color;
           transition-duration: 150ms;
+        }
+        .rv-sq-card--strip {
+          width: 158px;
+          min-width: 158px;
+          max-width: 158px;
+          flex-shrink: 0;
+        }
+        @media (max-width: 767px) {
+          .rv-sq-card {
+            padding: 5px;
+            border-radius: 12px;
+            gap: 6px;
+          }
+          .rv-sq-card--strip {
+            width: 118px;
+            min-width: 118px;
+            max-width: 118px;
+          }
         }
         .rv-sq-card:hover {
           background: #141925;
@@ -2802,6 +3429,24 @@ function TrackListRow({
           transition-property: background-color, border-color;
           transition-duration: 150ms;
         }
+        .rv-sq-card--strip {
+          width: 158px;
+          min-width: 158px;
+          max-width: 158px;
+          flex-shrink: 0;
+        }
+        @media (max-width: 767px) {
+          .rv-sq-card {
+            padding: 5px;
+            border-radius: 12px;
+            gap: 6px;
+          }
+          .rv-sq-card--strip {
+            width: 118px;
+            min-width: 118px;
+            max-width: 118px;
+          }
+        }
         .rv-trow:hover {
           background: rgba(255, 255, 255, 0.05);
         }
@@ -2987,6 +3632,16 @@ function LibraryIcon({ size = 20, active }: { size?: number; active?: boolean })
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill={active ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M4 19V5a2 2 0 0 1 2-2h2v18H6a2 2 0 0 1-2-2zM12 3h2v18h-2zM18 4l3 1v16l-3-1z" />
+    </svg>
+  );
+}
+
+function HistoryIcon({ size = 20 }: { size?: number; active?: boolean }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M12 7v5l3 2" />
     </svg>
   );
 }
