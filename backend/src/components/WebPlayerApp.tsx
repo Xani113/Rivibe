@@ -1,8 +1,33 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { SyntheticEvent } from 'react';
 import type { CloudTrack } from '@/lib/types';
 import { formatTime, useWebPlayer } from '@/lib/web/useWebPlayer';
+
+const FALLBACK_ARTWORK_SRC = '/icons/icon-192.png';
+
+/** Replaces broken or missing artwork URLs cleanly without retry loops. */
+function fallbackArtworkOnError(e: SyntheticEvent<HTMLImageElement>) {
+  const img = e.currentTarget;
+  if (img.dataset.fallbackApplied) return;
+  img.dataset.fallbackApplied = '1';
+  img.src = FALLBACK_ARTWORK_SRC;
+}
+
+/** YouTube serves a 120x90 gray ellipsis placeholder when hqdefault is unavailable. */
+function fallbackYtPlaceholderOnLoad(e: SyntheticEvent<HTMLImageElement>) {
+  const img = e.currentTarget;
+  if (
+    !img.dataset.fallbackApplied &&
+    img.naturalWidth === 120 &&
+    img.naturalHeight === 90 &&
+    img.src.includes('ytimg.com')
+  ) {
+    img.dataset.fallbackApplied = '1';
+    img.src = FALLBACK_ARTWORK_SRC;
+  }
+}
 
 type WebTab = 'home' | 'search' | 'library' | 'jam' | 'account';
 type WatchTab = 'up_next' | 'lyrics' | 'related';
@@ -750,6 +775,8 @@ export function WebPlayerApp() {
                                 src={pl.coverUrl || pl.tracks[0]?.artworkUrl}
                                 alt=""
                                 className="rv-pl-art"
+                                onLoad={fallbackYtPlaceholderOnLoad}
+                                onError={fallbackArtworkOnError}
                               />
                             ) : (
                               <div className="rv-pl-art-placeholder">
@@ -942,6 +969,8 @@ export function WebPlayerApp() {
                   src={track.artworkUrl || '/icons/icon-512.png'}
                   alt={track.title}
                   className="rv-watch-cover"
+                  onLoad={fallbackYtPlaceholderOnLoad}
+                  onError={fallbackArtworkOnError}
                 />
               </div>
               <div className="rv-watch-meta">
@@ -1053,6 +1082,8 @@ export function WebPlayerApp() {
                                     width={40}
                                     height={40}
                                     className="rv-q-art"
+                                    onLoad={fallbackYtPlaceholderOnLoad}
+                                    onError={fallbackArtworkOnError}
                                   />
                                   {idx === player.queueIndex && player.isPlaying && (
                                     <div className="rv-q-eq">
@@ -1219,6 +1250,8 @@ export function WebPlayerApp() {
                     width={46}
                     height={46}
                     className="rv-row-art"
+                    onLoad={fallbackYtPlaceholderOnLoad}
+                    onError={fallbackArtworkOnError}
                   />
                   <div className="rv-row-meta">
                     <div className="rv-row-title">{track.title}</div>
@@ -1343,6 +1376,14 @@ export function WebPlayerApp() {
       </nav>
 
       <style jsx>{`
+        :global(*),
+        :global(*::before),
+        :global(*::after) {
+          box-sizing: border-box;
+        }
+        :global(svg) {
+          flex-shrink: 0;
+        }
         .rv-shell {
           height: 100dvh;
           display: flex;
@@ -1377,6 +1418,7 @@ export function WebPlayerApp() {
         .rv-icon-circle-btn {
           width: 38px;
           height: 38px;
+          flex-shrink: 0;
           border-radius: 999px;
           border: none;
           background: transparent;
@@ -1400,6 +1442,10 @@ export function WebPlayerApp() {
           padding: 2px 4px;
         }
         .rv-logo {
+          width: 30px;
+          height: 30px;
+          flex-shrink: 0;
+          display: block;
           border-radius: 8px;
           object-fit: cover;
           outline: 1px solid rgba(255, 255, 255, 0.12);
@@ -1657,6 +1703,7 @@ export function WebPlayerApp() {
         .rv-carousel-arrow {
           width: 34px;
           height: 34px;
+          flex-shrink: 0;
           border-radius: 999px;
           border: 1px solid rgba(255, 255, 255, 0.14);
           background: #121620;
@@ -1709,6 +1756,7 @@ export function WebPlayerApp() {
 
         .rv-hstrip {
           display: flex;
+          align-items: flex-start;
           gap: 14px;
           overflow-x: auto;
           padding-bottom: 6px;
@@ -1717,6 +1765,7 @@ export function WebPlayerApp() {
         .rv-grid {
           display: grid;
           grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+          align-items: start;
           gap: 14px;
         }
 
@@ -1751,17 +1800,24 @@ export function WebPlayerApp() {
           min-width: 0;
         }
         .rv-watch-art-wrap {
+          position: relative;
           width: min(410px, 48vh, 80vw);
-          aspect-ratio: 1;
+          aspect-ratio: 1 / 1;
+          flex-shrink: 0;
           border-radius: 16px;
           overflow: hidden;
+          background: #161b26;
           box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
           outline: 1px solid rgba(255, 255, 255, 0.12);
           outline-offset: -1px;
         }
         .rv-watch-cover {
+          position: absolute;
+          inset: 0;
           width: 100%;
           height: 100%;
+          max-width: 100%;
+          max-height: 100%;
           object-fit: cover;
           display: block;
         }
@@ -1790,6 +1846,7 @@ export function WebPlayerApp() {
         .rv-squircle-btn {
           width: 38px;
           height: 38px;
+          flex-shrink: 0;
           border-radius: 11px;
           background: rgba(22, 27, 38, 0.92);
           border: 1px solid rgba(255, 255, 255, 0.13);
@@ -1929,10 +1986,13 @@ export function WebPlayerApp() {
           flex-shrink: 0;
           border-radius: 8px;
           overflow: hidden;
+          background: #161b26;
         }
         .rv-q-art {
-          width: 100%;
-          height: 100%;
+          width: 40px;
+          height: 40px;
+          max-width: 100%;
+          max-height: 100%;
           object-fit: cover;
           display: block;
         }
@@ -1961,6 +2021,7 @@ export function WebPlayerApp() {
         .rv-q-remove {
           width: 30px;
           height: 30px;
+          flex-shrink: 0;
           margin-right: 4px;
           border-radius: 8px;
           border: none;
@@ -2097,6 +2158,7 @@ export function WebPlayerApp() {
         .rv-bar-ico-btn {
           width: 36px;
           height: 36px;
+          flex-shrink: 0;
           border-radius: 999px;
           border: none;
           background: transparent;
@@ -2119,6 +2181,7 @@ export function WebPlayerApp() {
         .rv-bar-play {
           width: 38px;
           height: 38px;
+          flex-shrink: 0;
           border-radius: 999px;
           border: none;
           background: #f4f5f7;
@@ -2146,9 +2209,15 @@ export function WebPlayerApp() {
           }
         }
         .rv-row-art {
+          width: 46px;
+          height: 46px;
+          max-width: 46px;
+          max-height: 46px;
+          display: block;
           border-radius: 8px;
           object-fit: cover;
           flex-shrink: 0;
+          background: #161b26;
           outline: 1px solid rgba(255, 255, 255, 0.08);
           outline-offset: -1px;
         }
@@ -2292,9 +2361,13 @@ export function WebPlayerApp() {
         .rv-pl-grid {
           display: grid;
           grid-template-columns: repeat(auto-fill, minmax(154px, 1fr));
+          align-items: start;
           gap: 12px;
         }
         .rv-pl-card {
+          box-sizing: border-box;
+          min-width: 0;
+          width: 100%;
           text-align: left;
           background: #10131b;
           border: 1px solid rgba(255, 255, 255, 0.08);
@@ -2303,18 +2376,29 @@ export function WebPlayerApp() {
           color: #f4f5f7;
           cursor: pointer;
           display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto auto auto;
+          align-content: start;
           gap: 6px;
+          overflow: hidden;
         }
         .rv-pl-art-wrap {
+          position: relative;
+          display: block;
           width: 100%;
-          aspect-ratio: 1;
+          min-width: 0;
+          aspect-ratio: 1 / 1;
           border-radius: 10px;
           overflow: hidden;
           background: #161b26;
         }
         .rv-pl-art {
+          position: absolute;
+          inset: 0;
           width: 100%;
           height: 100%;
+          max-width: 100%;
+          max-height: 100%;
           object-fit: cover;
           display: block;
         }
@@ -2458,13 +2542,15 @@ function SquareTrackCard({
   return (
     <div
       className={`rv-sq-card ${active ? 'active' : ''}`}
-      style={stripWidth ? { width: 158, flexShrink: 0 } : undefined}
+      style={stripWidth ? { width: 158, minWidth: 158, maxWidth: 158, flexShrink: 0 } : undefined}
     >
       <div className="rv-sq-art-box" onClick={onPlay}>
         <img
           src={track.artworkUrl || '/icons/icon-192.png'}
           alt={track.title}
           className="rv-sq-art"
+          onLoad={fallbackYtPlaceholderOnLoad}
+          onError={fallbackArtworkOnError}
         />
         <div className={`rv-sq-hover-play ${active ? 'visible' : ''}`}>
           {active && isPlaying ? <EqualizerBars light /> : <PlayIcon size={17} />}
@@ -2489,12 +2575,19 @@ function SquareTrackCard({
       </div>
       <style jsx>{`
         .rv-sq-card {
+          box-sizing: border-box;
+          min-width: 0;
+          width: 100%;
           background: #10131b;
           border: 1px solid rgba(255, 255, 255, 0.07);
           border-radius: 14px;
           padding: 7px;
           display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto auto;
+          align-content: start;
           gap: 8px;
+          overflow: hidden;
           transition-property: background-color, border-color;
           transition-duration: 150ms;
         }
@@ -2507,17 +2600,24 @@ function SquareTrackCard({
         }
         .rv-sq-art-box {
           position: relative;
+          display: block;
           width: 100%;
-          aspect-ratio: 1;
+          min-width: 0;
+          aspect-ratio: 1 / 1;
           border-radius: 10px;
           overflow: hidden;
+          background: #161b26;
           cursor: pointer;
           outline: 1px solid rgba(255, 255, 255, 0.08);
           outline-offset: -1px;
         }
         .rv-sq-art {
+          position: absolute;
+          inset: 0;
           width: 100%;
           height: 100%;
+          max-width: 100%;
+          max-height: 100%;
           object-fit: cover;
           display: block;
         }
@@ -2533,6 +2633,7 @@ function SquareTrackCard({
           display: flex;
           align-items: center;
           justify-content: center;
+          pointer-events: none;
           opacity: 0;
           transition-property: opacity, transform, background-color;
           transition-duration: 150ms;
@@ -2545,6 +2646,7 @@ function SquareTrackCard({
           background: #7c5cff;
         }
         .rv-sq-meta-row {
+          min-width: 0;
           display: flex;
           align-items: center;
           gap: 4px;
@@ -2615,6 +2717,8 @@ function TrackListRow({
           width={48}
           height={48}
           className="rv-trow-art"
+          onLoad={fallbackYtPlaceholderOnLoad}
+          onError={fallbackArtworkOnError}
         />
         <div className={`rv-trow-hover-overlay ${active ? 'visible' : ''}`}>
           {active && isPlaying ? <EqualizerBars light /> : <PlayIcon size={17} />}
@@ -2690,6 +2794,7 @@ function TrackListRow({
           display: flex;
           align-items: center;
           gap: 11px;
+          min-width: 0;
           padding: 6px 8px;
           border-radius: 12px;
           border: 1px solid transparent;
@@ -2711,13 +2816,18 @@ function TrackListRow({
           flex-shrink: 0;
           border-radius: 8px;
           overflow: hidden;
+          background: #161b26;
           cursor: pointer;
           outline: 1px solid rgba(255, 255, 255, 0.08);
           outline-offset: -1px;
         }
         .rv-trow-art {
+          position: absolute;
+          inset: 0;
           width: 100%;
           height: 100%;
+          max-width: 100%;
+          max-height: 100%;
           object-fit: cover;
           display: block;
         }
@@ -2775,6 +2885,7 @@ function TrackListRow({
         .rv-trow-btn {
           width: 32px;
           height: 32px;
+          flex-shrink: 0;
           border-radius: 9px;
           border: none;
           background: transparent;

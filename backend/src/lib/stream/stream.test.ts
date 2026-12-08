@@ -135,6 +135,11 @@ describe('synced LRC lyrics parser & network-only PWA config', () => {
     expect(webPlayerSrc).toContain("pointerEvents: 'none'");
     expect(webPlayerSrc).toContain('#090b10');
     expect(webPlayerSrc).toContain('rv-watch-overlay');
+    // Card artwork & strip sizing regression guard (prevents high-res covers breaking cards/strips)
+    expect(webPlayerSrc).toContain('grid-template-columns: minmax(0, 1fr);');
+    expect(webPlayerSrc).toContain('align-items: flex-start;');
+    expect(webPlayerSrc).toMatch(/\.rv-sq-art\s*\{[\s\S]*?position:\s*absolute;\s*inset:\s*0;/);
+    expect(webPlayerSrc).toContain('fallbackYtPlaceholderOnLoad');
   });
 
   it('parses YouTube Music Up Next, RDAMVM automix, continuation, and related tab cleanly', () => {
