@@ -15,6 +15,11 @@ export interface SessionClaims {
 }
 
 let cachedSecretBytes: Uint8Array | null = null;
+let warnedMissingVercelSecret = false;
+
+export function isJwtSecretConfigured(): boolean {
+  return Boolean(process.env.JWT_SECRET?.trim());
+}
 
 function getJwtSecretBytes(): Uint8Array {
   if (cachedSecretBytes) return cachedSecretBytes;
@@ -23,6 +28,11 @@ function getJwtSecretBytes(): Uint8Array {
   if (envSecret) {
     cachedSecretBytes = new TextEncoder().encode(envSecret);
     return cachedSecretBytes;
+  }
+
+  if (process.env.VERCEL && !warnedMissingVercelSecret) {
+    warnedMissingVercelSecret = true;
+    console.warn('[rivibe-auth] JWT_SECRET is not set on Vercel; sessions will reset across lambdas.');
   }
 
   // Generate and persist a random per-install secret when JWT_SECRET is omitted locally

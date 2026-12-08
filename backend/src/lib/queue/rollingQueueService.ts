@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
 import {
   getAppDb,
   listAllPlaylistTrackGroups,
@@ -9,6 +8,7 @@ import {
   saveAutoplaySession,
   upsertIndexedTracks,
   upsertSearchPlaylists,
+  type RiVibeDb,
 } from '@/lib/db';
 import type { IndexedTrack } from '@/lib/search/schema';
 import { SEED_PLAYLISTS, SEED_TRACKS } from '@/lib/search/seedCatalog';
@@ -26,45 +26,68 @@ const MAX_HISTORY_IDS = 45;
 const MIN_UNPLAYED_RECOMMENDATIONS = 10;
 
 export class RollingQueueService {
-  private readonly db: DatabaseSync;
+  private db: RiVibeDb | null;
   /** Hot session cache mirroring Redis LRU semantics in memory alongside SQLite backup */
   private readonly sessionCache = new Map<string, AutoplaySession>();
   private catalog: IndexedTrack[] = [];
   private trackById = new Map<string, IndexedTrack>();
   private playlistGroups: string[][] = [];
   private initialized = false;
+  private initPromise: Promise<void> | null = null;
 
-  constructor(db?: DatabaseSync) {
-    this.db = db ?? getAppDb();
-    this.ensureInitialized();
+  constructor(db?: RiVibeDb) {
+    this.db = db ?? null;
   }
 
-  private ensureInitialized(): void {
+  private async resolveDb(): Promise<RiVibeDb> {
+    if (!this.db) {
+      this.db = await getAppDb();
+    }
+    return this.db;
+  }
+
+  private async ensureInitialized(): Promise<void> {
     if (this.initialized) return;
+    if (!this.initPromise) {
+      this.initPromise = (async () => {
+        const db = await this.resolveDb();
+        let [tracks, playlists] = await Promise.all([
+          listIndexedTracks(db),
+          listSearchPlaylists(db),
+        ]);
+        if (tracks.length === 0) {
+          await upsertIndexedTracks(db, SEED_TRACKS);
+          tracks = SEED_TRACKS;
+        }
+        if (playlists.length === 0) {
+          await upsertSearchPlaylists(db, SEED_PLAYLISTS);
+          playlists = SEED_PLAYLISTS;
+        }
 
-    let tracks = listIndexedTracks(this.db);
-    if (tracks.length === 0) {
-      upsertIndexedTracks(this.db, SEED_TRACKS);
-      tracks = SEED_TRACKS;
+        this.catalog = tracks;
+        this.trackById = new Map(tracks.map((t) => [t.id, t]));
+        this.playlistGroups = await listAllPlaylistTrackGroups(db);
+        this.initialized = true;
+      })().catch((err) => {
+        this.initPromise = null;
+        throw err;
+      });
     }
-    const playlists = listSearchPlaylists(this.db);
-    if (playlists.length === 0) {
-      upsertSearchPlaylists(this.db, SEED_PLAYLISTS);
-    }
+    await this.initPromise;
+  }
 
+  async refreshCatalog(): Promise<void> {
+    const db = await this.resolveDb();
+    const [tracks, playlistGroups] = await Promise.all([
+      listIndexedTracks(db),
+      listAllPlaylistTrackGroups(db),
+    ]);
     this.catalog = tracks;
-    this.trackById = new Map(tracks.map((t) => [t.id, t]));
-    this.playlistGroups = listAllPlaylistTrackGroups(this.db);
-    this.initialized = true;
-  }
-
-  refreshCatalog(): void {
-    this.catalog = listIndexedTracks(this.db);
     this.trackById = new Map(this.catalog.map((t) => [t.id, t]));
-    this.playlistGroups = listAllPlaylistTrackGroups(this.db);
+    this.playlistGroups = playlistGroups;
   }
 
-  private getOrLoadSession(sessionId: string): AutoplaySession | null {
+  private async getOrLoadSession(sessionId: string): Promise<AutoplaySession | null> {
     const cached = this.sessionCache.get(sessionId);
     if (cached) {
       // Touch LRU position
@@ -72,14 +95,15 @@ export class RollingQueueService {
       this.sessionCache.set(sessionId, cached);
       return cached;
     }
-    const loaded = loadAutoplaySession(this.db, sessionId);
+    const db = await this.resolveDb();
+    const loaded = await loadAutoplaySession(db, sessionId);
     if (loaded) {
-      this.cacheSession(loaded);
+      this.cacheSessionMemoryOnly(loaded);
     }
     return loaded;
   }
 
-  private cacheSession(session: AutoplaySession): void {
+  private cacheSessionMemoryOnly(session: AutoplaySession): void {
     this.sessionCache.delete(session.sessionId);
     this.sessionCache.set(session.sessionId, session);
     while (this.sessionCache.size > MAX_CACHE_SESSIONS) {
@@ -87,14 +111,19 @@ export class RollingQueueService {
       if (!oldestKey) break;
       this.sessionCache.delete(oldestKey);
     }
-    saveAutoplaySession(this.db, session);
+  }
+
+  private async cacheSession(session: AutoplaySession): Promise<void> {
+    this.cacheSessionMemoryOnly(session);
+    const db = await this.resolveDb();
+    await saveAutoplaySession(db, session);
   }
 
   /**
    * Required service method pulling up to `limit` tracks closely matched to `seedTrackId`
    * using hybrid metadata + playlist co-occurrence + 16D audio vector similarity.
    */
-  get_similar_tracks(
+  async get_similar_tracks(
     seed_track_id: string,
     limit = 30,
     options?: {
@@ -103,10 +132,10 @@ export class RollingQueueService {
       subgenreWeights?: Record<string, number>;
       tempoBias?: number;
     },
-  ): SimilarTrackScore[] {
-    this.ensureInitialized();
+  ): Promise<SimilarTrackScore[]> {
+    await this.ensureInitialized();
     if (!this.trackById.has(seed_track_id)) {
-      this.refreshCatalog();
+      await this.refreshCatalog();
     }
     const seed = this.trackById.get(seed_track_id) ?? this.catalog[0];
     if (!seed) return [];
@@ -119,15 +148,15 @@ export class RollingQueueService {
     });
   }
 
-  seedSession(input: {
+  async seedSession(input: {
     sessionId?: string;
     seedTrackId: string;
     explicitQueueIds?: string[];
     windowSize?: number;
-  }): RollingQueueWindowResponse {
-    this.ensureInitialized();
+  }): Promise<RollingQueueWindowResponse> {
+    await this.ensureInitialized();
     if (!this.trackById.has(input.seedTrackId)) {
-      this.refreshCatalog();
+      await this.refreshCatalog();
     }
     const seed = this.trackById.get(input.seedTrackId) ?? this.catalog[0];
     const windowSize = Math.max(10, Math.min(40, input.windowSize ?? 25));
@@ -142,7 +171,7 @@ export class RollingQueueService {
     const excludeIds = new Set<string>([seed.id, ...explicitIds]);
 
     const neededAutoplay = Math.max(10, windowSize - explicitIds.length);
-    const recs = this.get_similar_tracks(seed.id, neededAutoplay, { excludeIds });
+    const recs = await this.get_similar_tracks(seed.id, neededAutoplay, { excludeIds });
 
     const session: AutoplaySession = {
       sessionId: input.sessionId?.trim() || `sess-${randomUUID()}`,
@@ -155,13 +184,13 @@ export class RollingQueueService {
       recommendedIds: recs.map((r) => r.track.id),
       updatedAt: Date.now(),
     };
-    this.cacheSession(session);
+    await this.cacheSession(session);
     return this.formatWindowResponse(session, 0, session.recommendedIds.length);
   }
 
-  getSessionWindow(sessionId: string): RollingQueueWindowResponse | null {
-    this.ensureInitialized();
-    const session = this.getOrLoadSession(sessionId);
+  async getSessionWindow(sessionId: string): Promise<RollingQueueWindowResponse | null> {
+    await this.ensureInitialized();
+    const session = await this.getOrLoadSession(sessionId);
     if (!session) return null;
     return this.formatWindowResponse(session, 0, 0);
   }
@@ -170,14 +199,14 @@ export class RollingQueueService {
    * Rolling Window pattern: drops played items into bounded history and tops up
    * 5-10 fresh recommendations whenever upcoming autoplay buffer drops below threshold.
    */
-  advanceQueue(input: {
+  async advanceQueue(input: {
     sessionId: string;
     playedTrackId?: string;
     topUpMin?: number;
     windowSize?: number;
-  }): RollingQueueWindowResponse | null {
-    this.ensureInitialized();
-    const session = this.getOrLoadSession(input.sessionId);
+  }): Promise<RollingQueueWindowResponse | null> {
+    await this.ensureInitialized();
+    const session = await this.getOrLoadSession(input.sessionId);
     if (!session) return null;
 
     const topUpBatch = Math.max(5, Math.min(10, input.topUpMin ?? 8));
@@ -231,7 +260,7 @@ export class RollingQueueService {
         ...session.recommendedIds,
       ]);
 
-      let fresh = this.get_similar_tracks(session.seedTrackId, needCount, {
+      let fresh = await this.get_similar_tracks(session.seedTrackId, needCount, {
         excludeIds,
         seedVectorOverride: session.seedVector,
         subgenreWeights: session.subgenreWeights,
@@ -245,7 +274,7 @@ export class RollingQueueService {
           ...session.explicitQueueIds,
           ...session.recommendedIds,
         ]);
-        const recycled = this.get_similar_tracks(session.seedTrackId, needCount, {
+        const recycled = await this.get_similar_tracks(session.seedTrackId, needCount, {
           excludeIds: nonRecentExcludes,
           seedVectorOverride: session.seedVector,
           subgenreWeights: session.subgenreWeights,
@@ -262,7 +291,7 @@ export class RollingQueueService {
     }
 
     session.updatedAt = Date.now();
-    this.cacheSession(session);
+    await this.cacheSession(session);
     return this.formatWindowResponse(session, droppedCount, appendedCount);
   }
 
@@ -272,19 +301,19 @@ export class RollingQueueService {
    * - Positive Reward (>= 30s or completed): pulls active seed vector closer to played track's coordinates
    * - Neutral partial (< 30s without explicit skip): advances history without positive/negative RL drift
    */
-  applyPlaybackFeedback(input: {
+  async applyPlaybackFeedback(input: {
     sessionId: string;
     trackId: string;
     listenedSec: number;
     completed: boolean;
     explicitlySkipped: boolean;
-  }): FeedbackLoopResponse | null {
-    this.ensureInitialized();
-    const session = this.getOrLoadSession(input.sessionId);
+  }): Promise<FeedbackLoopResponse | null> {
+    await this.ensureInitialized();
+    const session = await this.getOrLoadSession(input.sessionId);
     if (!session) return null;
 
     if (!this.trackById.has(input.trackId)) {
-      this.refreshCatalog();
+      await this.refreshCatalog();
     }
     const feedbackTrack = this.trackById.get(input.trackId);
     if (!feedbackTrack) return null;
@@ -350,7 +379,7 @@ export class RollingQueueService {
         ...session.explicitQueueIds,
       ]);
       const targetLen = Math.max(15, session.recommendedIds.length);
-      let recalculated = this.get_similar_tracks(session.seedTrackId, targetLen, {
+      let recalculated = await this.get_similar_tracks(session.seedTrackId, targetLen, {
         excludeIds,
         seedVectorOverride: session.seedVector,
         subgenreWeights: session.subgenreWeights,
@@ -361,7 +390,7 @@ export class RollingQueueService {
           ...session.historyIds.slice(-3),
           ...session.explicitQueueIds,
         ]);
-        const recycled = this.get_similar_tracks(session.seedTrackId, targetLen, {
+        const recycled = await this.get_similar_tracks(session.seedTrackId, targetLen, {
           excludeIds: nonRecentExcludes,
           seedVectorOverride: session.seedVector,
           subgenreWeights: session.subgenreWeights,
@@ -397,7 +426,7 @@ export class RollingQueueService {
     }
 
     session.updatedAt = Date.now();
-    this.cacheSession(session);
+    await this.cacheSession(session);
     const window = this.formatWindowResponse(session, removedCount, recalculatedCount);
     return {
       ...window,

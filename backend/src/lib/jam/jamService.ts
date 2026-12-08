@@ -1,4 +1,3 @@
-import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import {
   addJamContribution,
@@ -10,6 +9,7 @@ import {
   type JamContribution,
   type JamSessionCreated,
   type JamSessionPublic,
+  type RiVibeDb,
 } from '../db';
 import { JamTrackSchema, TrackSchema } from '../validation';
 
@@ -32,47 +32,54 @@ export const JamContributeSchema = z.object({
 });
 
 export class JamService {
-  constructor(private readonly dbProvider: () => DatabaseSync = getAppDb) {}
+  constructor(
+    private readonly dbProvider: () => Promise<RiVibeDb> | RiVibeDb = getAppDb,
+  ) {}
 
-  createSession(input: z.infer<typeof CreateJamSchema>): JamSessionCreated {
-    return createJamSession(this.dbProvider(), {
+  async createSession(input: z.infer<typeof CreateJamSchema>): Promise<JamSessionCreated> {
+    const db = await this.dbProvider();
+    return createJamSession(db, {
       hostName: input.hostName,
       currentTrack: input.currentTrack,
       queue: input.queue,
     });
   }
 
-  getSession(code: string): JamSessionPublic | null {
-    return getJamSession(this.dbProvider(), code);
+  async getSession(code: string): Promise<JamSessionPublic | null> {
+    const db = await this.dbProvider();
+    return getJamSession(db, code);
   }
 
-  syncHostState(
+  async syncHostState(
     code: string,
     hostSecret: string,
     input: z.infer<typeof JamHostSyncSchema>,
-  ): { ok: true; session: JamSessionPublic } | { ok: false; status: 403 | 404 } {
-    return updateJamHostState(this.dbProvider(), code, hostSecret, {
+  ): Promise<{ ok: true; session: JamSessionPublic } | { ok: false; status: 403 | 404 }> {
+    const db = await this.dbProvider();
+    return updateJamHostState(db, code, hostSecret, {
       currentTrack: input.currentTrack,
       queue: input.queue,
       consumedContributionIds: input.consumedContributionIds,
     });
   }
 
-  contributeTrack(
+  async contributeTrack(
     code: string,
     input: z.infer<typeof JamContributeSchema>,
-  ): { contribution: JamContribution; session: JamSessionPublic } | null {
-    return addJamContribution(this.dbProvider(), code, {
+  ): Promise<{ contribution: JamContribution; session: JamSessionPublic } | null> {
+    const db = await this.dbProvider();
+    return addJamContribution(db, code, {
       guestName: input.guestName,
       track: input.track,
     });
   }
 
-  endSession(
+  async endSession(
     code: string,
     hostSecret: string,
-  ): { ok: true } | { ok: false; status: 403 | 404 } {
-    return deleteJamSession(this.dbProvider(), code, hostSecret);
+  ): Promise<{ ok: true } | { ok: false; status: 403 | 404 }> {
+    const db = await this.dbProvider();
+    return deleteJamSession(db, code, hostSecret);
   }
 }
 

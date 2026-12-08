@@ -36,8 +36,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const db = getAppDb();
-  const row = findUserByEmail(db, parsed.data.email);
+  const db = await getAppDb();
+  const row = await findUserByEmail(db, parsed.data.email);
   if (!row || !(await verifyPassword(parsed.data.password, row.password_hash))) {
     return applyCorsHeaders(
       req,

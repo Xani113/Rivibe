@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { applyCorsHeaders, corsPreflight } from '@/lib/cors';
 import { RegisterSchema } from '@/lib/validation';
 import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
-import { createCloudPlaylist, createUser, findUserByEmail, getAppDb } from '@/lib/db';
+import { createCloudPlaylist, createUser, findUserByEmail, getAppDb, isUniqueConstraintError } from '@/lib/db';
 import { hashPassword, isHttpsRequest, SESSION_COOKIE_NAME, signSessionToken } from '@/lib/auth';
 
 export async function OPTIONS(req: NextRequest) {
@@ -39,8 +39,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const db = getAppDb();
-  const existing = findUserByEmail(db, parsed.data.email);
+  const db = await getAppDb();
+  const existing = await findUserByEmail(db, parsed.data.email);
   if (existing) {
     return applyCorsHeaders(
       req,
@@ -49,13 +49,24 @@ export async function POST(req: NextRequest) {
   }
 
   const passwordHash = await hashPassword(parsed.data.password);
-  const user = createUser(db, {
-    email: parsed.data.email,
-    passwordHash,
-    displayName: parsed.data.displayName,
-  });
+  let user;
+  try {
+    user = await createUser(db, {
+      email: parsed.data.email,
+      passwordHash,
+      displayName: parsed.data.displayName,
+    });
+  } catch (err) {
+    if (isUniqueConstraintError(err)) {
+      return applyCorsHeaders(
+        req,
+        NextResponse.json({ error: { code: 'EMAIL_EXISTS', message: 'Account already exists' } }, { status: 409 }),
+      );
+    }
+    throw err;
+  }
 
-  createCloudPlaylist(db, user.id, {
+  await createCloudPlaylist(db, user.id, {
     name: 'Cloud Favorites',
     description: 'Synced across your devices',
   });

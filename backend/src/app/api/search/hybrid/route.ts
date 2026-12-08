@@ -7,7 +7,7 @@ export async function OPTIONS(req: NextRequest) {
   return corsPreflight(req);
 }
 
-function handleHybrid(req: NextRequest, raw: Record<string, unknown>) {
+async function handleHybrid(req: NextRequest, raw: Record<string, unknown>) {
   const parsed = HybridSearchRequestSchema.safeParse(raw);
   if (!parsed.success) {
     return applyCorsHeaders(
@@ -20,13 +20,13 @@ function handleHybrid(req: NextRequest, raw: Record<string, unknown>) {
   }
 
   const service = getSearchService();
-  const payload = service.hybridSearch(parsed.data);
+  const payload = await service.hybridSearch(parsed.data);
   return applyCorsHeaders(req, NextResponse.json(payload));
 }
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
-  return handleHybrid(req, {
+  return await handleHybrid(req, {
     q: sp.get('q') ?? '',
     vibe: sp.get('vibe') ?? '',
     mode: sp.get('mode') ?? 'hybrid',
@@ -44,5 +44,5 @@ export async function POST(req: NextRequest) {
       NextResponse.json({ error: { code: 'INVALID_JSON', message: 'Malformed request body' } }, { status: 400 }),
     );
   }
-  return handleHybrid(req, body);
+  return await handleHybrid(req, body);
 }

@@ -14,7 +14,7 @@ export async function OPTIONS(req: NextRequest) {
 
 export async function GET(req: NextRequest, context: RouteContext) {
   const { code } = await context.params;
-  const session = getJamService().getSession(code);
+  const session = await getJamService().getSession(code);
   if (!session) {
     return applyCorsHeaders(
       req,
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
     );
   }
 
-  const updated = getJamService().contributeTrack(code, parsed.data);
+  const updated = await getJamService().contributeTrack(code, parsed.data);
   if (!updated) {
     return applyCorsHeaders(
       req,
@@ -88,7 +88,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
     );
   }
 
-  const res = getJamService().syncHostState(code, secret, parsed.data);
+  const res = await getJamService().syncHostState(code, secret, parsed.data);
   if (!res.ok) {
     return applyCorsHeaders(
       req,
@@ -111,7 +111,7 @@ export async function DELETE(req: NextRequest, context: RouteContext) {
     );
   }
 
-  const res = getJamService().endSession(code, secret);
+  const res = await getJamService().endSession(code, secret);
   if (!res.ok) {
     return applyCorsHeaders(
       req,

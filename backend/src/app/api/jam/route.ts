@@ -28,7 +28,7 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const created = getJamService().createSession(parsed.data);
+  const created = await getJamService().createSession(parsed.data);
   return applyCorsHeaders(
     req,
     NextResponse.json(

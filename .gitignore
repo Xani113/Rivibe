@@ -42,3 +42,6 @@ backend/.next/
 backend/data/
 backend/tsconfig.tsbuildinfo
 .env
+.env*.local
+backend/.env*
+!backend/.env.example

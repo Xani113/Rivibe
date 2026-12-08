@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   }
 
   const service = getRollingQueueService();
-  const result = service.applyPlaybackFeedback(parsed.data);
+  const result = await service.applyPlaybackFeedback(parsed.data);
   if (!result) {
     return applyCorsHeaders(
       req,

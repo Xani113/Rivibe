@@ -23,9 +23,11 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const db = getAppDb();
-  const snapshot = loadUserLibrarySnapshot(db, claims.userId);
-  const playlists = listUserPlaylists(db, claims.userId);
+  const db = await getAppDb();
+  const [snapshot, playlists] = await Promise.all([
+    loadUserLibrarySnapshot(db, claims.userId),
+    listUserPlaylists(db, claims.userId),
+  ]);
   return applyCorsHeaders(req, NextResponse.json({ snapshot, playlists }));
 }
 
@@ -56,10 +58,10 @@ export async function PUT(req: NextRequest) {
     );
   }
 
-  const db = getAppDb();
-  saveUserLibrarySnapshot(db, claims.userId, parsed.data);
+  const db = await getAppDb();
+  await saveUserLibrarySnapshot(db, claims.userId, parsed.data);
   if (parsed.data.playlists) {
-    replaceUserCustomPlaylists(
+    await replaceUserCustomPlaylists(
       db,
       claims.userId,
       parsed.data.playlists.map((pl) => ({

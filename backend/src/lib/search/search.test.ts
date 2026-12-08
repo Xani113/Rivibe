@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
-import { createDb, listIndexedTracks, loadInvertedTermsCount } from '@/lib/db';
+import { createDb, listIndexedTracks, loadInvertedTermsCount, type RiVibeDb } from '@/lib/db';
 import { SearchEngineService } from './searchService';
 import { GET as instantRouteGet } from '@/app/api/search/instant/route';
 import { GET as semanticRouteGet, POST as semanticRoutePost } from '@/app/api/search/semantic/route';
@@ -8,29 +8,34 @@ import { POST as hybridRoutePost } from '@/app/api/search/hybrid/route';
 
 describe('Semantic & Textual Music Search Engine', () => {
   let service: SearchEngineService;
-  let db: ReturnType<typeof createDb>;
+  let db: RiVibeDb;
 
-  beforeEach(() => {
-    db = createDb(':memory:');
+  beforeEach(async () => {
+    db = await createDb(':memory:');
     service = new SearchEngineService(db);
+    await service.ensureInitialized();
   });
 
-  it('hydrates SQLite seed catalog, inverted terms, and 16D track embeddings', () => {
-    const tracks = listIndexedTracks(db);
+  afterEach(() => {
+    db.close();
+  });
+
+  it('hydrates SQLite seed catalog, inverted terms, and 16D track embeddings', async () => {
+    const tracks = await listIndexedTracks(db);
     expect(tracks.length).toBeGreaterThanOrEqual(24);
     expect(tracks[0]?.vector).toHaveLength(16);
-    expect(loadInvertedTermsCount(db)).toBeGreaterThan(80);
+    expect(await loadInvertedTermsCount(db)).toBeGreaterThan(80);
   });
 
-  it('simulates full user typo typing journey ("Bli" -> "Blinding Lites" -> "Blinding Lights")', () => {
-    const step1 = service.instantSearch('Bli', 8);
+  it('simulates full user typo typing journey ("Bli" -> "Blinding Lites" -> "Blinding Lights")', async () => {
+    const step1 = await service.instantSearch('Bli', 8);
     expect(step1.suggestions.some((s) => s.text === 'Blinding Lights')).toBe(true);
     expect(step1.categories.songs[0]?.track.title).toBe('Blinding Lights');
 
-    const step2 = service.instantSearch('Blinding Lit', 8);
+    const step2 = await service.instantSearch('Blinding Lit', 8);
     expect(step2.categories.songs[0]?.track.title).toBe('Blinding Lights');
 
-    const step3 = service.instantSearch('Blinding Lites', 8);
+    const step3 = await service.instantSearch('Blinding Lites', 8);
     expect(step3.correctedQuery).toBe('Blinding Lights');
     expect(step3.didYouMean).toBe('Blinding Lights');
     expect(step3.categories.topResult?.kind).toBe('track');
@@ -41,8 +46,8 @@ describe('Semantic & Textual Music Search Engine', () => {
     expect(step3.timingMs).toBeLessThan(50);
   });
 
-  it('serves /api/search/semantic with top 20 closest vibe track IDs in milliseconds', () => {
-    const res = service.semanticSearch('lofi music for late night coding', {
+  it('serves /api/search/semantic with top 20 closest vibe track IDs in milliseconds', async () => {
+    const res = await service.semanticSearch('lofi music for late night coding', {
       topK: 20,
       metric: 'cosine',
     });
@@ -64,7 +69,7 @@ describe('Semantic & Textual Music Search Engine', () => {
     expect(res.results[0]!.cosineSimilarity).toBeGreaterThan(0.8);
 
     // Angular distance mode must order ascending by angularDistance
-    const angularRes = service.semanticSearch('lofi music for late night coding', {
+    const angularRes = await service.semanticSearch('lofi music for late night coding', {
       topK: 20,
       metric: 'angular',
     });
@@ -73,8 +78,8 @@ describe('Semantic & Textual Music Search Engine', () => {
     );
   });
 
-  it('blends BM25 + Annoy vector + collaborative filtering popularity in hybrid ranking', () => {
-    const workout = service.hybridSearch({
+  it('blends BM25 + Annoy vector + collaborative filtering popularity in hybrid ranking', async () => {
+    const workout = await service.hybridSearch({
       q: '',
       vibe: 'high energy gym workout rap anthem',
       mode: 'vibe',
@@ -87,7 +92,7 @@ describe('Semantic & Textual Music Search Engine', () => {
     ).toBe(true);
     expect(workout.categories.songs[0]!.scores.collaborativeScore).toBeGreaterThan(0.6);
 
-    const dual = service.hybridSearch({
+    const dual = await service.hybridSearch({
       q: 'The Weeeknd',
       vibe: 'neon midnight drive',
       mode: 'hybrid',

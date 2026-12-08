@@ -1,6 +1,6 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
-import { createDb, createUser, createCloudPlaylist } from '@/lib/db';
+import { createDb, createUser, createCloudPlaylist, type RiVibeDb } from '@/lib/db';
 import { RollingQueueService } from './rollingQueueService';
 import { SEED_TRACKS } from '@/lib/search/seedCatalog';
 import { GET as queueSeedGet, POST as queueSeedPost } from '@/app/api/queue/seed/route';
@@ -8,23 +8,27 @@ import { POST as queueAdvancePost } from '@/app/api/queue/advance/route';
 import { POST as queueFeedbackPost } from '@/app/api/queue/feedback/route';
 
 describe('Autoplay Similarity & Endless Rolling Queue Engine', () => {
-  let db: ReturnType<typeof createDb>;
+  let db: RiVibeDb;
   let service: RollingQueueService;
 
-  beforeEach(() => {
-    db = createDb(':memory:');
+  beforeEach(async () => {
+    db = await createDb(':memory:');
     service = new RollingQueueService(db);
   });
 
-  it('get_similar_tracks blends metadata, playlist co-occurrence, and audio vector coordinates', () => {
+  afterEach(() => {
+    db.close();
+  });
+
+  it('get_similar_tracks blends metadata, playlist co-occurrence, and audio vector coordinates', async () => {
     // Also create a user playlist containing Blinding Lights to verify user-playlist weighting
-    const user = createUser(db, {
+    const user = await createUser(db, {
       email: 'autoplay@rivibe.app',
       passwordHash: 'hash',
       displayName: 'AutoplayUser',
     });
     const blinding = SEED_TRACKS.find((t) => t.id === 'trk-blinding-lights')!;
-    createCloudPlaylist(db, user.id, {
+    await createCloudPlaylist(db, user.id, {
       name: 'User Neon Mix',
       initialTrack: {
         ...blinding,
@@ -32,9 +36,9 @@ describe('Autoplay Similarity & Endless Rolling Queue Engine', () => {
         source: 'youtube',
       },
     });
-    service.refreshCatalog();
+    await service.refreshCatalog();
 
-    const similar = service.get_similar_tracks('trk-blinding-lights', 30);
+    const similar = await service.get_similar_tracks('trk-blinding-lights', 30);
     expect(similar.length).toBeGreaterThanOrEqual(20);
     expect(similar[0]!.track.id).not.toBe('trk-blinding-lights');
     expect(similar[0]!.metadataScore).toBeGreaterThan(0);
@@ -44,8 +48,8 @@ describe('Autoplay Similarity & Endless Rolling Queue Engine', () => {
     expect(topFiveIds.some((id) => ['trk-starboy', 'trk-save-your-tears', 'trk-nightcall'].includes(id))).toBe(true);
   });
 
-  it('maintains an endless rolling window by dropping played tracks and appending 5-10 fresh items', () => {
-    const seeded = service.seedSession({
+  it('maintains an endless rolling window by dropping played tracks and appending 5-10 fresh items', async () => {
+    const seeded = await service.seedSession({
       sessionId: 'sess-rolling-1',
       seedTrackId: 'trk-blinding-lights',
       explicitQueueIds: ['trk-starboy'],
@@ -59,7 +63,7 @@ describe('Autoplay Similarity & Endless Rolling Queue Engine', () => {
     for (let i = 0; i < 8; i++) {
       const nextTrack = latest.explicitQueue[0] ?? latest.autoplayQueue[0];
       expect(nextTrack).toBeDefined();
-      const advanced = service.advanceQueue({
+      const advanced = await service.advanceQueue({
         sessionId: 'sess-rolling-1',
         playedTrackId: nextTrack!.id,
         topUpMin: 8,
@@ -75,8 +79,8 @@ describe('Autoplay Similarity & Endless Rolling Queue Engine', () => {
     expect(latest.historyCount).toBeGreaterThanOrEqual(9);
   });
 
-  it('30-Second Rule RL simulation: skipping at <30s alters upcoming queue items, >=30s anchors vector', () => {
-    const initial = service.seedSession({
+  it('30-Second Rule RL simulation: skipping at <30s alters upcoming queue items, >=30s anchors vector', async () => {
+    const initial = await service.seedSession({
       sessionId: 'sess-rl-1',
       seedTrackId: 'trk-midnight-coding-lofi',
       windowSize: 15,
@@ -84,7 +88,7 @@ describe('Autoplay Similarity & Endless Rolling Queue Engine', () => {
     const beforeSkipIds = initial.autoplayQueue.map((t) => t.id);
 
     // Simulate skipping a high-energy rap workout track after 8 seconds (< 30s)
-    const afterSkip = service.applyPlaybackFeedback({
+    const afterSkip = await service.applyPlaybackFeedback({
       sessionId: 'sess-rl-1',
       trackId: 'trk-lose-yourself',
       listenedSec: 8,
@@ -104,7 +108,7 @@ describe('Autoplay Similarity & Endless Rolling Queue Engine', () => {
     expect(rapIdx === -1 || rapIdx > 8).toBe(true);
 
     // Positive 30s+ play feedback shifts seed vector toward lo-fi coding track
-    const afterComplete = service.applyPlaybackFeedback({
+    const afterComplete = await service.applyPlaybackFeedback({
       sessionId: 'sess-rl-1',
       trackId: 'trk-warm-tape-study',
       listenedSec: 94,
@@ -117,7 +121,7 @@ describe('Autoplay Similarity & Endless Rolling Queue Engine', () => {
     expect(beforeSkipIds).not.toEqual(afterSkip!.autoplayQueue.map((t) => t.id));
 
     // Partial <30s transition without explicit skip stays neutral without positive reward drift
-    const afterPartial = service.applyPlaybackFeedback({
+    const afterPartial = await service.applyPlaybackFeedback({
       sessionId: 'sess-rl-1',
       trackId: 'trk-starboy',
       listenedSec: 12,

@@ -12,7 +12,7 @@ export async function GET(req: NextRequest) {
   if (!claims) {
     return applyCorsHeaders(req, NextResponse.json({ user: null }, { status: 200 }));
   }
-  const db = getAppDb();
-  const user = findUserById(db, claims.userId);
+  const db = await getAppDb();
+  const user = await findUserById(db, claims.userId);
   return applyCorsHeaders(req, NextResponse.json({ user }));
 }

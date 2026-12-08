@@ -12,7 +12,16 @@ function getAllowedOrigins(): Set<string> {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  return new Set([...DEFAULT_ALLOWED, ...envList]);
+
+  const vercelOrigins = [
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL.trim()}` : '',
+    process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL.trim()}` : '',
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.trim()}`
+      : '',
+  ].filter(Boolean);
+
+  return new Set([...DEFAULT_ALLOWED, ...vercelOrigins, ...envList]);
 }
 
 export function applyCorsHeaders(req: NextRequest, res: NextResponse): NextResponse {

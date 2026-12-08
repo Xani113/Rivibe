@@ -1,5 +1,4 @@
 import { performance } from 'node:perf_hooks';
-import type { DatabaseSync } from 'node:sqlite';
 import {
   getAppDb,
   listIndexedTracks,
@@ -8,6 +7,7 @@ import {
   saveInvertedTerms,
   upsertIndexedTracks,
   upsertSearchPlaylists,
+  type RiVibeDb,
 } from '@/lib/db';
 import { rankHybridCatalog } from './hybridRanker';
 import type {
@@ -23,42 +23,59 @@ import { AnnoyVectorIndex } from './vectorIndex';
 import { attributesToVector, deriveAudioAttributes, encodeTextToVibeVector } from './vectorMath';
 
 export class SearchEngineService {
-  private readonly db: DatabaseSync;
+  private db: RiVibeDb | null;
   private readonly textIndex = new InvertedTextIndex();
   private readonly vectorIndex = new AnnoyVectorIndex({ nTrees: 12, maxLeafSize: 4 });
   private tracks: IndexedTrack[] = [];
   private playlists: IndexedPlaylist[] = [];
   private trackById = new Map<string, IndexedTrack>();
   private initialized = false;
+  private initPromise: Promise<void> | null = null;
 
-  constructor(db?: DatabaseSync) {
-    this.db = db ?? getAppDb();
-    this.ensureInitialized();
+  constructor(db?: RiVibeDb) {
+    this.db = db ?? null;
   }
 
-  ensureInitialized(): void {
+  private async resolveDb(): Promise<RiVibeDb> {
+    if (!this.db) {
+      this.db = await getAppDb();
+    }
+    return this.db;
+  }
+
+  async ensureInitialized(): Promise<void> {
     if (this.initialized) return;
+    if (!this.initPromise) {
+      this.initPromise = (async () => {
+        const db = await this.resolveDb();
+        let [dbTracks, dbPlaylists, invertedCount] = await Promise.all([
+          listIndexedTracks(db),
+          listSearchPlaylists(db),
+          loadInvertedTermsCount(db),
+        ]);
 
-    let dbTracks = listIndexedTracks(this.db);
-    if (dbTracks.length === 0) {
-      upsertIndexedTracks(this.db, SEED_TRACKS);
-      dbTracks = SEED_TRACKS;
+        if (dbTracks.length === 0) {
+          await upsertIndexedTracks(db, SEED_TRACKS);
+          dbTracks = SEED_TRACKS;
+        }
+        if (dbPlaylists.length === 0) {
+          await upsertSearchPlaylists(db, SEED_PLAYLISTS);
+          dbPlaylists = SEED_PLAYLISTS;
+        }
+
+        this.tracks = dbTracks;
+        this.playlists = dbPlaylists;
+        await this.rebuildIndexes(invertedCount === 0);
+        this.initialized = true;
+      })().catch((err) => {
+        this.initPromise = null;
+        throw err;
+      });
     }
-
-    let dbPlaylists = listSearchPlaylists(this.db);
-    if (dbPlaylists.length === 0) {
-      upsertSearchPlaylists(this.db, SEED_PLAYLISTS);
-      dbPlaylists = SEED_PLAYLISTS;
-    }
-
-    this.tracks = dbTracks;
-    this.playlists = dbPlaylists;
-    const shouldPersistTerms = loadInvertedTermsCount(this.db) === 0;
-    this.rebuildIndexes(shouldPersistTerms);
-    this.initialized = true;
+    await this.initPromise;
   }
 
-  private rebuildIndexes(persistTerms = true): void {
+  private async rebuildIndexes(persistTerms = true): Promise<void> {
     this.trackById = new Map(this.tracks.map((t) => [t.id, t]));
     this.textIndex.rebuild(this.tracks, this.playlists);
     this.vectorIndex.buildIndex(
@@ -68,13 +85,14 @@ export class SearchEngineService {
       })),
     );
     if (persistTerms) {
-      saveInvertedTerms(this.db, this.textIndex.exportInvertedEntries());
+      const db = await this.resolveDb();
+      await saveInvertedTerms(db, this.textIndex.exportInvertedEntries());
     }
   }
 
   /** Neural Instant Search: character prefix trie + fuzzy BM25 + categorized dropdown. */
-  instantSearch(query: string, limit = 10): InstantSearchResponse {
-    this.ensureInitialized();
+  async instantSearch(query: string, limit = 10): Promise<InstantSearchResponse> {
+    await this.ensureInitialized();
     const t0 = performance.now();
     const clean = query.trim();
     if (!clean) {
@@ -117,11 +135,11 @@ export class SearchEngineService {
    * Encodes natural language prompt (e.g. "lofi music for late night coding")
    * and returns top K closest track IDs using cosine / angular distance.
    */
-  semanticSearch(
+  async semanticSearch(
     query: string,
     options?: { topK?: number; metric?: 'cosine' | 'angular'; blendPopularity?: boolean },
-  ): SemanticSearchResponse {
-    this.ensureInitialized();
+  ): Promise<SemanticSearchResponse> {
+    await this.ensureInitialized();
     const t0 = performance.now();
     const topK = Math.max(1, Math.min(50, options?.topK ?? 20));
     const metric = options?.metric ?? 'cosine';
@@ -174,15 +192,15 @@ export class SearchEngineService {
   }
 
   /** Full Hybrid Ranking combining BM25, Annoy cosine vector similarity, and CF popularity. */
-  hybridSearch(input: {
+  async hybridSearch(input: {
     q?: string;
     vibe?: string;
     mode?: 'hybrid' | 'text' | 'vibe';
     limit?: number;
     tasteGenres?: Record<string, number>;
     tasteArtists?: Record<string, number>;
-  }): HybridSearchResponse {
-    this.ensureInitialized();
+  }): Promise<HybridSearchResponse> {
+    await this.ensureInitialized();
     const t0 = performance.now();
     const q = (input.q ?? '').trim();
     const vibe = (input.vibe ?? '').trim();
@@ -216,8 +234,8 @@ export class SearchEngineService {
     };
   }
 
-  /** Dynamically indexes a new or updated track into SQLite, inverted index, and Annoy vector forest. */
-  indexTrack(input: {
+  /** Dynamically indexes a new or updated track into DB, inverted index, and Annoy vector forest. */
+  async indexTrack(input: {
     id: string;
     title: string;
     artist: string;
@@ -234,8 +252,8 @@ export class SearchEngineService {
     popularity?: number;
     playCount?: number;
     audioAttributes?: Partial<IndexedTrack['audioAttributes']>;
-  }): IndexedTrack {
-    this.ensureInitialized();
+  }): Promise<IndexedTrack> {
+    await this.ensureInitialized();
     const meta = [
       input.title,
       input.artist,
@@ -266,9 +284,10 @@ export class SearchEngineService {
       vector: attributesToVector(audioAttributes),
     };
 
-    upsertIndexedTracks(this.db, [track]);
+    const db = await this.resolveDb();
+    await upsertIndexedTracks(db, [track]);
     this.tracks = [track, ...this.tracks.filter((t) => t.id !== track.id)];
-    this.rebuildIndexes(true);
+    await this.rebuildIndexes(true);
     return track;
   }
 }

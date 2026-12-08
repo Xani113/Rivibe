@@ -25,6 +25,6 @@ export async function GET(req: NextRequest) {
   }
 
   const service = getSearchService();
-  const payload = service.instantSearch(parsed.data.q, parsed.data.limit);
+  const payload = await service.instantSearch(parsed.data.q, parsed.data.limit);
   return applyCorsHeaders(req, NextResponse.json(payload));
 }

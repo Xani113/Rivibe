@@ -257,7 +257,7 @@ export async function searchOnlineCatalog(query: string, limit = 24): Promise<Cl
   if (!clean) return fetchHomeBrowseCatalog();
 
   const service = getSearchService();
-  const localHybrid = service.hybridSearch({ q: clean, mode: 'hybrid', limit: 8 });
+  const localHybrid = await service.hybridSearch({ q: clean, mode: 'hybrid', limit: 8 });
   const localTracks: CloudTrack[] = localHybrid.categories.songs
     .filter((hit) => hit.scores.bm25Score > 0 || hit.scores.vectorSimilarity >= 0.72)
     .map((hit) => ({
@@ -288,9 +288,12 @@ export async function searchOnlineCatalog(query: string, limit = 24): Promise<Cl
 
 export async function fetchHomeBrowseCatalog(): Promise<CloudTrack[]> {
   const service = getSearchService();
-  const seeded: CloudTrack[] = service
-    .hybridSearch({ vibe: 'chill driving late night pop', mode: 'vibe', limit: 16 })
-    .categories.songs.map((hit) => ({
+  const seededHybrid = await service.hybridSearch({
+    vibe: 'chill driving late night pop',
+    mode: 'vibe',
+    limit: 16,
+  });
+  const seeded: CloudTrack[] = seededHybrid.categories.songs.map((hit) => ({
       id: hit.track.id,
       title: hit.track.title,
       artist: hit.track.artist,

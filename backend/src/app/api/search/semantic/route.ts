@@ -7,7 +7,7 @@ export async function OPTIONS(req: NextRequest) {
   return corsPreflight(req);
 }
 
-function handleSemantic(
+async function handleSemantic(
   req: NextRequest,
   raw: { query?: unknown; topK?: unknown; metric?: unknown; blendPopularity?: unknown },
 ) {
@@ -23,7 +23,7 @@ function handleSemantic(
   }
 
   const service = getSearchService();
-  const payload = service.semanticSearch(parsed.data.query, {
+  const payload = await service.semanticSearch(parsed.data.query, {
     topK: parsed.data.topK,
     metric: parsed.data.metric,
     blendPopularity: parsed.data.blendPopularity,
@@ -33,7 +33,7 @@ function handleSemantic(
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
-  return handleSemantic(req, {
+  return await handleSemantic(req, {
     query: sp.get('q') ?? sp.get('query') ?? '',
     topK: sp.get('topK') ?? '20',
     metric: sp.get('metric') ?? 'cosine',
@@ -51,5 +51,5 @@ export async function POST(req: NextRequest) {
       NextResponse.json({ error: { code: 'INVALID_JSON', message: 'Malformed request body' } }, { status: 400 }),
     );
   }
-  return handleSemantic(req, body);
+  return await handleSemantic(req, body);
 }

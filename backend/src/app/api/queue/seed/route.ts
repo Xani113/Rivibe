@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   const sessionId = sp.get('sessionId')?.trim();
 
   if (sessionId) {
-    const window = service.getSessionWindow(sessionId);
+    const window = await service.getSessionWindow(sessionId);
     if (!window) {
       return applyCorsHeaders(
         req,
@@ -43,7 +43,7 @@ export async function GET(req: NextRequest) {
     );
   }
   const { seedTrackId, limit } = parsedQuery.data;
-  const similar = service.get_similar_tracks(seedTrackId, limit);
+  const similar = await service.get_similar_tracks(seedTrackId, limit);
   return applyCorsHeaders(req, NextResponse.json({ seedTrackId, count: similar.length, tracks: similar }));
 }
 
@@ -67,6 +67,6 @@ export async function POST(req: NextRequest) {
   }
 
   const service = getRollingQueueService();
-  const res = service.seedSession(parsed.data);
+  const res = await service.seedSession(parsed.data);
   return applyCorsHeaders(req, NextResponse.json(res, { status: 201 }));
 }

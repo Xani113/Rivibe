@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
   }
 
   const service = getSearchService();
-  const track = service.indexTrack(parsed.data);
+  const track = await service.indexTrack(parsed.data);
   return applyCorsHeaders(
     req,
     NextResponse.json({ ok: true, trackId: track.id, vectorDim: track.vector.length }, { status: 201 }),

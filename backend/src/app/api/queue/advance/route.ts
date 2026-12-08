@@ -27,7 +27,7 @@ export async function POST(req: NextRequest) {
   }
 
   const service = getRollingQueueService();
-  const updated = service.advanceQueue(parsed.data);
+  const updated = await service.advanceQueue(parsed.data);
   if (!updated) {
     return applyCorsHeaders(
       req,
