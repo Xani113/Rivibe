@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { NextRequest } from 'next/server';
 import { isAllowedProxyAudioUrl, resolvePlayableStream } from '@/lib/stream/streamResolver';
+import { parseYoutubeMusicNextPayload } from '@/lib/stream/onlineCatalog';
 import { GET as proxyGet } from '@/app/api/stream/proxy/route';
 import { POST as resolvePost } from '@/app/api/stream/resolve/route';
 import { parseLrcLines } from '@/app/api/lyrics/route';
@@ -133,6 +134,82 @@ describe('synced LRC lyrics parser & network-only PWA config', () => {
     const webPlayerSrc = fs.readFileSync(webPlayerPath, 'utf8');
     expect(webPlayerSrc).toContain("pointerEvents: 'none'");
     expect(webPlayerSrc).toContain('#090b10');
-    expect(webPlayerSrc).toContain('rv-right-dock');
+    expect(webPlayerSrc).toContain('rv-watch-overlay');
+  });
+
+  it('parses YouTube Music Up Next, RDAMVM automix, continuation, and related tab cleanly', () => {
+    const mockNextResponse = {
+      contents: {
+        singleColumnMusicWatchNextResultsRenderer: {
+          tabbedRenderer: {
+            watchNextTabbedResultsRenderer: {
+              tabs: [
+                {
+                  tabRenderer: {
+                    content: {
+                      musicQueueRenderer: {
+                        content: {
+                          playlistPanelRenderer: {
+                            contents: [
+                              {
+                                playlistPanelVideoRenderer: {
+                                  videoId: 'cQq6iLF66Gc',
+                                  title: { runs: [{ text: 'Alfaaz' }] },
+                                  longBylineText: {
+                                    runs: [
+                                      { text: 'Hamza Malik' },
+                                      { text: ' • ' },
+                                      { text: '3:05' },
+                                    ],
+                                  },
+                                  lengthText: { runs: [{ text: '3:05' }] },
+                                  thumbnail: {
+                                    thumbnails: [{ url: 'https://i.ytimg.com/vi/cQq6iLF66Gc/hqdefault.jpg' }],
+                                  },
+                                },
+                              },
+                              {
+                                automixPreviewVideoRenderer: {
+                                  content: {
+                                    automixPlaylistVideoRenderer: {
+                                      navigationEndpoint: {
+                                        watchPlaylistEndpoint: {
+                                          playlistId: 'RDAMVMcQq6iLF66Gc',
+                                          params: 'wAEB',
+                                        },
+                                      },
+                                    },
+                                  },
+                                },
+                              },
+                            ],
+                            continuations: [{ nextRadioContinuationData: { continuation: 'CONT_TOKEN_123' } }],
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+                { tabRenderer: { title: 'Lyrics' } },
+                { tabRenderer: { endpoint: { browseEndpoint: { browseId: 'MPTRt_RELATED_99' } } } },
+              ],
+            },
+          },
+        },
+      },
+    };
+
+    const parsed = parseYoutubeMusicNextPayload(mockNextResponse, { videoId: 'cQq6iLF66Gc' });
+    expect(parsed.tracks).toHaveLength(1);
+    expect(parsed.tracks[0]?.youtubeVideoId).toBe('cQq6iLF66Gc');
+    expect(parsed.tracks[0]?.artist).toBe('Hamza Malik');
+    expect(parsed.tracks[0]?.durationSec).toBe(185);
+    expect(parsed.automixEndpoint).toEqual({
+      videoId: 'cQq6iLF66Gc',
+      playlistId: 'RDAMVMcQq6iLF66Gc',
+      params: 'wAEB',
+    });
+    expect(parsed.continuation).toBe('CONT_TOKEN_123');
+    expect(parsed.relatedBrowseId).toBe('MPTRt_RELATED_99');
   });
 });

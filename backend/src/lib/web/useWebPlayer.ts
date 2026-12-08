@@ -68,17 +68,39 @@ export function useWebPlayer() {
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
   const ytPlayerRef = useRef<YtPlayerInstance | null>(null);
   const playSeqRef = useRef(0);
+  const radioGenRef = useRef(0);
   const queueSessionIdRef = useRef<string | null>(null);
+  const radioContinuationRef = useRef<string | null>(null);
+  const radioEndpointRef = useRef<{ videoId?: string; playlistId?: string; params?: string } | null>(null);
+  const radioExtendInFlightRef = useRef(false);
+  const queueRef = useRef<CloudTrack[]>([]);
+  const queueIndexRef = useRef(0);
   const trackStartedMsRef = useRef(0);
   const maxPositionRef = useRef(0);
   const nextTrackRef = useRef<(userSkipped?: boolean) => Promise<void>>(async () => {});
 
   const [homeTracks, setHomeTracks] = useState<CloudTrack[]>([]);
   const [recentTracks, setRecentTracks] = useState<CloudTrack[]>([]);
+  const [relatedTracks, setRelatedTracks] = useState<CloudTrack[]>([]);
+  const [autoplayTrackIds, setAutoplayTrackIds] = useState<Set<string>>(() => new Set());
+  const [queueContextLabel, setQueueContextLabel] = useState<string>('Up Next');
   const [activeMood, setActiveMood] = useState<string>('All');
   const [loadingHome, setLoadingHome] = useState(true);
-  const [queue, setQueue] = useState<CloudTrack[]>([]);
-  const [queueIndex, setQueueIndex] = useState(0);
+  const [queue, setQueueState] = useState<CloudTrack[]>([]);
+  const [queueIndex, setQueueIndexState] = useState(0);
+
+  const setQueue = useCallback((updater: CloudTrack[] | ((prev: CloudTrack[]) => CloudTrack[])) => {
+    setQueueState((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      queueRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const setQueueIndex = useCallback((nextIdx: number) => {
+    queueIndexRef.current = nextIdx;
+    setQueueIndexState(nextIdx);
+  }, []);
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLoadingStream, setIsLoadingStream] = useState(false);
   const [playbackMode, setPlaybackMode] = useState<'audio' | 'youtube_embed'>('audio');
@@ -248,8 +270,137 @@ export function useWebPlayer() {
     [autoplay],
   );
 
-  const seedRollingQueue = useCallback(
-    async (seedTrack: CloudTrack, currentExplicitIds: string[]) => {
+  const fetchYoutubeMusicRadioTracks = useCallback(
+    async (
+      seedTrack: CloudTrack,
+      opts: {
+        gen: number;
+        replaceTail?: boolean;
+        useContinuation?: boolean;
+        includeRelated?: boolean;
+      },
+    ): Promise<CloudTrack[]> => {
+      try {
+        const excludeVideoIds = queueRef.current
+          .map((t) => t.youtubeVideoId)
+          .filter((v): v is string => Boolean(v))
+          .slice(-40);
+
+        const endpoint = opts.useContinuation ? radioEndpointRef.current : null;
+        const continuation = opts.useContinuation ? radioContinuationRef.current : null;
+
+        const res = await fetch('/api/queue/radio', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            videoId: endpoint?.videoId ?? seedTrack.youtubeVideoId ?? null,
+            playlistId: endpoint?.playlistId ?? null,
+            params: endpoint?.params ?? null,
+            continuation,
+            title: seedTrack.title,
+            artist: seedTrack.artist,
+            excludeVideoIds,
+            includeRelated: opts.includeRelated ?? true,
+            limit: 30,
+          }),
+        });
+        if (!res.ok) return [];
+        const data = (await res.json()) as {
+          tracks?: CloudTrack[];
+          relatedTracks?: CloudTrack[];
+          continuation?: string | null;
+          endpoint?: { videoId?: string; playlistId?: string; params?: string };
+        };
+        if (opts.gen !== radioGenRef.current) return [];
+
+        if (data.endpoint) {
+          radioEndpointRef.current = data.endpoint;
+        }
+        radioContinuationRef.current = data.continuation ?? null;
+
+        if (opts.includeRelated && Array.isArray(data.relatedTracks) && data.relatedTracks.length > 0) {
+          setRelatedTracks(data.relatedTracks);
+        }
+
+        const incoming = data.tracks ?? [];
+        if (incoming.length === 0) return [];
+
+        let updatedSnapshot: CloudTrack[] = queueRef.current;
+        setQueue((prev) => {
+          const anchorIdx = Math.max(0, Math.min(queueIndexRef.current, prev.length - 1));
+          const keepHead = opts.replaceTail && prev.length > 0 ? prev.slice(0, anchorIdx + 1) : prev;
+          const seenIds = new Set(keepHead.map((t) => t.id));
+          const seenVids = new Set(
+            keepHead.map((t) => t.youtubeVideoId).filter((v): v is string => Boolean(v)),
+          );
+          const additions = incoming.filter((t) => {
+            if (seenIds.has(t.id)) return false;
+            if (t.youtubeVideoId && seenVids.has(t.youtubeVideoId)) return false;
+            seenIds.add(t.id);
+            if (t.youtubeVideoId) seenVids.add(t.youtubeVideoId);
+            return true;
+          });
+          setAutoplayTrackIds((prevIds) => {
+            const nextIds = opts.replaceTail ? new Set<string>() : new Set(prevIds);
+            for (const a of additions) nextIds.add(a.id);
+            return nextIds;
+          });
+          updatedSnapshot = [...keepHead, ...additions];
+          return updatedSnapshot;
+        });
+        return updatedSnapshot;
+      } catch {
+        return [];
+      }
+    },
+    [setQueue],
+  );
+
+  const extendTailRadio = useCallback(
+    async (seedTrack: CloudTrack): Promise<CloudTrack[]> => {
+      if (!autoplay || radioExtendInFlightRef.current) return queueRef.current;
+      radioExtendInFlightRef.current = true;
+      const gen = radioGenRef.current;
+      try {
+        return await fetchYoutubeMusicRadioTracks(seedTrack, {
+          gen,
+          replaceTail: false,
+          useContinuation: Boolean(radioContinuationRef.current),
+          includeRelated: false,
+        });
+      } finally {
+        radioExtendInFlightRef.current = false;
+      }
+    },
+    [autoplay, fetchYoutubeMusicRadioTracks],
+  );
+
+  const loadRelatedForTrack = useCallback(async (track: CloudTrack, gen: number) => {
+    try {
+      const res = await fetch('/api/queue/radio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          videoId: track.youtubeVideoId ?? null,
+          title: track.title,
+          artist: track.artist,
+          includeRelated: true,
+          limit: 16,
+        }),
+      });
+      if (!res.ok || gen !== radioGenRef.current) return;
+      const data = (await res.json()) as { relatedTracks?: CloudTrack[]; tracks?: CloudTrack[] };
+      const rel = (data.relatedTracks && data.relatedTracks.length > 0)
+        ? data.relatedTracks
+        : (data.tracks ?? []).filter((t) => t.id !== track.id);
+      setRelatedTracks(rel.slice(0, 20));
+    } catch {
+      // ignore transient offline error
+    }
+  }, []);
+
+  const syncRlSession = useCallback(
+    async (seedTrack: CloudTrack) => {
       if (!autoplay) return;
       try {
         const res = await fetch('/api/queue/seed', {
@@ -258,22 +409,13 @@ export function useWebPlayer() {
           body: JSON.stringify({
             sessionId: queueSessionIdRef.current ?? undefined,
             seedTrackId: seedTrack.id,
-            explicitQueueIds: currentExplicitIds.filter((id) => id !== seedTrack.id).slice(0, 20),
-            windowSize: 22,
+            explicitQueueIds: [],
+            windowSize: 20,
           }),
         });
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          sessionId: string;
-          autoplayQueue?: CloudTrack[];
-        };
-        queueSessionIdRef.current = data.sessionId;
-        if (data.autoplayQueue && data.autoplayQueue.length > 0) {
-          setQueue((prev) => {
-            const existingIds = new Set(prev.map((t) => t.id));
-            const additions = data.autoplayQueue!.filter((t) => !existingIds.has(t.id));
-            return [...prev, ...additions];
-          });
+        if (res.ok) {
+          const data = (await res.json()) as { sessionId: string };
+          queueSessionIdRef.current = data.sessionId;
         }
       } catch {}
     },
@@ -350,8 +492,8 @@ export function useWebPlayer() {
   );
 
   const playAtQueueIndex = useCallback(
-    async (nextIdx: number, customQueue?: CloudTrack[]) => {
-      const activeQueue = customQueue ?? queue;
+    async (nextIdx: number, customQueue?: CloudTrack[], opts?: { skipRelatedFetch?: boolean }) => {
+      const activeQueue = customQueue ?? queueRef.current;
       const target = activeQueue[nextIdx];
       if (!target) return;
 
@@ -366,6 +508,14 @@ export function useWebPlayer() {
       setNotice(null);
       setRecentTracks((prev) => [target, ...prev.filter((t) => t.id !== target.id)].slice(0, 12));
       void loadLyrics(target);
+      if (!opts?.skipRelatedFetch) {
+        void loadRelatedForTrack(target, radioGenRef.current);
+      }
+
+      const remaining = activeQueue.length - 1 - nextIdx;
+      if (autoplay && repeatMode === 'off' && activeQueue.length > 1 && remaining <= 5) {
+        void extendTailRadio(activeQueue[activeQueue.length - 1] ?? target);
+      }
 
       const audio = audioRef.current;
       if (audio) {
@@ -415,39 +565,87 @@ export function useWebPlayer() {
         }
       }
     },
-    [destroyYtFallback, loadLyrics, playbackRate, queue, startYoutubeFallback, volume],
+    [
+      autoplay,
+      destroyYtFallback,
+      extendTailRadio,
+      loadLyrics,
+      loadRelatedForTrack,
+      playbackRate,
+      repeatMode,
+      setQueueIndex,
+      startYoutubeFallback,
+      volume,
+    ],
   );
 
   const playTrack = useCallback(
-    async (track: CloudTrack, contextTracks?: CloudTrack[]) => {
+    async (
+      track: CloudTrack,
+      contextTracks?: CloudTrack[],
+      options?: { appendSimilar?: boolean; sourceLabel?: string },
+    ) => {
       if (currentTrack && currentTrack.id !== track.id) {
         void submitRlFeedback(currentTrack, { completed: false, explicitlySkipped: true });
       }
-      const nextQ =
-        contextTracks && contextTracks.length > 0
-          ? contextTracks
-          : [track];
+      const appendSimilar =
+        options?.appendSimilar ?? (!contextTracks || contextTracks.length <= 1);
+      const gen = ++radioGenRef.current;
+      radioContinuationRef.current = null;
+      radioEndpointRef.current = track.youtubeVideoId ? { videoId: track.youtubeVideoId } : null;
+
+      if (appendSimilar) {
+        setAutoplayTrackIds(new Set());
+        setQueueContextLabel(options?.sourceLabel ?? `Radio · ${track.title}`);
+        const single = [track];
+        setQueue(single);
+        await playAtQueueIndex(0, single, { skipRelatedFetch: autoplay });
+        if (autoplay) {
+          void syncRlSession(track);
+          void fetchYoutubeMusicRadioTracks(track, {
+            gen,
+            replaceTail: true,
+            useContinuation: false,
+            includeRelated: true,
+          });
+        }
+        return;
+      }
+
+      const nextQ = contextTracks && contextTracks.length > 0 ? contextTracks : [track];
       const idx = Math.max(
         0,
         nextQ.findIndex((t) => t.id === track.id),
       );
+      setAutoplayTrackIds(new Set());
+      setQueueContextLabel(options?.sourceLabel ?? 'Up Next');
       setQueue(nextQ);
       await playAtQueueIndex(idx, nextQ);
-      if (nextQ.length <= 2 && autoplay) {
-        void seedRollingQueue(track, nextQ.map((t) => t.id));
+      if (nextQ.length - 1 - idx <= 5 && autoplay) {
+        void extendTailRadio(nextQ[nextQ.length - 1] ?? track);
       }
     },
-    [autoplay, currentTrack, playAtQueueIndex, seedRollingQueue, submitRlFeedback],
+    [
+      autoplay,
+      currentTrack,
+      extendTailRadio,
+      fetchYoutubeMusicRadioTracks,
+      playAtQueueIndex,
+      setQueue,
+      submitRlFeedback,
+      syncRlSession,
+    ],
   );
 
   const startTrackRadio = useCallback(
     async (track: CloudTrack) => {
-      setQueue([track]);
-      await playAtQueueIndex(0, [track]);
-      await seedRollingQueue(track, []);
+      await playTrack(track, undefined, {
+        appendSimilar: true,
+        sourceLabel: `Radio · ${track.title}`,
+      });
       setNotice(`Started Radio from "${track.title}"`);
     },
-    [playAtQueueIndex, seedRollingQueue],
+    [playTrack],
   );
 
   const selectMood = useCallback(async (moodLabel: string) => {
@@ -472,7 +670,9 @@ export function useWebPlayer() {
 
   const nextTrack = useCallback(
     async (userSkipped = false) => {
-      if (queue.length === 0) return;
+      const workingQueue = queueRef.current;
+      const currIdx = queueIndexRef.current;
+      if (workingQueue.length === 0) return;
       if (currentTrack) {
         void submitRlFeedback(currentTrack, {
           completed: !userSkipped,
@@ -480,30 +680,55 @@ export function useWebPlayer() {
         });
       }
       if (!userSkipped && repeatMode === 'one') {
-        await playAtQueueIndex(queueIndex);
+        await playAtQueueIndex(currIdx);
         return;
       }
 
-      let nextIdx = shuffle && queue.length > 1
-        ? Math.floor(Math.random() * queue.length)
-        : queueIndex + 1;
+      let nextIdx = shuffle && workingQueue.length > 1
+        ? Math.floor(Math.random() * workingQueue.length)
+        : currIdx + 1;
 
-      if (nextIdx >= queue.length) {
+      if (nextIdx >= workingQueue.length) {
         if (repeatMode === 'all') {
           nextIdx = 0;
         } else if (autoplay && currentTrack) {
-          await seedRollingQueue(currentTrack, queue.map((t) => t.id));
+          const extended = await extendTailRadio(workingQueue[workingQueue.length - 1] ?? currentTrack);
+          if (extended.length > workingQueue.length && nextIdx < extended.length) {
+            await playAtQueueIndex(nextIdx, extended);
+            return;
+          }
+          setIsPlaying(false);
           return;
         } else {
           setIsPlaying(false);
           return;
         }
       }
-      await playAtQueueIndex(nextIdx);
+      await playAtQueueIndex(nextIdx, workingQueue);
     },
-    [autoplay, currentTrack, playAtQueueIndex, queue, queueIndex, repeatMode, seedRollingQueue, shuffle, submitRlFeedback],
+    [
+      autoplay,
+      currentTrack,
+      extendTailRadio,
+      playAtQueueIndex,
+      repeatMode,
+      shuffle,
+      submitRlFeedback,
+    ],
   );
   nextTrackRef.current = nextTrack;
+
+  const removeFromQueue = useCallback(
+    (index: number) => {
+      const currIdx = queueIndexRef.current;
+      if (index === currIdx || index < 0 || index >= queueRef.current.length) return;
+      setQueue((prev) => prev.filter((_, idx) => idx !== index));
+      if (index < currIdx) {
+        setQueueIndex(currIdx - 1);
+      }
+    },
+    [setQueue, setQueueIndex],
+  );
 
   const prevTrack = useCallback(async () => {
     if (currentTime > 3) {
@@ -818,6 +1043,9 @@ export function useWebPlayer() {
     ytContainerRef,
     homeTracks,
     recentTracks,
+    relatedTracks,
+    autoplayTrackIds,
+    queueContextLabel,
     activeMood,
     loadingHome,
     queue,
@@ -857,6 +1085,7 @@ export function useWebPlayer() {
     setVolume,
     setPlaybackRate,
     addToQueue,
+    removeFromQueue,
     toggleLike,
     createPlaylist,
     addTrackToPlaylist,
