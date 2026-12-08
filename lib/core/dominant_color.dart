@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:material_ui/material_ui.dart';
 import '../models/music_models.dart';
+import '../widgets/artwork_image.dart';
 import 'format_utils.dart';
 import 'theme.dart';
 
@@ -110,7 +111,12 @@ Future<TrackTintPalette> extractTrackTint(Track? track) async {
 
   try {
     final provider = ResizeImage(
-      CachedNetworkImageProvider(art, maxWidth: 48, maxHeight: 48),
+      CachedNetworkImageProvider(
+        art,
+        cacheManager: RiVibeImageCacheManager.instance,
+        maxWidth: 48,
+        maxHeight: 48,
+      ),
       width: 12,
       height: 12,
     );

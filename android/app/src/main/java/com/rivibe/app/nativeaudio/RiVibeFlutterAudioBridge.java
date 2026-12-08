@@ -246,6 +246,7 @@ public final class RiVibeFlutterAudioBridge
             this.audioDeviceCallback = null;
         }
         this.lastEmittedAudioRoute = detectCurrentAudioRoute();
+        networkExecutor.execute(() -> pruneTempAndWebCaches(appContext, false));
         YouTubeIframeEngine.getInstance(appContext).attachToActivity(activity);
 
         NativeStreamRegistry.getInstance().setMediaTransportListener(
@@ -1489,7 +1490,60 @@ public final class RiVibeFlutterAudioBridge
 
     private void handleClearStreamCache(MethodChannel.Result result) {
         NativeStreamRegistry.getInstance().clearStreamCache();
-        result.success(null);
+        YouTubeIframeEngine.getInstance(appContext).clearWebCache();
+        networkExecutor.execute(() -> {
+            pruneTempAndWebCaches(appContext, true);
+            mainHandler.post(() -> result.success(null));
+        });
+    }
+
+    /**
+     * Prunes ephemeral Chromium WebView HTTP/code caches and expired temp artifacts without
+     * ever touching persisted offline music under filesDir/offline_audio.
+     */
+    private static void pruneTempAndWebCaches(@NonNull Context ctx, boolean forceFull) {
+        try {
+            File cacheDir = ctx.getCacheDir();
+            if (cacheDir != null) {
+                deleteDirContents(new File(cacheDir, "WebView"), forceFull ? 0L : 6 * 3600_000L);
+                deleteDirContents(new File(cacheDir, "shared_cards"), forceFull ? 0L : 30 * 60_000L);
+                if (forceFull) {
+                    deleteDirContents(new File(cacheDir, "libCachedImageData"), 0L);
+                }
+            }
+            File webViewRoot = new File(ctx.getApplicationInfo().dataDir, "app_webview");
+            if (webViewRoot.exists() && webViewRoot.isDirectory()) {
+                long maxAge = forceFull ? 0L : 12 * 3600_000L;
+                deleteDirContents(new File(webViewRoot, "Cache"), maxAge);
+                deleteDirContents(new File(webViewRoot, "Code Cache"), maxAge);
+                File defaultProfile = new File(webViewRoot, "Default");
+                if (defaultProfile.exists() && defaultProfile.isDirectory()) {
+                    deleteDirContents(new File(defaultProfile, "Cache"), maxAge);
+                    deleteDirContents(new File(defaultProfile, "Code Cache"), maxAge);
+                    deleteDirContents(new File(defaultProfile, "GPUCache"), maxAge);
+                }
+            }
+        } catch (RuntimeException ignored) {}
+    }
+
+    private static void deleteDirContents(@Nullable File dir, long minAgeMs) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return;
+        File[] children = dir.listFiles();
+        if (children == null) return;
+        long cutoff = minAgeMs <= 0L ? Long.MAX_VALUE : (System.currentTimeMillis() - minAgeMs);
+        for (File child : children) {
+            if (child.isDirectory()) {
+                deleteDirContents(child, minAgeMs);
+                String[] remaining = child.list();
+                if (remaining == null || remaining.length == 0) {
+                    //noinspection ResultOfMethodCallIgnored
+                    child.delete();
+                }
+            } else if (child.lastModified() <= cutoff) {
+                //noinspection ResultOfMethodCallIgnored
+                child.delete();
+            }
+        }
     }
 
     private void handleFetchExploreCategories(MethodCall call, MethodChannel.Result result) {

@@ -1,9 +1,34 @@
 import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:material_ui/material_ui.dart';
 import '../core/format_utils.dart';
 import '../core/theme.dart';
+
+/// Bounded artwork disk cache preventing unbounded thumbnail accumulation across browsing sessions.
+class RiVibeImageCacheManager {
+  RiVibeImageCacheManager._();
+
+  static CacheManager? _instance;
+
+  static CacheManager get instance => _instance ??= CacheManager(
+        Config(
+          'rivibe_artwork_cache',
+          stalePeriod: const Duration(days: 2),
+          maxNrOfCacheObjects: 80,
+        ),
+      );
+
+  static Future<void> emptyAll() async {
+    try {
+      await instance.emptyCache();
+    } catch (_) {}
+    try {
+      await DefaultCacheManager().emptyCache();
+    } catch (_) {}
+  }
+}
 
 class ArtworkImage extends StatelessWidget {
   const ArtworkImage({
@@ -36,7 +61,7 @@ class ArtworkImage extends StatelessWidget {
     final targetDim = maxCacheDimension ??
         ((width != null && width!.isFinite)
             ? (width! * dpr).round().clamp(96, 720)
-            : (borderRadius != BorderRadius.zero ? 480 : 1080));
+            : (borderRadius != BorderRadius.zero ? 360 : 720));
 
     final isYtThumb = normalized.contains('i.ytimg.com/vi/');
     final primaryUrl = (isYtThumb &&
@@ -51,6 +76,7 @@ class ArtworkImage extends StatelessWidget {
     Widget buildNetImage(String url, Widget Function(BuildContext, String, Object) onErr) {
       return CachedNetworkImage(
         imageUrl: url,
+        cacheManager: RiVibeImageCacheManager.instance,
         width: width,
         height: height,
         memCacheWidth: targetDim,

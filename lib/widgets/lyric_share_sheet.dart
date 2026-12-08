@@ -120,7 +120,17 @@ class _LyricShareSheetState extends ConsumerState<LyricShareSheet> {
 
       final cacheDir = await getTemporaryDirectory();
       final cardsDir = Directory(p.join(cacheDir.path, 'shared_cards'));
-      if (!cardsDir.existsSync()) cardsDir.createSync(recursive: true);
+      if (cardsDir.existsSync()) {
+        for (final entity in cardsDir.listSync()) {
+          if (entity is File) {
+            try {
+              entity.deleteSync();
+            } catch (_) {}
+          }
+        }
+      } else {
+        cardsDir.createSync(recursive: true);
+      }
 
       final outFile = File(
         p.join(cardsDir.path, 'lyric_${DateTime.now().millisecondsSinceEpoch}.png'),

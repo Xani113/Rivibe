@@ -246,6 +246,8 @@ public final class YouTubeIframeEngine {
                 try {
                     webView.loadUrl("about:blank");
                     webView.stopLoading();
+                    webView.clearCache(true);
+                    webView.clearHistory();
                     webView.destroy();
                 } catch (RuntimeException ignored) {}
                 webView = null;
@@ -257,6 +259,16 @@ public final class YouTubeIframeEngine {
             pendingVideoId = "";
             pendingAutoplay = false;
             activeVideoId = "";
+        });
+    }
+
+    public void clearWebCache() {
+        runOnMain(() -> {
+            if (webView != null) {
+                try {
+                    webView.clearCache(true);
+                } catch (RuntimeException ignored) {}
+            }
         });
     }
 
@@ -278,7 +290,7 @@ public final class YouTubeIframeEngine {
             settings.setJavaScriptEnabled(true);
             settings.setDomStorageEnabled(true);
             settings.setMediaPlaybackRequiresUserGesture(false);
-            settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+            settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
             settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 
             CookieManager cookies = CookieManager.getInstance();

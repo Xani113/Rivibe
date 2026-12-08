@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
@@ -12,6 +11,7 @@ import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../state/settings_provider.dart';
+import '../widgets/artwork_image.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -103,9 +103,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       PaintingBinding.instance.imageCache.clear();
       PaintingBinding.instance.imageCache.clearLiveImages();
       await ref.read(nativeAudioBridgeProvider).clearStreamCache();
-      try {
-        await DefaultCacheManager().emptyCache();
-      } catch (_) {}
+      await RiVibeImageCacheManager.emptyAll();
       await _refreshCacheStats();
       if (mounted) {
         ref.read(playerProvider.notifier).showToast('Cleared image & stream cache');
