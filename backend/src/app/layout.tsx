@@ -6,7 +6,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   viewportFit: 'cover',
-  themeColor: '#120e0b',
+  themeColor: '#090B10',
 };
 
 export const metadata: Metadata = {
@@ -35,10 +35,12 @@ export default function RootLayout({ children }: { children: ReactNode }) {
       <body
         style={{
           margin: 0,
-          background: '#120e0b',
-          color: '#fbf7f2',
+          background: '#090B10',
+          color: '#F4F5F7',
           fontFamily:
             '-apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", system-ui, sans-serif',
+          WebkitFontSmoothing: 'antialiased',
+          MozOsxFontSmoothing: 'grayscale',
           overscrollBehavior: 'none',
           WebkitTapHighlightColor: 'transparent',
         }}

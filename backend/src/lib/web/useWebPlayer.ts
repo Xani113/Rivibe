@@ -74,6 +74,8 @@ export function useWebPlayer() {
   const nextTrackRef = useRef<(userSkipped?: boolean) => Promise<void>>(async () => {});
 
   const [homeTracks, setHomeTracks] = useState<CloudTrack[]>([]);
+  const [recentTracks, setRecentTracks] = useState<CloudTrack[]>([]);
+  const [activeMood, setActiveMood] = useState<string>('All');
   const [loadingHome, setLoadingHome] = useState(true);
   const [queue, setQueue] = useState<CloudTrack[]>([]);
   const [queueIndex, setQueueIndex] = useState(0);
@@ -294,7 +296,12 @@ export function useWebPlayer() {
             autoplay: 1,
             playsinline: 1,
             controls: 0,
+            disablekb: 1,
+            fs: 0,
+            iv_load_policy: 3,
+            modestbranding: 1,
             rel: 0,
+            origin: typeof window !== 'undefined' ? window.location.origin : undefined,
           },
           events: {
             onReady: (e) => {
@@ -310,6 +317,8 @@ export function useWebPlayer() {
                 setIsLoadingStream(false);
                 const d = e.target.getDuration?.() ?? 0;
                 if (d > 0) setDuration(d);
+              } else if (e.data === 5 && seq === playSeqRef.current) {
+                e.target.playVideo?.();
               } else if (e.data === 2) {
                 setIsPlaying(false);
               } else if (e.data === 0) {
@@ -355,6 +364,7 @@ export function useWebPlayer() {
       setDuration(target.durationSec || 180);
       setIsLoadingStream(true);
       setNotice(null);
+      setRecentTracks((prev) => [target, ...prev.filter((t) => t.id !== target.id)].slice(0, 12));
       void loadLyrics(target);
 
       const audio = audioRef.current;
@@ -429,6 +439,36 @@ export function useWebPlayer() {
     },
     [autoplay, currentTrack, playAtQueueIndex, seedRollingQueue, submitRlFeedback],
   );
+
+  const startTrackRadio = useCallback(
+    async (track: CloudTrack) => {
+      setQueue([track]);
+      await playAtQueueIndex(0, [track]);
+      await seedRollingQueue(track, []);
+      setNotice(`Started Radio from "${track.title}"`);
+    },
+    [playAtQueueIndex, seedRollingQueue],
+  );
+
+  const selectMood = useCallback(async (moodLabel: string) => {
+    setActiveMood(moodLabel);
+    setLoadingHome(true);
+    try {
+      const q = moodLabel === 'All' ? '' : `${moodLabel} music`;
+      const endpoint = q
+        ? `/api/catalog/search?q=${encodeURIComponent(q)}&limit=24`
+        : '/api/catalog/search?limit=24';
+      const res = await fetch(endpoint, { cache: 'no-store' });
+      if (res.ok) {
+        const json = (await res.json()) as { tracks?: CloudTrack[] };
+        setHomeTracks(json.tracks ?? []);
+      }
+    } catch {
+      // ignore transient offline error
+    } finally {
+      setLoadingHome(false);
+    }
+  }, []);
 
   const nextTrack = useCallback(
     async (userSkipped = false) => {
@@ -777,6 +817,8 @@ export function useWebPlayer() {
     audioRef,
     ytContainerRef,
     homeTracks,
+    recentTracks,
+    activeMood,
     loadingHome,
     queue,
     queueIndex,
@@ -804,7 +846,9 @@ export function useWebPlayer() {
     setAutoplay,
     setNotice,
     setIsIosSafariTip,
+    selectMood,
     playTrack,
+    startTrackRadio,
     playAtQueueIndex,
     nextTrack,
     prevTrack,

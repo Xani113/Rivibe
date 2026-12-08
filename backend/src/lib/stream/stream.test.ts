@@ -128,5 +128,11 @@ describe('synced LRC lyrics parser & network-only PWA config', () => {
     expect(swText).not.toContain('caches.open');
     expect(swText).not.toContain('cache.put');
     expect(swText).toContain('fetch(event.request)');
+
+    const webPlayerPath = path.resolve(process.cwd(), 'src', 'components', 'WebPlayerApp.tsx');
+    const webPlayerSrc = fs.readFileSync(webPlayerPath, 'utf8');
+    expect(webPlayerSrc).toContain("pointerEvents: 'none'");
+    expect(webPlayerSrc).toContain('#090b10');
+    expect(webPlayerSrc).toContain('rv-right-dock');
   });
 });
