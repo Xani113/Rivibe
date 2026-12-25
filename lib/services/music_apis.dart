@@ -542,7 +542,7 @@ class MusicApiService {
       summary = cached.summary;
     } else {
       summary = await _bridge.searchCatalogSummary(trimmed, limit: 18);
-      if (summary.tracks.isNotEmpty || summary.playlists.isNotEmpty || summary.correctedQuery.isNotEmpty) {
+      if (summary.tracks.isNotEmpty) {
         if (_summaryMetaCache.length >= 40) {
           _summaryMetaCache.removeWhere((_, e) => !e.expiresAt.isAfter(now));
           while (_summaryMetaCache.length >= 40) {

@@ -356,6 +356,57 @@ public final class InnertubeMusicClient {
         }
 
         JSONArray mergedTracks = mergeUniqueTrackArrays(mergeOrder, Math.max(targetTracks, 24));
+
+        // Resilient fallback when WEB_REMIX returns 0 tracks due to stale visitorData,
+        // transient HTTP error, or strict filtering.
+        if (mergedTracks.length() == 0) {
+            if (broadRes == null || songRes == null || cachedVisitorData == null || cachedVisitorData.isEmpty()) {
+                cachedVisitorData = null;
+                ensureVisitorData();
+            }
+            String retryVisitor = cachedVisitorData;
+            List<JSONArray> fallbackSources = new ArrayList<>();
+
+            // 1. Retry WEB_REMIX broad search with refreshed visitorData (and corrected query if available).
+            try {
+                String retryQuery = (!correctedQuery.isEmpty() && !correctedQuery.equalsIgnoreCase(clean))
+                        ? correctedQuery
+                        : clean;
+                JSONObject retryBody = new JSONObject()
+                        .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(retryVisitor, null, countrySnapshot))
+                        .put("query", retryQuery);
+                JSONObject retryRes = safePostInnertube("search", YouTubeClientConfig.WEB_REMIX, retryBody);
+                if (retryRes != null) {
+                    if (correctedQuery.isEmpty()) {
+                        correctedQuery = InnertubeJsonParser.extractCorrectedQuery(retryRes);
+                    }
+                    fallbackSources.add(InnertubeJsonParser.parseSearchSongs(retryRes, Math.max(targetTracks, 20)));
+                    if (playlists.length() == 0) {
+                        playlists = InnertubeJsonParser.parseSearchPlaylists(retryRes, Math.max(targetPlaylists, 14));
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // 2. Fallback to ANDROID_MUSIC client when WEB_REMIX still yields zero tracks.
+            mergedTracks = mergeUniqueTrackArrays(fallbackSources, Math.max(targetTracks, 24));
+            if (mergedTracks.length() == 0) {
+                try {
+                    JSONObject androidBody = new JSONObject()
+                            .put("context", YouTubeClientConfig.ANDROID_MUSIC.buildContext(retryVisitor, null, countrySnapshot))
+                            .put("query", !correctedQuery.isEmpty() ? correctedQuery : clean);
+                    JSONObject androidRes = safePostInnertube("search", YouTubeClientConfig.ANDROID_MUSIC, androidBody);
+                    if (androidRes != null) {
+                        JSONArray androidParsed = InnertubeJsonParser.parseSearchSongs(androidRes, Math.max(targetTracks, 20));
+                        fallbackSources.add(androidParsed);
+                        if (playlists.length() == 0) {
+                            playlists = InnertubeJsonParser.parseSearchPlaylists(androidRes, Math.max(targetPlaylists, 14));
+                        }
+                    }
+                } catch (Exception ignored) {}
+                mergedTracks = mergeUniqueTrackArrays(fallbackSources, Math.max(targetTracks, 24));
+            }
+        }
+
         SearchSummaryResult fullResult = new SearchSummaryResult(
                 mergedTracks,
                 playlists,
@@ -907,7 +958,7 @@ public final class InnertubeMusicClient {
     }
 
     private void putSearchCache(String cacheKey, SearchSummaryResult result) {
-        if (result == null || (result.tracks.length() == 0 && result.playlists.length() == 0)) return;
+        if (result == null || result.tracks.length() == 0) return;
         if (searchCache.size() >= MAX_SEARCH_CACHE_ENTRIES) {
             long now = System.currentTimeMillis();
             searchCache.entrySet().removeIf(e -> e.getValue().expiresAtMs <= now);

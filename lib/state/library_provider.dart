@@ -582,7 +582,13 @@ class LibraryNotifier extends Notifier<LibraryState> {
     return displayNames[bestEntry.key];
   }
 
-  void setSearchQuery(String query) {
+  void retrySearch(String query) {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    setSearchQuery(query, immediate: true);
+  }
+
+  void setSearchQuery(String query, {bool immediate = false}) {
     _searchDebounce?.cancel();
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
@@ -642,7 +648,9 @@ class LibraryNotifier extends Notifier<LibraryState> {
     );
 
     final seq = ++_searchRequestSeq;
-    _searchDebounce = Timer(const Duration(milliseconds: 130), () async {
+    _searchDebounce = Timer(
+      immediate ? Duration.zero : const Duration(milliseconds: 130),
+      () async {
       state = state.copyWith(
         searchQuery: query,
         isSearching: true,
@@ -675,6 +683,22 @@ class LibraryNotifier extends Notifier<LibraryState> {
       final (results, suggestions) = await (tracksFuture, suggestionsFuture).wait;
       if (seq != _searchRequestSeq) return;
 
+      var effectiveRemoteResults = results;
+      // If initial search returned zero tracks, automatically retry once with
+      // the spell-corrected query when available.
+      if (effectiveRemoteResults.isEmpty) {
+        final fallbackQuery = _api.peekCorrectedSearchQuery(trimmed) ?? instantHybrid.correctedQuery;
+        if (fallbackQuery != null &&
+            fallbackQuery.trim().isNotEmpty &&
+            normalizeText(fallbackQuery) != normalizeText(trimmed)) {
+          final retried = await _api.searchAllMusic(fallbackQuery.trim());
+          if (seq != _searchRequestSeq) return;
+          if (retried.isNotEmpty) {
+            effectiveRemoteResults = retried;
+          }
+        }
+      }
+
       final nqRemote = normalizeText(trimmed);
       final seenKeys = <String>{};
       final combinedResults = <Track>[];
@@ -686,7 +710,7 @@ class LibraryNotifier extends Notifier<LibraryState> {
         }
       }
 
-      for (final t in results) {
+      for (final t in effectiveRemoteResults) {
         addResultTrack(t);
       }
       if (nqRemote.isNotEmpty) {

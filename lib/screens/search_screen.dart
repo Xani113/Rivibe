@@ -112,7 +112,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                 autofocus: false,
                 textInputAction: TextInputAction.search,
                 onChanged: libraryNotifier.setSearchQuery,
-                onSubmitted: libraryNotifier.addRecentSearch,
+                onSubmitted: (value) {
+                  libraryNotifier.addRecentSearch(value);
+                  if (libSlice.searchResults.isEmpty) {
+                    libraryNotifier.retrySearch(value);
+                  }
+                },
                 style: const TextStyle(fontSize: 15, color: RiVibeColors.textPrimary),
                 decoration: InputDecoration(
                   hintText: 'What do you want to listen to?',
@@ -238,13 +243,20 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       borderRadius: BorderRadius.circular(18),
                       border: Border.all(color: RiVibeColors.borderSubtle),
                     ),
-                    child: const Column(
+                    child: Column(
                       children: [
-                        Text('No matching results found.', style: TextStyle(fontWeight: FontWeight.w600)),
-                        SizedBox(height: 4),
-                        Text(
+                        const Text('No matching results found.', style: TextStyle(fontWeight: FontWeight.w600)),
+                        const SizedBox(height: 4),
+                        const Text(
                           'Try another song title or artist name.',
                           style: TextStyle(fontSize: 12, color: RiVibeColors.textMuted),
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          key: const ValueKey('search-retry-button'),
+                          onPressed: () => libraryNotifier.retrySearch(query),
+                          icon: const Icon(Icons.refresh_rounded, size: 16),
+                          label: const Text('Retry search'),
                         ),
                       ],
                     ),
