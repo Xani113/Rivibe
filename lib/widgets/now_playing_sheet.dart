@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/dominant_color.dart';
 import '../core/format_utils.dart';
+import '../core/haptics.dart';
 import '../core/lyric_romanizer.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart';
@@ -40,11 +41,17 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
   double _scrollDragStartY = 0;
   DateTime _pointerDownAt = DateTime.fromMillisecondsSinceEpoch(0);
 
-  late final AnimationController _drawerController = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 280),
-    value: ref.read(overlayProvider).nowPlayingExpanded ? 1.0 : 0.0,
-  );
+  late final AnimationController _drawerController;
+
+  @override
+  void initState() {
+    super.initState();
+    _drawerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+      value: ref.read(overlayProvider).nowPlayingExpanded ? 1.0 : 0.0,
+    );
+  }
   late final AnimationController _swipeController = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 145),
@@ -596,12 +603,18 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
     final expanded = overlaySlice.nowPlayingExpanded;
     final activeTab = overlaySlice.nowPlayingTab;
     final dynamicTint = ref.watch(settingsProvider.select((s) => s.dynamicAlbumTint));
+    final audioQuality = ref.watch(settingsProvider.select((s) => s.audioQuality));
+    final pureBlack = ref.watch(settingsProvider.select((s) => s.pureBlackOled));
     final tint = dynamicTint ? playerSlice.activeTint : obsidianDefaultTint;
     final screenW = MediaQuery.sizeOf(context).width;
     final screenH = MediaQuery.sizeOf(context).height;
+    final isLandscape = screenW >= 680 && screenW > screenH;
     final safeTop = MediaQuery.viewPaddingOf(context).top;
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final slideSpan = (screenW * 0.72).clamp(240.0, 360.0);
+    final formatBadge = formatBadgeLabelForTrack(track, audioQuality);
+    final sheetSurface = pureBlack ? RiVibeColors.bgOledCanvas : tint.deepSurface;
     final currentCover = _buildDissolvedCover(track);
     final prevCover = playerSlice.prevAdjacentTrack != null
         ? _buildDissolvedCover(playerSlice.prevAdjacentTrack!)
@@ -615,11 +628,11 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
         ignoring: !isOpen,
         child: AnimatedSlide(
           offset: isOpen ? Offset.zero : const Offset(0, 1),
-          duration: const Duration(milliseconds: 340),
+          duration: disableAnimations ? Duration.zero : const Duration(milliseconds: 340),
           curve: Curves.easeOutCubic,
           child: AnimatedOpacity(
             opacity: isOpen ? 1.0 : 0.0,
-            duration: const Duration(milliseconds: 280),
+            duration: disableAnimations ? Duration.zero : const Duration(milliseconds: 280),
             child: ValueListenableBuilder<double>(
               valueListenable: _dragYNotifier,
               builder: (context, dragY, child) {
@@ -633,14 +646,16 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                 );
               },
               child: Material(
-                color: tint.deepSurface,
+                color: sheetSurface,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
                     // Ambient Synced Surface Backdrop Behind Artwork & Controls
                     Positioned.fill(
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 650),
+                        duration: disableAnimations
+                            ? Duration.zero
+                            : const Duration(milliseconds: 650),
                         curve: Curves.easeOut,
                         decoration: BoxDecoration(
                           gradient: LinearGradient(
@@ -648,93 +663,406 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                             end: Alignment.bottomCenter,
                             stops: const [0.0, 0.34, 0.70, 1.0],
                             colors: [
-                              tint.deepSurface,
+                              sheetSurface,
                               Color.lerp(
-                                    tint.deepSurface,
+                                    sheetSurface,
                                     tint.glowColor,
                                     (playerSlice.isPlaying && dynamicTint) ? 0.28 : 0.14,
                                   ) ??
-                                  tint.deepSurface,
-                              tint.deepSurface,
-                              tint.deepSurface,
+                                  sheetSurface,
+                              sheetSurface,
+                              sheetSurface,
                             ],
                           ),
                         ),
                       ),
                     ),
 
-                    // Seamless Spotify-Style Artwork Carousel (Fade + Slide Incoming Cover)
-                    Positioned(
-                      top: safeTop * 0.35,
-                      left: 0,
-                      right: 0,
-                      bottom: 248 + safeBottom,
-                      child: ValueListenableBuilder<double>(
-                        valueListenable: _dragXNotifier,
-                        builder: (context, dragX, _) {
-                          final progress = (dragX.abs() / slideSpan).clamp(0.0, 1.0);
-                          final activeOpacity = (1.0 - progress).clamp(0.0, 1.0);
-                          final activeScale = 1.0 - progress * 0.06;
-                          final incomingCover = dragX < 0 ? nextCover : (dragX > 0 ? prevCover : null);
-                          final incomingDx = dragX < 0 ? dragX + slideSpan : dragX - slideSpan;
-                          final incomingScale = 0.94 + progress * 0.06;
+                    // Seamless Spotify-Style Artwork Carousel (Portrait only; Landscape uses split pane)
+                    if (!isLandscape)
+                      Positioned(
+                        top: safeTop * 0.35,
+                        left: 0,
+                        right: 0,
+                        bottom: 248 + safeBottom,
+                        child: ValueListenableBuilder<double>(
+                          valueListenable: _dragXNotifier,
+                          builder: (context, dragX, _) {
+                            final progress = (dragX.abs() / slideSpan).clamp(0.0, 1.0);
+                            final activeOpacity = (1.0 - progress).clamp(0.0, 1.0);
+                            final activeScale = 1.0 - progress * 0.06;
+                            final incomingCover =
+                                dragX < 0 ? nextCover : (dragX > 0 ? prevCover : null);
+                            final incomingDx = dragX < 0 ? dragX + slideSpan : dragX - slideSpan;
+                            final incomingScale = 0.94 + progress * 0.06;
 
-                          return Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              if (incomingCover != null && progress > 0.005)
+                            return Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                if (incomingCover != null && progress > 0.005)
+                                  Opacity(
+                                    opacity: progress,
+                                    child: Transform.translate(
+                                      offset: Offset(incomingDx, 0),
+                                      child: Transform.scale(
+                                        scale: incomingScale,
+                                        child: incomingCover,
+                                      ),
+                                    ),
+                                  ),
                                 Opacity(
-                                  opacity: progress,
+                                  opacity: activeOpacity,
                                   child: Transform.translate(
-                                    offset: Offset(incomingDx, 0),
+                                    offset: Offset(dragX, 0),
                                     child: Transform.scale(
-                                      scale: incomingScale,
-                                      child: incomingCover,
+                                      scale: activeScale,
+                                      child: currentCover,
                                     ),
                                   ),
                                 ),
-                              Opacity(
-                                opacity: activeOpacity,
-                                child: Transform.translate(
-                                  offset: Offset(dragX, 0),
-                                  child: Transform.scale(
-                                    scale: activeScale,
-                                    child: currentCover,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          );
-                        },
+                              ],
+                            );
+                          },
+                        ),
                       ),
-                    ),
 
                     // Soft Upper Shade Sync Veil Under Status & Pill Bar
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      height: safeTop + 96,
-                      child: IgnorePointer(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              stops: const [0.0, 0.42, 1.0],
-                              colors: [
-                                tint.deepSurface.withValues(alpha: 0.84),
-                                tint.deepSurface.withValues(alpha: 0.38),
-                                Colors.transparent,
-                              ],
+                    if (!isLandscape)
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        height: safeTop + 96,
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                stops: const [0.0, 0.42, 1.0],
+                                colors: [
+                                  sheetSurface.withValues(alpha: 0.84),
+                                  sheetSurface.withValues(alpha: 0.38),
+                                  Colors.transparent,
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
-                    ),
 
-                    // Primary Foreground Shell & 120fps Gesture Surface
-                    GestureDetector(
+                    if (isLandscape)
+                      SafeArea(
+                        key: const ValueKey('now-playing-landscape-split'),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
+                          child: Row(
+                            children: [
+                              // Left Pane: Controls + Framed Artwork + Format Badge
+                              Expanded(
+                                flex: 48,
+                                child: Column(
+                                  children: [
+                                    Row(
+                                      children: [
+                                        _FrostedIconButton(
+                                          tooltip: 'Close now playing',
+                                          icon: Icons.keyboard_arrow_down_rounded,
+                                          onTap: () {
+                                            RiVibeHaptics.light();
+                                            overlayNotifier.closeNowPlaying();
+                                          },
+                                        ),
+                                        const SizedBox(width: 8),
+                                        _AudioFormatBadge(
+                                          label: formatBadge,
+                                          accentColor: tint.accentColor,
+                                        ),
+                                        const Spacer(),
+                                        _FrostedIconButton(
+                                          tooltip: 'Build radio queue from track',
+                                          icon: Icons.radio_rounded,
+                                          onTap: () {
+                                            RiVibeHaptics.light();
+                                            playerNotifier.startTrackRadio(track);
+                                          },
+                                        ),
+                                        const SizedBox(width: 8),
+                                        _FrostedIconButton(
+                                          tooltip: 'Playlist options',
+                                          icon: Icons.more_horiz_rounded,
+                                          badgeActive:
+                                              playerSlice.sleepTimerMode != SleepTimerMode.off,
+                                          onTap: () => _openMenuDialog(context, track, playlists),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 10),
+                                    Expanded(
+                                      child: Center(
+                                        child: AspectRatio(
+                                          aspectRatio: 1,
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(20),
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: Colors.black.withValues(alpha: 0.55),
+                                                  blurRadius: 30,
+                                                  offset: const Offset(0, 12),
+                                                ),
+                                              ],
+                                            ),
+                                            child: ArtworkImage(
+                                              src: track.artworkUrl,
+                                              youtubeVideoId: track.youtubeVideoId,
+                                              borderRadius: BorderRadius.circular(20),
+                                              keepPreviousImage: true,
+                                              maxCacheDimension: 720,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                track.title,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 19,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: RiVibeColors.textPrimary,
+                                                ),
+                                              ),
+                                              InkWell(
+                                                onTap: () => overlayNotifier.openArtistInfo(
+                                                  track.artist,
+                                                  track,
+                                                ),
+                                                child: Text(
+                                                  track.artist,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontSize: 13.5,
+                                                    color: Color(0xD1F4F5F7),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        _FrostedSquircleButton(
+                                          tooltip: liked ? 'Unlike track' : 'Like track',
+                                          backgroundColor: liked ? tint.cardBg : null,
+                                          borderColor: liked ? tint.cardBorder : null,
+                                          onTap: () {
+                                            RiVibeHaptics.selection();
+                                            libraryNotifier.toggleLike(track);
+                                          },
+                                          child: Icon(
+                                            liked
+                                                ? Icons.favorite_rounded
+                                                : Icons.favorite_border_rounded,
+                                            size: 20,
+                                            color: liked
+                                                ? tint.subtextColor
+                                                : RiVibeColors.textPrimary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    const _NowPlayingSeekSection(),
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        _TransportIconButton(
+                                          tooltip: 'Toggle shuffle',
+                                          icon: Icons.shuffle_rounded,
+                                          active: playerSlice.shuffle,
+                                          activeBg: tint.cardBg,
+                                          activeBorder: tint.cardBorder,
+                                          activeColor: tint.subtextColor,
+                                          onTap: () {
+                                            RiVibeHaptics.selection();
+                                            playerNotifier.toggleShuffle();
+                                          },
+                                        ),
+                                        _TransportIconButton(
+                                          tooltip: 'Previous',
+                                          icon: Icons.skip_previous_rounded,
+                                          size: 26,
+                                          boxSize: 44,
+                                          bgOpacity: 0.08,
+                                          onTap: () {
+                                            RiVibeHaptics.light();
+                                            playerNotifier.prevTrack();
+                                          },
+                                        ),
+                                        InkWell(
+                                          customBorder: const CircleBorder(),
+                                          onTap: () {
+                                            RiVibeHaptics.medium();
+                                            playerNotifier.togglePlay();
+                                          },
+                                          child: Container(
+                                            width: 54,
+                                            height: 54,
+                                            decoration: const BoxDecoration(
+                                              color: RiVibeColors.textPrimary,
+                                              shape: BoxShape.circle,
+                                            ),
+                                            alignment: Alignment.center,
+                                            child: Icon(
+                                              playerSlice.isPlaying
+                                                  ? Icons.pause_rounded
+                                                  : Icons.play_arrow_rounded,
+                                              color: RiVibeColors.bgCanvas,
+                                              size: 28,
+                                            ),
+                                          ),
+                                        ),
+                                        _TransportIconButton(
+                                          tooltip: 'Next',
+                                          icon: Icons.skip_next_rounded,
+                                          size: 26,
+                                          boxSize: 44,
+                                          bgOpacity: 0.08,
+                                          onTap: () {
+                                            RiVibeHaptics.light();
+                                            playerNotifier.nextTrack(userSkipped: true);
+                                          },
+                                        ),
+                                        _TransportIconButton(
+                                          tooltip:
+                                              'Repeat mode: ${playerSlice.repeatMode.name}',
+                                          icon: playerSlice.repeatMode == RepeatMode.one
+                                              ? Icons.repeat_one_rounded
+                                              : Icons.repeat_rounded,
+                                          active: playerSlice.repeatMode != RepeatMode.off,
+                                          activeBg: tint.cardBg,
+                                          activeBorder: tint.cardBorder,
+                                          activeColor: tint.subtextColor,
+                                          onTap: () {
+                                            RiVibeHaptics.selection();
+                                            playerNotifier.cycleRepeatMode();
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 18),
+                              // Right Pane: Always-Visible Up Next / Glow Lyrics Panel
+                              Expanded(
+                                flex: 52,
+                                child: Container(
+                                  decoration: BoxDecoration(
+                                    color: tint.drawerSurface.withValues(alpha: 0.90),
+                                    borderRadius: BorderRadius.circular(20),
+                                    border: Border.all(
+                                      color: Colors.white.withValues(alpha: 0.09),
+                                    ),
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: Column(
+                                    children: [
+                                      Padding(
+                                        padding: const EdgeInsets.fromLTRB(14, 12, 12, 10),
+                                        child: Row(
+                                          children: [
+                                            _DrawerTabPill(
+                                              icon: Icons.queue_music_rounded,
+                                              label: 'Up Next (${playerSlice.queueLength})',
+                                              selected: activeTab == 'queue',
+                                              onTap: () {
+                                                RiVibeHaptics.selection();
+                                                overlayNotifier.setNowPlayingTab('queue');
+                                              },
+                                            ),
+                                            const SizedBox(width: 8),
+                                            _DrawerTabPill(
+                                              icon: Icons.mic_rounded,
+                                              label: 'Lyrics',
+                                              selected: activeTab == 'lyrics',
+                                              onTap: () {
+                                                RiVibeHaptics.selection();
+                                                overlayNotifier.setNowPlayingTab('lyrics');
+                                              },
+                                            ),
+                                            const Spacer(),
+                                            if (activeTab == 'queue' &&
+                                                playerSlice.queueLength > 1)
+                                              TextButton.icon(
+                                                onPressed: playerNotifier.clearUpcomingQueue,
+                                                style: TextButton.styleFrom(
+                                                  padding: const EdgeInsets.symmetric(
+                                                    horizontal: 10,
+                                                    vertical: 6,
+                                                  ),
+                                                  minimumSize: Size.zero,
+                                                  backgroundColor:
+                                                      Colors.white.withValues(alpha: 0.06),
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius: BorderRadius.circular(10),
+                                                  ),
+                                                ),
+                                                icon: const Icon(
+                                                  Icons.delete_outline_rounded,
+                                                  size: 14,
+                                                  color: RiVibeColors.textSecondary,
+                                                ),
+                                                label: const Text(
+                                                  'Clear',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    color: RiVibeColors.textSecondary,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      const Divider(height: 1, color: RiVibeColors.borderSubtle),
+                                      Expanded(
+                                        child: AnimatedSwitcher(
+                                          duration: disableAnimations
+                                              ? Duration.zero
+                                              : const Duration(milliseconds: 220),
+                                          child: activeTab == 'queue'
+                                              ? QueueList(
+                                                  key: const ValueKey('ls-queue-tab'),
+                                                  scrollController: _queueScrollController,
+                                                )
+                                              : _LyricsBody(
+                                                  key: const ValueKey('ls-lyrics-tab'),
+                                                  scrollController: _lyricsScrollController,
+                                                ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    else
+                      // Primary Foreground Shell & 120fps Gesture Surface (Portrait)
+                      GestureDetector(
                       key: const ValueKey('now-playing-gesture-area'),
                       behavior: HitTestBehavior.translucent,
                       onVerticalDragStart: expanded
@@ -882,16 +1210,27 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        Text(
-                                          'PLAYING FROM · ${(track.album.isNotEmpty ? track.album : 'Single').toUpperCase()}',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w600,
-                                            letterSpacing: 1.2,
-                                            color: Color(0xB3F4F5F7),
-                                          ),
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                'PLAYING FROM · ${(track.album.isNotEmpty ? track.album : 'Single').toUpperCase()}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w600,
+                                                  letterSpacing: 1.2,
+                                                  color: Color(0xB3F4F5F7),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            _AudioFormatBadge(
+                                              label: formatBadge,
+                                              accentColor: tint.accentColor,
+                                            ),
+                                          ],
                                         ),
                                         const SizedBox(height: 3),
                                         Text(
@@ -929,7 +1268,10 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                                     children: [
                                       _FrostedSquircleButton(
                                         tooltip: 'Build radio queue from track',
-                                        onTap: () => playerNotifier.startTrackRadio(track),
+                                        onTap: () {
+                                          RiVibeHaptics.light();
+                                          playerNotifier.startTrackRadio(track);
+                                        },
                                         child: Icon(
                                           Icons.radio_rounded,
                                           size: 20,
@@ -941,7 +1283,10 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                                         tooltip: liked ? 'Unlike track' : 'Like track',
                                         backgroundColor: liked ? tint.cardBg : null,
                                         borderColor: liked ? tint.cardBorder : null,
-                                        onTap: () => libraryNotifier.toggleLike(track),
+                                        onTap: () {
+                                          RiVibeHaptics.selection();
+                                          libraryNotifier.toggleLike(track);
+                                        },
                                         child: Icon(
                                           liked
                                               ? Icons.favorite_rounded
@@ -1005,7 +1350,10 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                                     activeBg: tint.cardBg,
                                     activeBorder: tint.cardBorder,
                                     activeColor: tint.subtextColor,
-                                    onTap: playerNotifier.toggleShuffle,
+                                    onTap: () {
+                                      RiVibeHaptics.selection();
+                                      playerNotifier.toggleShuffle();
+                                    },
                                   ),
                                   _TransportIconButton(
                                     tooltip: 'Previous',
@@ -1013,11 +1361,17 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                                     size: 28,
                                     boxSize: 48,
                                     bgOpacity: 0.08,
-                                    onTap: () => playerNotifier.prevTrack(),
+                                    onTap: () {
+                                      RiVibeHaptics.light();
+                                      playerNotifier.prevTrack();
+                                    },
                                   ),
                                   InkWell(
                                     customBorder: const CircleBorder(),
-                                    onTap: () => playerNotifier.togglePlay(),
+                                    onTap: () {
+                                      RiVibeHaptics.medium();
+                                      playerNotifier.togglePlay();
+                                    },
                                     child: Container(
                                       width: 64,
                                       height: 64,
@@ -1048,7 +1402,10 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                                     size: 28,
                                     boxSize: 48,
                                     bgOpacity: 0.08,
-                                    onTap: () => playerNotifier.nextTrack(userSkipped: true),
+                                    onTap: () {
+                                      RiVibeHaptics.light();
+                                      playerNotifier.nextTrack(userSkipped: true);
+                                    },
                                   ),
                                   _TransportIconButton(
                                     tooltip: 'Repeat mode: ${playerSlice.repeatMode.name}',
@@ -1059,7 +1416,10 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                                     activeBg: tint.cardBg,
                                     activeBorder: tint.cardBorder,
                                     activeColor: tint.subtextColor,
-                                    onTap: playerNotifier.cycleRepeatMode,
+                                    onTap: () {
+                                      RiVibeHaptics.selection();
+                                      playerNotifier.cycleRepeatMode();
+                                    },
                                   ),
                                 ],
                               ),
@@ -1072,7 +1432,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                         // Minimal 3-Action Bottom Bar (Queue · Moon Sleep Timer · Lyrics)
                         Material(
                           key: const ValueKey('now-playing-bottom-bar'),
-                          color: tint.deepSurface,
+                          color: sheetSurface,
                           child: Padding(
                             padding: EdgeInsets.fromLTRB(26, 4, 26, safeBottom + 14),
                             child: Row(
@@ -1174,7 +1534,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                   ),
 
                   // Inline Album-Synced Sleep Timer Popover
-                  if (_showBottomSleepMenu && !expanded)
+                  if (!isLandscape && _showBottomSleepMenu && !expanded)
                     Positioned.fill(
                       child: GestureDetector(
                         behavior: HitTestBehavior.translucent,
@@ -1265,11 +1625,12 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                     ),
 
                   // Expanded Queue & Lyrics Bottom Sheet (Smooth 60fps Drag-to-Close from Anywhere in Header or ScrollTop=0)
-                  Positioned(
-                    top: safeTop + 48,
-                    left: 0,
-                    right: 0,
-                    bottom: 0,
+                  if (!isLandscape)
+                    Positioned(
+                      top: safeTop + 48,
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
                     child: RepaintBoundary(
                       child: AnimatedBuilder(
                         animation: _drawerController,
@@ -1751,8 +2112,13 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
     }
 
     if (synced != null && synced.isNotEmpty) {
+      final size = MediaQuery.sizeOf(context);
+      final isLandscapeSplit = size.width >= 680 && size.width > size.height;
+      final disableAnimations = MediaQuery.disableAnimationsOf(context);
       final isOpen = ref.watch(
-        overlayProvider.select((s) => s.nowPlayingOpen && s.nowPlayingExpanded),
+        overlayProvider.select(
+          (s) => s.nowPlayingOpen && (s.nowPlayingExpanded || isLandscapeSplit),
+        ),
       );
       final currentTime = isOpen
           ? ref.watch(playerProvider.select((s) => s.currentTime))
@@ -1766,6 +2132,7 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
           break;
         }
       }
+      final glowColor = slice.accentColor;
       return Column(
         children: [
           buildHeaderBar(activeIdx >= 0 ? activeIdx : 0),
@@ -1777,25 +2144,48 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
               itemBuilder: (_, idx) {
                 final line = synced[idx];
                 final active = idx == activeIdx;
+                final distance = activeIdx < 0 ? 1 : (idx - activeIdx).abs();
+                final lineAlpha = active
+                    ? 1.0
+                    : distance == 1
+                        ? 0.66
+                        : distance == 2
+                            ? 0.46
+                            : 0.34;
                 final showRoman = _romanize && LyricRomanizer.hasNonLatinScript(line.text);
                 return InkWell(
                   borderRadius: BorderRadius.circular(10),
-                  onTap: () => onSeek(line.timeSec),
+                  onTap: () {
+                    RiVibeHaptics.selection();
+                    onSeek(line.timeSec);
+                  },
                   onLongPress: slice.track == null
                       ? null
-                      : () => showLyricShareSheet(
+                      : () {
+                          RiVibeHaptics.light();
+                          showLyricShareSheet(
                             context,
                             track: slice.track!,
                             lines: shareLines,
                             initialIndex: idx,
                             accentColor: slice.accentColor,
-                          ),
+                          );
+                        },
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 160),
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                    duration: disableAnimations
+                        ? Duration.zero
+                        : const Duration(milliseconds: 180),
+                    curve: Curves.easeOutCubic,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: active ? 10 : 7,
+                    ),
                     decoration: BoxDecoration(
-                      color: active ? RiVibeColors.accent.withValues(alpha: 0.16) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(10),
+                      color: active ? glowColor.withValues(alpha: 0.14) : Colors.transparent,
+                      borderRadius: BorderRadius.circular(12),
+                      border: active
+                          ? Border.all(color: glowColor.withValues(alpha: 0.28))
+                          : null,
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1804,21 +2194,37 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                           line.text,
                           style: TextStyle(
                             fontSize: (active ? 16.0 : 14.0) * fontScale,
-                            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                            color: active ? const Color(0xFFC4B5FD) : const Color(0x85F4F5F7),
+                            height: active ? 1.28 : 1.32,
+                            fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+                            color: active
+                                ? RiVibeColors.textPrimary
+                                : RiVibeColors.textPrimary.withValues(alpha: lineAlpha),
+                            shadows: active
+                                ? [
+                                    Shadow(
+                                      color: glowColor.withValues(alpha: 0.72),
+                                      blurRadius: 14,
+                                    ),
+                                    Shadow(
+                                      color: glowColor.withValues(alpha: 0.34),
+                                      blurRadius: 28,
+                                    ),
+                                  ]
+                                : null,
                           ),
                         ),
                         if (showRoman)
                           Padding(
-                            padding: const EdgeInsets.only(top: 2),
+                            padding: const EdgeInsets.only(top: 3),
                             child: Text(
                               LyricRomanizer.romanize(line.text),
                               style: TextStyle(
                                 fontSize: 11.5 * fontScale,
                                 fontStyle: FontStyle.italic,
                                 color: active
-                                    ? const Color(0xD8E2D9FD)
-                                    : const Color(0x6AF4F5F7),
+                                    ? const Color(0xE0E2D9FD)
+                                    : RiVibeColors.textPrimary
+                                        .withValues(alpha: (lineAlpha * 0.75).clamp(0.28, 0.7)),
                               ),
                             ),
                           ),
@@ -2135,4 +2541,72 @@ class _LyricsBarsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _LyricsBarsPainter oldDelegate) => oldDelegate.color != color;
+}
+
+/// Derives a concise live format/source badge label from real track & quality metadata.
+String formatBadgeLabelForTrack(Track track, AudioQuality quality) {
+  final rawPath = (track.audioUrl ?? track.externalUrl ?? '').toLowerCase();
+  String? extCodec() {
+    final clean = rawPath.split('?').first;
+    if (clean.endsWith('.flac')) return 'FLAC';
+    if (clean.endsWith('.m4a') || clean.endsWith('.mp4')) return 'M4A';
+    if (clean.endsWith('.mp3')) return 'MP3';
+    if (clean.endsWith('.wav')) return 'WAV';
+    if (clean.endsWith('.opus')) return 'OPUS';
+    if (clean.endsWith('.ogg')) return 'OGG';
+    if (clean.endsWith('.aac')) return 'AAC';
+    return null;
+  }
+
+  if (track.source == MusicProviderId.local) {
+    return '${extCodec() ?? 'AUDIO'} · LOCAL';
+  }
+  if (track.streamType == StreamType.preview) {
+    return '${extCodec() ?? 'AAC'} · PREVIEW';
+  }
+  if (track.streamType == StreamType.youtube || track.source == MusicProviderId.youtube) {
+    return switch (quality) {
+      AudioQuality.high => 'OPUS · YT HQ',
+      AudioQuality.low => 'AAC · YT LOW',
+      AudioQuality.medium => 'OPUS · YT',
+      AudioQuality.auto => 'OPUS · YT',
+    };
+  }
+  return '${extCodec() ?? 'AUDIO'} · STREAM';
+}
+
+class _AudioFormatBadge extends StatelessWidget {
+  const _AudioFormatBadge({
+    required this.label,
+    required this.accentColor,
+  });
+
+  final String label;
+  final Color accentColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Audio format $label',
+      child: Container(
+        key: const ValueKey('now-playing-format-badge'),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+        decoration: BoxDecoration(
+          color: accentColor.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: accentColor.withValues(alpha: 0.38)),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.6,
+            color: Color.lerp(Colors.white, accentColor, 0.35) ?? Colors.white,
+          ),
+        ),
+      ),
+    );
+  }
 }

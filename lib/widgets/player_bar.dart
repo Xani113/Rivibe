@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/haptics.dart';
 import '../core/theme.dart';
 import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
@@ -106,7 +107,10 @@ class PlayerBar extends ConsumerWidget {
                           IconButton(
                             tooltip: liked ? 'Unlike current track' : 'Like current track',
                             visualDensity: VisualDensity.compact,
-                            onPressed: () => libraryNotifier.toggleLike(track),
+                            onPressed: () {
+                              RiVibeHaptics.selection();
+                              libraryNotifier.toggleLike(track);
+                            },
                             icon: Icon(
                               liked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
                               size: 19,
@@ -116,7 +120,10 @@ class PlayerBar extends ConsumerWidget {
                         IconButton(
                           tooltip: 'Previous track',
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => playerNotifier.prevTrack(),
+                          onPressed: () {
+                            RiVibeHaptics.light();
+                            playerNotifier.prevTrack();
+                          },
                           icon: const Icon(
                             Icons.skip_previous_rounded,
                             size: 22,
@@ -125,7 +132,10 @@ class PlayerBar extends ConsumerWidget {
                         ),
                         InkWell(
                           customBorder: const CircleBorder(),
-                          onTap: () => playerNotifier.togglePlay(),
+                          onTap: () {
+                            RiVibeHaptics.medium();
+                            playerNotifier.togglePlay();
+                          },
                           child: Container(
                             width: 36,
                             height: 36,
@@ -144,7 +154,10 @@ class PlayerBar extends ConsumerWidget {
                         IconButton(
                           tooltip: 'Next track',
                           visualDensity: VisualDensity.compact,
-                          onPressed: () => playerNotifier.nextTrack(userSkipped: true),
+                          onPressed: () {
+                            RiVibeHaptics.light();
+                            playerNotifier.nextTrack(userSkipped: true);
+                          },
                           icon: const Icon(
                             Icons.skip_next_rounded,
                             size: 22,

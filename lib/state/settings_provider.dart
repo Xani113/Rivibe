@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/haptics.dart';
 import '../models/music_models.dart';
 import '../services/native_audio_bridge.dart';
 import '../services/storage_service.dart';
@@ -19,6 +20,7 @@ class SettingsNotifier extends Notifier<PlayerSettings> {
     });
 
     final initial = _storage.loadPlayerSettings();
+    RiVibeHaptics.enabled = initial.hapticsEnabled;
     Future.microtask(() {
       if (!_disposed) {
         _syncToNative(initial);
@@ -61,6 +63,7 @@ class SettingsNotifier extends Notifier<PlayerSettings> {
     final prev = state;
     if (next == prev) return;
     state = next;
+    RiVibeHaptics.enabled = next.hapticsEnabled;
     unawaited(_storage.savePlayerSettings(next));
     if (_engineFieldsChanged(prev, next)) {
       _syncToNative(next);
@@ -169,8 +172,18 @@ class SettingsNotifier extends Notifier<PlayerSettings> {
   void setAutoplayEnergyBias(double bias) =>
       _applyUpdate(state.copyWith(autoplayEnergyBias: bias));
 
+  void setPureBlackOled(bool enabled) =>
+      _applyUpdate(state.copyWith(pureBlackOled: enabled));
+
+  void setAccentPreset(String preset) =>
+      _applyUpdate(state.copyWith(accentPreset: preset));
+
+  void setHapticsEnabled(bool enabled) =>
+      _applyUpdate(state.copyWith(hapticsEnabled: enabled));
+
   void reloadFromStorage() {
     final reloaded = _storage.loadPlayerSettings();
+    RiVibeHaptics.enabled = reloaded.hapticsEnabled;
     final changed = reloaded != state;
     if (changed) {
       state = reloaded;

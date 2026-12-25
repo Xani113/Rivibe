@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../core/haptics.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart';
 import '../state/app_providers.dart';
@@ -646,6 +647,116 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         const SizedBox(height: 8),
         _SettingsCard(
           children: [
+            _SwitchSettingRow(
+              key: const ValueKey('settings-pure-black-switch'),
+              title: 'Pure Black (OLED)',
+              subtitle: 'Use true #000000 background for deeper contrast & battery savings',
+              value: settings.pureBlackOled,
+              onChanged: (v) {
+                RiVibeHaptics.selection();
+                settingsNotifier.setPureBlackOled(v);
+              },
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Accent Color',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w600,
+                      color: RiVibeColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Customize primary buttons, sliders, and active highlights',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: RiVibeColors.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: RiVibeAccentPreset.values.map((preset) {
+                      final selected = settings.accentPreset == preset.name;
+                      return Semantics(
+                        button: true,
+                        selected: selected,
+                        label: '${preset.label} accent color',
+                        child: InkWell(
+                          key: ValueKey('settings-accent-${preset.name}'),
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            RiVibeHaptics.selection();
+                            settingsNotifier.setAccentPreset(preset.name);
+                          },
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? preset.accent.withValues(alpha: 0.18)
+                                  : Colors.white.withValues(alpha: 0.05),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(
+                                color: selected ? preset.accentBright : RiVibeColors.borderSubtle,
+                                width: selected ? 1.5 : 1.0,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 14,
+                                  height: 14,
+                                  decoration: BoxDecoration(
+                                    color: preset.accent,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: selected
+                                      ? const Icon(Icons.check_rounded, size: 10, color: Colors.white)
+                                      : null,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  preset.label,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                    color: selected
+                                        ? RiVibeColors.textPrimary
+                                        : RiVibeColors.textSecondary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(growable: false),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            _SwitchSettingRow(
+              key: const ValueKey('settings-haptics-switch'),
+              title: 'Haptic Feedback',
+              subtitle: 'Subtle touch ticks on playback controls, tabs, and lyrics',
+              value: settings.hapticsEnabled,
+              onChanged: (v) {
+                settingsNotifier.setHapticsEnabled(v);
+                if (v) RiVibeHaptics.selection();
+              },
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
             _SwitchSettingRow(
               title: 'Dynamic Album Tint',
               subtitle: 'Adapt Now Playing & progress accent to cover art',

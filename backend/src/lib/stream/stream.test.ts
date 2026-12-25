@@ -145,6 +145,11 @@ describe('synced LRC lyrics parser & network-only PWA config', () => {
     expect(webPlayerSrc).toContain('rv-mobile-shuffle-fab');
     expect(webPlayerSrc).toContain('rv-mobile-np-controls');
     expect(webPlayerSrc).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));');
+    // OLED, accent picker, live format badge, and glow lyrics guards
+    expect(webPlayerSrc).toContain('Pure Black (OLED)');
+    expect(webPlayerSrc).toContain('rv-format-badge');
+    expect(webPlayerSrc).toContain('ACCENT_PRESETS');
+    expect(webPlayerSrc).toContain('text-shadow:');
   });
 
   it('parses YouTube Music Up Next, RDAMVM automix, continuation, and related tab cleanly', () => {

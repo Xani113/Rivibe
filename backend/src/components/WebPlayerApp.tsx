@@ -31,8 +31,39 @@ function fallbackYtPlaceholderOnLoad(e: SyntheticEvent<HTMLImageElement>) {
 
 type WebTab = 'home' | 'search' | 'library' | 'history' | 'jam' | 'account';
 type WatchTab = 'up_next' | 'lyrics' | 'related';
+type AccentPresetId = 'violet' | 'ocean' | 'emerald' | 'rose' | 'amber' | 'crimson';
+
+const ACCENT_PRESETS: ReadonlyArray<{
+  id: AccentPresetId;
+  label: string;
+  accent: string;
+  bright: string;
+  glow: string;
+}> = [
+  { id: 'violet', label: 'Violet', accent: '#7c5cff', bright: '#a78bfa', glow: 'rgba(124, 92, 255, 0.24)' },
+  { id: 'ocean', label: 'Ocean', accent: '#3b82f6', bright: '#60a5fa', glow: 'rgba(59, 130, 246, 0.24)' },
+  { id: 'emerald', label: 'Emerald', accent: '#10b981', bright: '#34d399', glow: 'rgba(16, 185, 129, 0.24)' },
+  { id: 'rose', label: 'Rose', accent: '#ec4899', bright: '#f472b6', glow: 'rgba(236, 72, 153, 0.24)' },
+  { id: 'amber', label: 'Amber', accent: '#f59e0b', bright: '#fbbf24', glow: 'rgba(245, 158, 11, 0.24)' },
+  { id: 'crimson', label: 'Crimson', accent: '#ef4444', bright: '#f87171', glow: 'rgba(239, 68, 68, 0.24)' },
+];
 
 const HOME_MOODS = ['All', 'Chill', 'Focus', 'Late Night', 'Workout', 'Indie', 'Jazz'] as const;
+
+function getTrackFormatBadge(track: CloudTrack): string {
+  const url = (track.audioUrl ?? track.externalUrl ?? '').toLowerCase().split('?')[0] ?? '';
+  if (url.endsWith('.flac')) return 'FLAC · STREAM';
+  if (url.endsWith('.m4a') || url.endsWith('.mp4')) {
+    return track.streamType === 'preview' ? 'M4A · PREVIEW' : 'M4A · STREAM';
+  }
+  if (url.endsWith('.mp3')) return 'MP3 · STREAM';
+  if (url.endsWith('.opus')) return 'OPUS · STREAM';
+  if (url.endsWith('.ogg')) return 'OGG · STREAM';
+  if (url.endsWith('.aac')) return 'AAC · STREAM';
+  if (track.streamType === 'preview') return 'AAC · PREVIEW';
+  if (track.streamType === 'youtube' || track.youtubeVideoId) return 'OPUS · YT';
+  return 'AUDIO · STREAM';
+}
 
 export function WebPlayerApp() {
   const player = useWebPlayer();
@@ -43,6 +74,9 @@ export function WebPlayerApp() {
   const [searching, setSearching] = useState(false);
   const [libSubTab, setLibSubTab] = useState<'playlists' | 'liked'>('playlists');
   const [historyFilter, setHistoryFilter] = useState('');
+  const [pureBlackOled, setPureBlackOled] = useState(false);
+  const [accentPreset, setAccentPreset] = useState<AccentPresetId>('violet');
+  const [hapticsEnabled, setHapticsEnabled] = useState(true);
 
   const [watchOpen, setWatchOpen] = useState(false);
   const [watchTab, setWatchTab] = useState<WatchTab>('up_next');
@@ -67,6 +101,68 @@ export function WebPlayerApp() {
   useEffect(() => {
     mainScrollRef.current?.scrollTo({ top: 0 });
   }, [tab]);
+
+  useEffect(() => {
+    try {
+      const savedOled = window.localStorage.getItem('rivibe_oled');
+      const savedAccent = window.localStorage.getItem('rivibe_accent') as AccentPresetId | null;
+      const savedHaptics = window.localStorage.getItem('rivibe_haptics');
+      if (savedOled === '1') setPureBlackOled(true);
+      if (savedAccent && ACCENT_PRESETS.some((p) => p.id === savedAccent)) {
+        setAccentPreset(savedAccent);
+      }
+      if (savedHaptics === '0') setHapticsEnabled(false);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
+
+  const activeAccent = useMemo(
+    () => ACCENT_PRESETS.find((p) => p.id === accentPreset) ?? ACCENT_PRESETS[0]!,
+    [accentPreset],
+  );
+
+  const pulseHaptic = useCallback(
+    (ms = 8) => {
+      if (!hapticsEnabled) return;
+      try {
+        navigator.vibrate?.(ms);
+      } catch {
+        // Unsupported browser
+      }
+    },
+    [hapticsEnabled],
+  );
+
+  const toggleOled = () => {
+    pulseHaptic(8);
+    setPureBlackOled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('rivibe_oled', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  };
+
+  const selectAccent = (id: AccentPresetId) => {
+    pulseHaptic(8);
+    setAccentPreset(id);
+    try {
+      window.localStorage.setItem('rivibe_accent', id);
+    } catch {}
+  };
+
+  const toggleHaptics = () => {
+    setHapticsEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('rivibe_haptics', next ? '1' : '0');
+        if (next) navigator.vibrate?.(8);
+      } catch {}
+      return next;
+    });
+  };
 
   useEffect(() => {
     const clean = searchQuery.trim();
@@ -205,7 +301,19 @@ export function WebPlayerApp() {
   const userInitial = (player.user?.displayName?.[0] ?? 'R').toUpperCase();
 
   return (
-    <div className="rv-shell">
+    <div
+      className="rv-shell"
+      data-oled={pureBlackOled ? 'true' : 'false'}
+      style={
+        {
+          '--rv-bg': pureBlackOled ? '#000000' : '#090b10',
+          '--rv-surface': pureBlackOled ? '#0a0a0d' : '#0f131b',
+          '--rv-accent': activeAccent.accent,
+          '--rv-accent-bright': activeAccent.bright,
+          '--rv-accent-glow': activeAccent.glow,
+        } as React.CSSProperties
+      }
+    >
       {/* Persistent audio elements (hidden non-clickable YouTube embed keeps >=200x200 policy without stealing clicks) */}
       <audio ref={player.audioRef} playsInline preload="auto" style={{ display: 'none' }} />
       <div
@@ -1168,6 +1276,79 @@ export function WebPlayerApp() {
                     </button>
                   </form>
                 )}
+
+                {/* Appearance & Feedback Controls (mirrors Android SettingsScreen) */}
+                <div className="rv-appearance-card" style={{ marginTop: 16 }}>
+                  <div className="rv-eyebrow" style={{ marginBottom: 4 }}>APPEARANCE &amp; FEEDBACK</div>
+                  <div className="rv-setting-row">
+                    <div>
+                      <div className="rv-setting-title">Pure Black (OLED)</div>
+                      <div className="rv-muted">Use true #000000 canvas for deeper contrast</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={pureBlackOled}
+                      onClick={toggleOled}
+                      className={`rv-switch-btn ${pureBlackOled ? 'on' : ''}`}
+                      aria-label="Toggle Pure Black OLED mode"
+                    >
+                      <span className="rv-switch-thumb" />
+                    </button>
+                  </div>
+
+                  <div className="rv-setting-divider" />
+
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    <div>
+                      <div className="rv-setting-title">Accent Color</div>
+                      <div className="rv-muted">Customize active buttons, highlights &amp; lyric glow</div>
+                    </div>
+                    <div className="rv-accent-swatches">
+                      {ACCENT_PRESETS.map((preset) => {
+                        const selected = accentPreset === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => selectAccent(preset.id)}
+                            aria-pressed={selected}
+                            className={`rv-swatch-pill ${selected ? 'active' : ''}`}
+                            style={{
+                              borderColor: selected ? preset.bright : 'rgba(255,255,255,0.12)',
+                              background: selected ? preset.glow : 'rgba(255,255,255,0.04)',
+                            }}
+                          >
+                            <span
+                              className="rv-swatch-dot"
+                              style={{ background: preset.accent }}
+                            />
+                            <span>{preset.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="rv-setting-divider" />
+
+                  <div className="rv-setting-row">
+                    <div>
+                      <div className="rv-setting-title">Haptic Feedback</div>
+                      <div className="rv-muted">Subtle vibration ticks on supported mobile browsers</div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={hapticsEnabled}
+                      onClick={toggleHaptics}
+                      className={`rv-switch-btn ${hapticsEnabled ? 'on' : ''}`}
+                      aria-label="Toggle haptic feedback"
+                    >
+                      <span className="rv-switch-thumb" />
+                    </button>
+                  </div>
+                </div>
               </section>
             )}
           </div>
@@ -1198,7 +1379,7 @@ export function WebPlayerApp() {
                   className="rv-icon-circle-btn"
                   onClick={() => void player.startTrackRadio(track)}
                   aria-label="Start Radio"
-                  style={{ color: '#a78bfa' }}
+                  style={{ color: 'var(--rv-accent-bright)' }}
                 >
                   <RadioIcon size={19} />
                 </button>
@@ -1215,8 +1396,13 @@ export function WebPlayerApp() {
               </div>
               <div className="rv-watch-meta">
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div className="rv-eyebrow rv-desktop-only">
-                    {player.queueContextLabel.toUpperCase()}
+                  <div className="rv-watch-eyebrow-row">
+                    <div className="rv-eyebrow rv-desktop-only" style={{ marginBottom: 0 }}>
+                      {player.queueContextLabel.toUpperCase()}
+                    </div>
+                    <span className="rv-format-badge" aria-label={`Audio format ${getTrackFormatBadge(track)}`}>
+                      {getTrackFormatBadge(track)}
+                    </span>
                   </div>
                   <div className="rv-watch-title">{track.title}</div>
                   <div className="rv-watch-artist">{track.artist}</div>
@@ -1228,7 +1414,7 @@ export function WebPlayerApp() {
                     className="rv-squircle-btn rv-desktop-only"
                     title="Build radio from this song"
                     aria-label="Build radio from this song"
-                    style={{ color: '#a78bfa' }}
+                    style={{ color: 'var(--rv-accent-bright)' }}
                   >
                     <RadioIcon size={18} />
                   </button>
@@ -1256,7 +1442,7 @@ export function WebPlayerApp() {
                     aria-label="Seek timeline"
                     className="rv-mobile-seek-input"
                     style={{
-                      background: `linear-gradient(to right, #a78bfa ${pct}%, rgba(255,255,255,0.16) ${pct}%)`,
+                      background: `linear-gradient(to right, var(--rv-accent-bright, #a78bfa) ${pct}%, rgba(255,255,255,0.16) ${pct}%)`,
                     }}
                   />
                   <div className="rv-mobile-np-times">
@@ -1435,16 +1621,25 @@ export function WebPlayerApp() {
                     {player.lyricsState.loading ? (
                       <div className="rv-muted">Loading synced lyrics...</div>
                     ) : player.lyricsState.syncedLines.length > 0 ? (
-                      player.lyricsState.syncedLines.map((line, i) => (
-                        <button
-                          key={`${line.timeSec}-${i}`}
-                          type="button"
-                          onClick={() => player.seekTo(line.timeSec)}
-                          className={`rv-lyric-line ${i === activeLyricIndex ? 'active' : ''}`}
-                        >
-                          {line.text}
-                        </button>
-                      ))
+                      player.lyricsState.syncedLines.map((line, i) => {
+                        const isActive = i === activeLyricIndex;
+                        const dist = activeLyricIndex < 0 ? 1 : Math.abs(i - activeLyricIndex);
+                        const opacity = isActive ? 1 : dist === 1 ? 0.66 : dist === 2 ? 0.46 : 0.34;
+                        return (
+                          <button
+                            key={`${line.timeSec}-${i}`}
+                            type="button"
+                            onClick={() => {
+                              pulseHaptic(8);
+                              player.seekTo(line.timeSec);
+                            }}
+                            style={isActive ? undefined : { opacity }}
+                            className={`rv-lyric-line ${isActive ? 'active' : ''}`}
+                          >
+                            {line.text}
+                          </button>
+                        );
+                      })
                     ) : (
                       <pre className="rv-plain-lyrics">
                         {player.lyricsState.lyrics ?? 'Lyrics are unavailable for this track.'}
@@ -1601,7 +1796,7 @@ export function WebPlayerApp() {
                   onClick={() => void player.startTrackRadio(track)}
                   title="Start Song Radio"
                   aria-label="Start Song Radio"
-                  style={{ color: '#a78bfa' }}
+                  style={{ color: 'var(--rv-accent-bright)' }}
                 >
                   <RadioIcon size={18} />
                 </button>
@@ -1750,12 +1945,17 @@ export function WebPlayerApp() {
           flex-shrink: 0;
         }
         .rv-shell {
+          --rv-bg: #090b10;
+          --rv-surface: #0f131b;
+          --rv-accent: #7c5cff;
+          --rv-accent-bright: #a78bfa;
+          --rv-accent-glow: rgba(124, 92, 255, 0.24);
           height: 100dvh;
           display: flex;
           flex-direction: column;
           background:
-            radial-gradient(ellipse 68% 40% at 45% 0%, rgba(124, 92, 255, 0.16), transparent 72%),
-            #090b10;
+            radial-gradient(ellipse 68% 40% at 45% 0%, var(--rv-accent-glow), transparent 72%),
+            var(--rv-bg);
           color: #f4f5f7;
           overflow: hidden;
         }
@@ -1770,7 +1970,7 @@ export function WebPlayerApp() {
           justify-content: space-between;
           gap: 16px;
           padding: 0 16px;
-          background: rgba(9, 11, 16, 0.94);
+          background: color-mix(in srgb, var(--rv-bg) 94%, transparent);
           backdrop-filter: blur(18px);
           border-bottom: 1px solid rgba(255, 255, 255, 0.08);
         }
@@ -1838,7 +2038,7 @@ export function WebPlayerApp() {
           color: rgba(244, 245, 247, 0.65);
         }
         .rv-top-search-field:focus-within {
-          border-color: #7c5cff;
+          border-color: var(--rv-accent);
           background: #161b26;
         }
         .rv-top-search-input {
@@ -1911,7 +2111,7 @@ export function WebPlayerApp() {
           flex-shrink: 0;
           padding: 12px 10px 88px;
           border-right: 1px solid rgba(255, 255, 255, 0.08);
-          background: #0b0e15;
+          background: var(--rv-surface);
           display: flex;
           flex-direction: column;
           gap: 10px;
@@ -1955,8 +2155,8 @@ export function WebPlayerApp() {
           color: #f4f5f7;
         }
         .rv-nav-btn.active {
-          background: rgba(124, 92, 255, 0.16);
-          border-color: rgba(167, 139, 250, 0.3);
+          background: var(--rv-accent-glow);
+          border-color: var(--rv-accent-bright);
           color: #fff;
         }
         .rv-nav-ico {
@@ -2049,8 +2249,8 @@ export function WebPlayerApp() {
           cursor: pointer;
         }
         .rv-mood-pill.active {
-          background: #7c5cff;
-          border-color: #8d70ff;
+          background: var(--rv-accent);
+          border-color: var(--rv-accent-bright);
           color: #fff;
         }
         .rv-section-head {
@@ -2084,7 +2284,7 @@ export function WebPlayerApp() {
           font-size: 10.5px;
           font-weight: 700;
           letter-spacing: 0.14em;
-          color: #a78bfa;
+          color: var(--rv-accent-bright);
           margin-bottom: 3px;
           white-space: nowrap;
           overflow: hidden;
@@ -2143,10 +2343,31 @@ export function WebPlayerApp() {
           bottom: 72px;
           z-index: 35;
           background:
-            radial-gradient(circle at 28% 24%, rgba(124, 92, 255, 0.24), transparent 56%),
-            linear-gradient(180deg, #0d111b 0%, #090b10 100%);
+            radial-gradient(circle at 28% 24%, var(--rv-accent-glow), transparent 56%),
+            linear-gradient(180deg, var(--rv-surface) 0%, var(--rv-bg) 100%);
           padding: 24px 32px;
           overflow-y: auto;
+        }
+        .rv-watch-eyebrow-row {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          margin-bottom: 4px;
+          min-width: 0;
+        }
+        .rv-format-badge {
+          display: inline-flex;
+          align-items: center;
+          padding: 2px 7px;
+          border-radius: 6px;
+          font-size: 9.5px;
+          font-weight: 800;
+          letter-spacing: 0.06em;
+          color: #f4f5f7;
+          background: var(--rv-accent-glow);
+          border: 1px solid var(--rv-accent-bright);
+          flex-shrink: 0;
+          white-space: nowrap;
         }
         .rv-watch-grid {
           max-width: 1260px;
@@ -2222,9 +2443,9 @@ export function WebPlayerApp() {
           cursor: pointer;
         }
         .rv-squircle-btn.liked {
-          background: rgba(124, 92, 255, 0.24);
-          border-color: rgba(167, 139, 250, 0.5);
-          color: #a78bfa;
+          background: var(--rv-accent-glow);
+          border-color: var(--rv-accent-bright);
+          color: var(--rv-accent-bright);
         }
         .rv-watch-speed-row {
           display: flex;
@@ -2242,8 +2463,8 @@ export function WebPlayerApp() {
           cursor: pointer;
         }
         .rv-mini-pill.active {
-          background: #7c5cff;
-          border-color: #8d70ff;
+          background: var(--rv-accent);
+          border-color: var(--rv-accent-bright);
           color: #fff;
         }
 
@@ -2278,7 +2499,7 @@ export function WebPlayerApp() {
         }
         .rv-watch-tab.active {
           color: #f4f5f7;
-          border-bottom-color: #a78bfa;
+          border-bottom-color: var(--rv-accent-bright);
         }
         .rv-watch-panel-body {
           flex: 1;
@@ -2317,7 +2538,7 @@ export function WebPlayerApp() {
           font-weight: 700;
           letter-spacing: 0.1em;
           text-transform: uppercase;
-          color: #a78bfa;
+          color: var(--rv-accent-bright);
           padding: 10px 8px 4px;
         }
         .rv-q-list {
@@ -2337,8 +2558,8 @@ export function WebPlayerApp() {
           border: 1px solid transparent;
         }
         .rv-q-row.current {
-          background: rgba(124, 92, 255, 0.16);
-          border-color: rgba(167, 139, 250, 0.34);
+          background: var(--rv-accent-glow);
+          border-color: var(--rv-accent-bright);
         }
         .rv-q-main {
           flex: 1;
@@ -2418,18 +2639,32 @@ export function WebPlayerApp() {
         .rv-lyric-line {
           text-align: left;
           background: transparent;
-          border: none;
-          padding: 8px 10px;
-          border-radius: 10px;
-          color: rgba(244, 245, 247, 0.56);
+          border: 1px solid transparent;
+          padding: 8px 11px;
+          border-radius: 12px;
+          color: #f4f5f7;
           font-size: 14.5px;
-          font-weight: 600;
+          font-weight: 500;
+          line-height: 1.32;
+          transition-property: color, background-color, border-color, opacity, text-shadow, font-size;
+          transition-duration: 180ms;
           cursor: pointer;
         }
         .rv-lyric-line.active {
-          background: rgba(124, 92, 255, 0.22);
-          color: #e9ddff;
-          font-size: 16px;
+          background: var(--rv-accent-glow);
+          border-color: var(--rv-accent-bright);
+          color: #ffffff;
+          font-size: 17px;
+          font-weight: 800;
+          opacity: 1;
+          text-shadow:
+            0 0 14px var(--rv-accent-bright),
+            0 0 28px var(--rv-accent-glow);
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .rv-lyric-line {
+            transition: none;
+          }
         }
         .rv-plain-lyrics {
           white-space: pre-wrap;
@@ -2447,7 +2682,7 @@ export function WebPlayerApp() {
           bottom: 0;
           height: 72px;
           z-index: 45;
-          background: rgba(13, 16, 24, 0.97);
+          background: color-mix(in srgb, var(--rv-surface) 97%, transparent);
           backdrop-filter: blur(20px);
           border-top: 1px solid rgba(255, 255, 255, 0.08);
           display: flex;
@@ -2466,7 +2701,7 @@ export function WebPlayerApp() {
         }
         .rv-bar-scrubber-fill {
           height: 100%;
-          background: #7c5cff;
+          background: var(--rv-accent);
           pointer-events: none;
         }
         .rv-bar-scrubber-input {
@@ -2526,7 +2761,7 @@ export function WebPlayerApp() {
         }
         .rv-vol-range {
           width: 82px;
-          accent-color: #a78bfa;
+          accent-color: var(--rv-accent-bright);
           cursor: pointer;
         }
         .rv-bar-ico-btn {
@@ -2550,7 +2785,7 @@ export function WebPlayerApp() {
           cursor: default;
         }
         .rv-bar-ico-btn.active {
-          color: #a78bfa;
+          color: var(--rv-accent-bright);
         }
         .rv-bar-play {
           width: 38px;
@@ -2673,8 +2908,8 @@ export function WebPlayerApp() {
         }
         .rv-accent-chip,
         .rv-accent-btn {
-          background: #7c5cff;
-          border: 1px solid #8d70ff;
+          background: var(--rv-accent);
+          border: 1px solid var(--rv-accent-bright);
           color: #fff;
           padding: 9px 15px;
           border-radius: 10px;
@@ -2683,6 +2918,93 @@ export function WebPlayerApp() {
           white-space: nowrap;
           flex-shrink: 0;
           cursor: pointer;
+        }
+        .rv-appearance-card {
+          display: flex;
+          flex-direction: column;
+          align-items: stretch;
+          gap: 14px;
+          width: 100%;
+          max-width: 600px;
+          background: var(--rv-surface);
+          border: 1px solid rgba(255, 255, 255, 0.09);
+          border-radius: 16px;
+          padding: 15px;
+        }
+        .rv-setting-row {
+          display: flex;
+          align-items: center;
+          justify-content: space-between;
+          width: 100%;
+          min-width: 0;
+          text-align: left;
+          gap: 14px;
+        }
+        .rv-setting-title {
+          font-size: 14px;
+          font-weight: 600;
+          color: #f4f5f7;
+        }
+        .rv-setting-divider {
+          height: 1px;
+          background: rgba(255, 255, 255, 0.08);
+        }
+        .rv-switch-btn {
+          position: relative;
+          width: 44px;
+          height: 26px;
+          border-radius: 999px;
+          border: 1px solid rgba(255, 255, 255, 0.16);
+          background: #1a2030;
+          padding: 2px;
+          flex-shrink: 0;
+          cursor: pointer;
+          transition-property: background-color, border-color;
+          transition-duration: 150ms;
+        }
+        .rv-switch-btn.on {
+          background: var(--rv-accent);
+          border-color: var(--rv-accent-bright);
+        }
+        .rv-switch-thumb {
+          display: block;
+          width: 20px;
+          height: 20px;
+          border-radius: 999px;
+          background: #f4f5f7;
+          transform: translateX(0);
+          transition-property: transform;
+          transition-duration: 150ms;
+        }
+        .rv-switch-btn.on .rv-switch-thumb {
+          transform: translateX(18px);
+        }
+        .rv-accent-swatches {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 8px;
+        }
+        .rv-swatch-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 7px;
+          padding: 6px 11px;
+          border-radius: 999px;
+          border: 1px solid rgba(255, 255, 255, 0.12);
+          color: rgba(244, 245, 247, 0.85);
+          font-size: 12px;
+          font-weight: 600;
+          cursor: pointer;
+        }
+        .rv-swatch-pill.active {
+          color: #fff;
+          font-weight: 700;
+        }
+        .rv-swatch-dot {
+          width: 12px;
+          height: 12px;
+          border-radius: 999px;
+          flex-shrink: 0;
         }
         .rv-list {
           display: grid;
@@ -2729,7 +3051,7 @@ export function WebPlayerApp() {
           width: 48px;
           height: 48px;
           border-radius: 14px;
-          background: linear-gradient(135deg, #7c5cff, #ec4899);
+          background: linear-gradient(135deg, var(--rv-accent), #ec4899);
           display: flex;
           align-items: center;
           justify-content: center;
@@ -2786,7 +3108,7 @@ export function WebPlayerApp() {
           display: flex;
           align-items: center;
           justify-content: center;
-          color: #a78bfa;
+          color: var(--rv-accent-bright);
         }
         .rv-pl-name {
           font-weight: 700;
@@ -2804,7 +3126,7 @@ export function WebPlayerApp() {
         .rv-back-link {
           background: none;
           border: none;
-          color: #a78bfa;
+          color: var(--rv-accent-bright);
           cursor: pointer;
           padding: 0;
           font-size: 13px;
@@ -2854,9 +3176,9 @@ export function WebPlayerApp() {
             padding: calc(env(safe-area-inset-top, 0px) + 8px) 16px 8px;
             background: linear-gradient(
               180deg,
-              rgba(9, 11, 16, 0.96) 0%,
-              rgba(9, 11, 16, 0.84) 75%,
-              rgba(9, 11, 16, 0) 100%
+              color-mix(in srgb, var(--rv-bg) 96%, transparent) 0%,
+              color-mix(in srgb, var(--rv-bg) 84%, transparent) 75%,
+              transparent 100%
             );
             backdrop-filter: blur(14px);
             flex-shrink: 0;
@@ -2921,6 +3243,10 @@ export function WebPlayerApp() {
           .rv-ytm-quickpicks {
             grid-auto-columns: 88%;
             scroll-snap-type: x mandatory;
+            scrollbar-width: none;
+          }
+          .rv-ytm-quickpicks::-webkit-scrollbar {
+            display: none;
           }
           .rv-hstrip {
             gap: 10px;
@@ -2938,8 +3264,8 @@ export function WebPlayerApp() {
             z-index: 60;
             padding: calc(env(safe-area-inset-top, 0px) + 8px) 18px calc(env(safe-area-inset-bottom, 0px) + 16px);
             background:
-              radial-gradient(circle at 50% 20%, rgba(124, 92, 255, 0.3), transparent 58%),
-              linear-gradient(180deg, #0d111b 0%, #090b10 100%);
+              radial-gradient(circle at 50% 20%, var(--rv-accent-glow), transparent 58%),
+              linear-gradient(180deg, var(--rv-surface) 0%, var(--rv-bg) 100%);
           }
           .rv-watch-grid {
             grid-template-columns: minmax(0, 1fr);
@@ -3046,12 +3372,12 @@ export function WebPlayerApp() {
             height: 50px;
             border-radius: 16px;
             border: none;
-            background: #7c3aed;
+            background: var(--rv-accent);
             color: #fff;
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            box-shadow: 0 10px 24px rgba(124, 58, 237, 0.45);
+            box-shadow: 0 10px 24px var(--rv-accent-glow);
             cursor: pointer;
           }
 
@@ -3063,7 +3389,7 @@ export function WebPlayerApp() {
             height: 64px;
             border-radius: 18px;
             border: 1px solid rgba(255, 255, 255, 0.11);
-            background: rgba(13, 16, 24, 0.96);
+            background: color-mix(in srgb, var(--rv-surface) 96%, transparent);
             box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
             overflow: hidden;
           }
@@ -3103,9 +3429,9 @@ export function WebPlayerApp() {
             padding-bottom: env(safe-area-inset-bottom, 0px);
             background: linear-gradient(
               180deg,
-              rgba(9, 11, 16, 0) 0%,
-              rgba(9, 11, 16, 0.85) 35%,
-              rgba(9, 11, 16, 0.98) 100%
+              transparent 0%,
+              color-mix(in srgb, var(--rv-bg) 85%, transparent) 35%,
+              color-mix(in srgb, var(--rv-bg) 98%, transparent) 100%
             );
             backdrop-filter: blur(12px);
             display: grid;
@@ -3167,7 +3493,7 @@ function SquareTrackCard({
       </div>
       <div className="rv-sq-meta-row">
         <div onClick={onPlay} style={{ minWidth: 0, flex: 1, cursor: 'pointer' }}>
-          <div className="rv-sq-title" style={{ color: active ? '#a78bfa' : '#f4f5f7' }}>
+          <div className="rv-sq-title" style={{ color: active ? 'var(--rv-accent-bright)' : '#f4f5f7' }}>
             {track.title}
           </div>
           <div className="rv-sq-sub">{track.artist}</div>
@@ -3222,8 +3548,8 @@ function SquareTrackCard({
           background: #141925;
         }
         .rv-sq-card.active {
-          background: rgba(124, 92, 255, 0.11);
-          border-color: rgba(167, 139, 250, 0.48);
+          background: var(--rv-accent-glow);
+          border-color: var(--rv-accent-bright);
         }
         .rv-sq-art-box {
           position: relative;
@@ -3270,7 +3596,7 @@ function SquareTrackCard({
           opacity: 1;
         }
         .rv-sq-hover-play.visible {
-          background: #7c5cff;
+          background: var(--rv-accent);
         }
         .rv-sq-meta-row {
           min-width: 0;
@@ -3353,7 +3679,7 @@ function TrackListRow({
       </div>
 
       <div className="rv-trow-meta" onClick={onPlay}>
-        <div className="rv-trow-title" style={{ color: active ? '#a78bfa' : '#f4f5f7' }}>
+        <div className="rv-trow-title" style={{ color: active ? 'var(--rv-accent-bright)' : '#f4f5f7' }}>
           {track.title}
         </div>
         <div className="rv-trow-sub">
@@ -3451,8 +3777,8 @@ function TrackListRow({
           background: rgba(255, 255, 255, 0.05);
         }
         .rv-trow.active {
-          background: rgba(124, 92, 255, 0.13);
-          border-color: rgba(167, 139, 250, 0.34);
+          background: var(--rv-accent-glow);
+          border-color: var(--rv-accent-bright);
         }
         .rv-trow-art-wrap {
           position: relative;
@@ -3545,7 +3871,7 @@ function TrackListRow({
           color: #f4f5f7;
         }
         .rv-trow-btn.liked {
-          color: #a78bfa;
+          color: var(--rv-accent-bright);
         }
         @media (hover: hover) {
           .rv-hover-reveal {
@@ -3563,9 +3889,9 @@ function TrackListRow({
 function EqualizerBars({ light }: { light?: boolean }) {
   return (
     <span className="rv-eq" aria-hidden="true">
-      <span style={{ background: light ? '#fff' : '#a78bfa' }} />
-      <span style={{ background: light ? '#fff' : '#a78bfa' }} />
-      <span style={{ background: light ? '#fff' : '#a78bfa' }} />
+      <span style={{ background: light ? '#fff' : 'var(--rv-accent-bright)' }} />
+      <span style={{ background: light ? '#fff' : 'var(--rv-accent-bright)' }} />
+      <span style={{ background: light ? '#fff' : 'var(--rv-accent-bright)' }} />
       <style jsx>{`
         .rv-eq {
           display: inline-flex;

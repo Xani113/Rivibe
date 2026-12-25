@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'core/haptics.dart';
 import 'core/theme.dart';
 import 'models/music_models.dart';
 import 'services/app_update_service.dart';
@@ -16,6 +17,7 @@ import 'state/auth_provider.dart';
 import 'state/library_provider.dart';
 import 'state/overlay_provider.dart';
 import 'state/player_provider.dart';
+import 'state/settings_provider.dart';
 import 'widgets/account_auth_sheet.dart';
 import 'widgets/artist_info_modal.dart';
 import 'widgets/category_browse_sheet.dart';
@@ -24,15 +26,23 @@ import 'widgets/player_bar.dart';
 import 'widgets/remote_playlist_sheet.dart';
 import 'widgets/track_action_sheet.dart';
 
-class RiVibeApp extends StatelessWidget {
+class RiVibeApp extends ConsumerWidget {
   const RiVibeApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
+    final appearance = ref.watch(
+      settingsProvider.select(
+        (s) => (pureBlack: s.pureBlackOled, accent: s.accentPreset),
+      ),
+    );
     return MaterialApp(
       title: 'RiVibe',
       debugShowCheckedModeBanner: false,
-      theme: buildRiVibeTheme(),
+      theme: buildRiVibeTheme(
+        pureBlack: appearance.pureBlack,
+        accentPreset: RiVibeAccentPreset.fromName(appearance.accent),
+      ),
       home: const _RiVibeBootstrapShell(),
     );
   }
@@ -125,6 +135,7 @@ class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
   }
 
   void _selectTab(AppTab tab) {
+    RiVibeHaptics.selection();
     if (tab != AppTab.search && _searchFocusNode.hasFocus) {
       _searchFocusNode.unfocus();
     }
@@ -209,7 +220,7 @@ class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
         }
       },
       child: Scaffold(
-        backgroundColor: RiVibeColors.bgCanvas,
+        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         // Keep root tabs stable during soft-keyboard animations; individual
         // scrollable views apply bottom viewInsets padding cleanly.
         resizeToAvoidBottomInset: false,
@@ -399,8 +410,10 @@ class _ObsidianTopBar extends ConsumerWidget {
                           final active = activeMood == mood;
                           return InkWell(
                             borderRadius: BorderRadius.circular(999),
-                            onTap: () =>
-                                ref.read(libraryProvider.notifier).setActiveMood(mood),
+                            onTap: () {
+                              RiVibeHaptics.selection();
+                              ref.read(libraryProvider.notifier).setActiveMood(mood);
+                            },
                             child: AnimatedContainer(
                               duration: const Duration(milliseconds: 180),
                               padding: const EdgeInsets.symmetric(
@@ -409,12 +422,12 @@ class _ObsidianTopBar extends ConsumerWidget {
                               ),
                               decoration: BoxDecoration(
                                 color: active
-                                    ? RiVibeColors.accent
+                                    ? Theme.of(context).colorScheme.primary
                                     : const Color(0xFF121620),
                                 borderRadius: BorderRadius.circular(999),
                                 border: Border.all(
                                   color: active
-                                      ? const Color(0xFF8D70FF)
+                                      ? Theme.of(context).colorScheme.secondary
                                       : RiVibeColors.borderSubtle,
                                 ),
                               ),
@@ -600,8 +613,11 @@ class _GlobalShuffleFab extends ConsumerWidget {
       key: const ValueKey('global-shuffle-fab'),
       heroTag: 'global_shuffle_fab',
       tooltip: 'Shuffle play',
-      backgroundColor: const Color(0xFF7C3AED),
-      onPressed: () => _onShufflePressed(ref),
+      backgroundColor: Theme.of(context).colorScheme.primary,
+      onPressed: () {
+        RiVibeHaptics.light();
+        _onShufflePressed(ref);
+      },
       child: const Icon(Icons.shuffle_rounded, color: Colors.white),
     );
   }
@@ -742,19 +758,20 @@ class _ObsidianBottomNav extends StatelessWidget {
     final safeBottom = MediaQuery.paddingOf(context).bottom;
     final bottomInset = math.max(2.0, safeBottom - 4.0);
 
+    final navBase = Theme.of(context).scaffoldBackgroundColor;
     return Material(
       type: MaterialType.transparency,
       child: Container(
         key: const ValueKey('bottom-nav-bar'),
-        decoration: const BoxDecoration(
+        decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            stops: [0.0, 0.35, 1.0],
+            stops: const [0.0, 0.35, 1.0],
             colors: [
-              Color(0x00090B10),
-              Color(0xB8090B10),
-              Color(0xEB090B10),
+              navBase.withValues(alpha: 0.0),
+              navBase.withValues(alpha: 0.72),
+              navBase.withValues(alpha: 0.94),
             ],
           ),
         ),

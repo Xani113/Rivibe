@@ -767,6 +767,9 @@ class PlayerSettings {
     this.studioAudioOnly = false,
     this.autoplayEnergyBias = 0.0,
     this.preferLocalFiles = true,
+    this.pureBlackOled = false,
+    this.accentPreset = 'violet',
+    this.hapticsEnabled = true,
   });
 
   final int version;
@@ -799,6 +802,15 @@ class PlayerSettings {
   final bool studioAudioOnly;
   final double autoplayEnergyBias;
   final bool preferLocalFiles;
+  final bool pureBlackOled;
+  final String accentPreset;
+  final bool hapticsEnabled;
+
+  static String normalizeAccentPreset(String? raw) {
+    final norm = (raw ?? '').trim().toLowerCase();
+    const valid = {'violet', 'ocean', 'emerald', 'rose', 'amber', 'crimson'};
+    return valid.contains(norm) ? norm : 'violet';
+  }
 
   static int clampAutoCacheMinPlays(int value) => value.clamp(1, 10);
 
@@ -864,6 +876,9 @@ class PlayerSettings {
     bool? studioAudioOnly,
     double? autoplayEnergyBias,
     bool? preferLocalFiles,
+    bool? pureBlackOled,
+    String? accentPreset,
+    bool? hapticsEnabled,
   }) {
     return PlayerSettings(
       version: version,
@@ -917,6 +932,11 @@ class PlayerSettings {
           ? clampEnergyBias(autoplayEnergyBias)
           : this.autoplayEnergyBias,
       preferLocalFiles: preferLocalFiles ?? this.preferLocalFiles,
+      pureBlackOled: pureBlackOled ?? this.pureBlackOled,
+      accentPreset: accentPreset != null
+          ? normalizeAccentPreset(accentPreset)
+          : this.accentPreset,
+      hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
     );
   }
 
@@ -951,6 +971,9 @@ class PlayerSettings {
     'studioAudioOnly': studioAudioOnly,
     'autoplayEnergyBias': autoplayEnergyBias,
     'preferLocalFiles': preferLocalFiles,
+    'pureBlackOled': pureBlackOled,
+    'accentPreset': accentPreset,
+    'hapticsEnabled': hapticsEnabled,
   };
 
   static int _safeIntRound(dynamic raw, int fallback) {
@@ -1037,6 +1060,11 @@ class PlayerSettings {
       preferLocalFiles: json['preferLocalFiles'] is bool
           ? json['preferLocalFiles'] as bool
           : true,
+      pureBlackOled: json['pureBlackOled'] == true,
+      accentPreset: normalizeAccentPreset(json['accentPreset']?.toString()),
+      hapticsEnabled: json['hapticsEnabled'] is bool
+          ? json['hapticsEnabled'] as bool
+          : true,
     );
   }
 
@@ -1105,7 +1133,10 @@ class PlayerSettings {
         mapEquals(other.trackTrims, trackTrims) &&
         other.studioAudioOnly == studioAudioOnly &&
         other.autoplayEnergyBias == autoplayEnergyBias &&
-        other.preferLocalFiles == preferLocalFiles;
+        other.preferLocalFiles == preferLocalFiles &&
+        other.pureBlackOled == pureBlackOled &&
+        other.accentPreset == accentPreset &&
+        other.hapticsEnabled == hapticsEnabled;
   }
 
   @override
@@ -1140,6 +1171,9 @@ class PlayerSettings {
     studioAudioOnly,
     autoplayEnergyBias,
     preferLocalFiles,
+    pureBlackOled,
+    accentPreset,
+    hapticsEnabled,
   ]);
 }
 
