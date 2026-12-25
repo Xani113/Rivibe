@@ -1722,8 +1722,11 @@ class PlayerNotifier extends Notifier<PlayerState> {
   }
 
   void seekTo(double seconds) {
-    if (!seconds.isFinite || !state.duration.isFinite || state.duration <= 0) return;
-    final bounded = seconds.clamp(0.0, state.duration);
+    if (!seconds.isFinite || state.currentTrack == null) return;
+    final hasDuration = state.duration.isFinite && state.duration > 0;
+    final bounded = hasDuration
+        ? seconds.clamp(0.0, state.duration)
+        : (seconds < 0 ? 0.0 : seconds);
     _pendingSeekOriginSec = state.currentTime;
     _pendingSeekTargetSec = bounded;
     _pendingSeekTrackId = state.currentTrack?.id;

@@ -2028,7 +2028,10 @@ class _LyricsBody extends ConsumerStatefulWidget {
 }
 
 class _LyricsBodyState extends ConsumerState<_LyricsBody> {
-  bool _romanize = false;
+  static final ImageFilter _blurFilterLight = ImageFilter.blur(sigmaX: 1.2, sigmaY: 1.2);
+  static final ImageFilter _blurFilterMid = ImageFilter.blur(sigmaX: 2.2, sigmaY: 2.2);
+  static final ImageFilter _blurFilterFar = ImageFilter.blur(sigmaX: 3.2, sigmaY: 3.2);
+
   double _syncOffsetSec = 0.0;
   String? _lastTrackId;
   int _lastAutoScrollIdx = -1;
@@ -2078,8 +2081,8 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
           alignment: 0.36,
           duration: disableAnimations
               ? Duration.zero
-              : const Duration(milliseconds: 360),
-          curve: Curves.easeOutCubic,
+              : const Duration(milliseconds: 460),
+          curve: Curves.easeOutQuart,
         );
       } else {
         final maxExtent = controller.position.maxScrollExtent;
@@ -2091,8 +2094,8 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
         } else {
           controller.animateTo(
             target,
-            duration: const Duration(milliseconds: 380),
-            curve: Curves.easeOutCubic,
+            duration: const Duration(milliseconds: 460),
+            curve: Curves.easeOutQuart,
           );
         }
       }
@@ -2181,8 +2184,13 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
     final shareLines = (synced != null && synced.isNotEmpty)
         ? synced.map((l) => l.text).toList(growable: false)
         : plainLines;
-    final hasNonLatin = shareLines.any(LyricRomanizer.hasNonLatinScript);
     final fontScale = lyricsSettings.fontScale;
+
+    String romanizedFor(String text) {
+      if (!LyricRomanizer.hasNonLatinScript(text)) return '';
+      final r = LyricRomanizer.romanize(text).trim();
+      return (r.isNotEmpty && r != text.trim()) ? r : '';
+    }
 
     Widget buildHeaderBar(int defaultShareIdx, {bool showSyncControls = false}) {
       if (shareLines.isEmpty || slice.track == null) return const SizedBox.shrink();
@@ -2190,33 +2198,23 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
           ? 'Sync 0s'
           : '${_syncOffsetSec > 0 ? '+' : ''}${_syncOffsetSec.toStringAsFixed(1)}s';
       return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-        child: Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          alignment: WrapAlignment.spaceBetween,
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+        child: Row(
+          key: const ValueKey('lyrics-header-row'),
           children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (hasNonLatin) ...[
-                  FilterChip(
-                    label: const Text('Romanize', style: TextStyle(fontSize: 11.5)),
-                    selected: _romanize,
-                    onSelected: (v) => setState(() => _romanize = v),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                if (showSyncControls)
-                  Container(
+            if (showSyncControls)
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Container(
                     key: const ValueKey('lyrics-sync-controls'),
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.06),
                       borderRadius: BorderRadius.circular(999),
                       border: Border.all(color: RiVibeColors.borderSubtle),
                     ),
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -2230,7 +2228,7 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                             });
                           },
                           child: const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                             child: Text(
                               '−0.5',
                               style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
@@ -2248,7 +2246,7 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                             });
                           },
                           child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
                             child: Text(
                               offsetLabel,
                               style: TextStyle(
@@ -2271,7 +2269,7 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                             });
                           },
                           child: const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                            padding: EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                             child: Text(
                               '+0.5',
                               style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
@@ -2281,9 +2279,13 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                       ],
                     ),
                   ),
-              ],
-            ),
+                ),
+              ),
+            const Spacer(),
+            const SizedBox(width: 8),
             ActionChip(
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              visualDensity: VisualDensity.compact,
               avatar: const Icon(Icons.ios_share_rounded, size: 15),
               label: const Text('Share Card', style: TextStyle(fontSize: 11.5)),
               onPressed: () => showLyricShareSheet(
@@ -2330,16 +2332,19 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
       final glowColor = slice.accentColor;
       final animDuration = disableAnimations
           ? Duration.zero
-          : const Duration(milliseconds: 260);
+          : const Duration(milliseconds: 340);
       return Column(
         children: [
           buildHeaderBar(activeIdx >= 0 ? activeIdx : 0, showSyncControls: true),
           Expanded(
             child: Stack(
               children: [
-                NotificationListener<UserScrollNotification>(
+                NotificationListener<ScrollStartNotification>(
                   onNotification: (notification) {
-                    if (notification.metrics.axis == Axis.vertical) {
+                    // Only pause auto-scroll on actual user finger drags, never
+                    // on programmatic ensureVisible/animateTo glides.
+                    if (notification.dragDetails != null &&
+                        notification.metrics.axis == Axis.vertical) {
                       _pauseAutoScrollTemporarily();
                     }
                     return false;
@@ -2388,19 +2393,18 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                             : isPast
                                 ? 0.94
                                 : 0.98;
-                        final targetBlur = (disableAnimations ||
+                        final ImageFilter? blurFilter = (disableAnimations ||
                                 _userPausedAutoScroll ||
                                 active ||
-                                activeIdx < 0)
-                            ? 0.0
-                            : distance <= 1
-                                ? 0.0
-                                : distance == 2
-                                    ? 1.2
-                                    : distance == 3
-                                        ? 2.2
-                                        : 3.2;
-                        final showRoman = _romanize && LyricRomanizer.hasNonLatinScript(line.text);
+                                activeIdx < 0 ||
+                                distance <= 1)
+                            ? null
+                            : distance == 2
+                                ? _blurFilterLight
+                                : distance == 3
+                                    ? _blurFilterMid
+                                    : _blurFilterFar;
+                        final romanized = romanizedFor(line.text);
                         final sweepProgress = active
                             ? ((currentTime + _syncOffsetSec + 0.25 - line.timeSec) /
                                     lineDurationSec)
@@ -2443,12 +2447,9 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                               )
                             : lineTextWidget;
 
-                        if (targetBlur > 0.05) {
+                        if (blurFilter != null) {
                           styledLine = ImageFiltered(
-                            imageFilter: ImageFilter.blur(
-                              sigmaX: targetBlur,
-                              sigmaY: targetBlur,
-                            ),
+                            imageFilter: blurFilter,
                             child: styledLine,
                           );
                         }
@@ -2458,9 +2459,13 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                           borderRadius: BorderRadius.circular(14),
                           onTap: () {
                             RiVibeHaptics.selection();
-                            _userPausedAutoScroll = false;
                             _autoScrollResumeTimer?.cancel();
-                            onSeek((line.timeSec - _syncOffsetSec).clamp(0.0, double.infinity));
+                            if (_userPausedAutoScroll) {
+                              setState(() => _userPausedAutoScroll = false);
+                            }
+                            final targetSec =
+                                (line.timeSec - _syncOffsetSec).clamp(0.0, double.infinity);
+                            onSeek(targetSec);
                             _scheduleAutoScroll(
                               activeIdx: idx,
                               totalCount: synced.length,
@@ -2480,53 +2485,57 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                                     accentColor: slice.accentColor,
                                   );
                                 },
-                          child: AnimatedContainer(
-                            duration: animDuration,
-                            curve: Curves.easeOutCubic,
-                            padding: EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: active ? 13 : 9,
-                            ),
-                            transform: Matrix4.translationValues(
-                              0,
-                              active
-                                  ? 0.0
-                                  : isPast
-                                      ? -2.0
-                                      : 3.0,
-                              0,
-                            ),
-                            child: AnimatedOpacity(
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: AnimatedContainer(
                               duration: animDuration,
                               curve: Curves.easeOutCubic,
-                              opacity: lineAlpha,
-                              child: AnimatedScale(
-                                scale: targetScale,
-                                alignment: Alignment.centerLeft,
-                                duration: disableAnimations
-                                    ? Duration.zero
-                                    : const Duration(milliseconds: 360),
+                              // Constant vertical padding keeps ListView layout steady during auto-scroll.
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 11,
+                              ),
+                              transform: Matrix4.translationValues(
+                                0,
+                                active
+                                    ? 0.0
+                                    : isPast
+                                        ? -2.0
+                                        : 3.0,
+                                0,
+                              ),
+                              child: AnimatedOpacity(
+                                duration: animDuration,
                                 curve: Curves.easeOutCubic,
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    styledLine,
-                                    if (showRoman)
-                                      Padding(
-                                        padding: const EdgeInsets.only(top: 4),
-                                        child: Text(
-                                          LyricRomanizer.romanize(line.text),
-                                          style: TextStyle(
-                                            fontSize: 11.5 * fontScale,
-                                            fontStyle: FontStyle.italic,
-                                            fontWeight: FontWeight.w500,
-                                            color: active
-                                                ? const Color(0xD9FFFFFF)
-                                                : RiVibeColors.textPrimary.withValues(alpha: 0.65),
+                                opacity: lineAlpha,
+                                child: AnimatedScale(
+                                  scale: targetScale,
+                                  alignment: Alignment.centerLeft,
+                                  duration: disableAnimations
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 380),
+                                  curve: Curves.easeOutCubic,
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      styledLine,
+                                      if (romanized.isNotEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 4),
+                                          child: Text(
+                                            romanized,
+                                            style: TextStyle(
+                                              fontSize: 11.5 * fontScale,
+                                              fontStyle: FontStyle.italic,
+                                              fontWeight: FontWeight.w500,
+                                              color: active
+                                                  ? const Color(0xD9FFFFFF)
+                                                  : RiVibeColors.textPrimary.withValues(alpha: 0.65),
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -2596,7 +2605,7 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
             itemCount: plainLines.length,
             itemBuilder: (_, idx) {
               final line = plainLines[idx];
-              final showRoman = _romanize && LyricRomanizer.hasNonLatinScript(line);
+              final romanized = romanizedFor(line);
               return InkWell(
                 borderRadius: BorderRadius.circular(8),
                 onLongPress: slice.track == null
@@ -2621,9 +2630,9 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                           color: const Color(0xD6F4F5F7),
                         ),
                       ),
-                      if (showRoman)
+                      if (romanized.isNotEmpty)
                         Text(
-                          LyricRomanizer.romanize(line),
+                          romanized,
                           style: TextStyle(
                             fontSize: 11.5 * fontScale,
                             fontStyle: FontStyle.italic,
@@ -2868,9 +2877,9 @@ class _MochyKaraokeSweepState extends State<_MochyKaraokeSweep>
   @override
   void didUpdateWidget(covariant _MochyKaraokeSweep oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if ((widget.targetProgress - _controller.value).abs() > 0.14 ||
+    if ((widget.targetProgress - _controller.value).abs() > 0.18 ||
         widget.isPlaying != oldWidget.isPlaying ||
-        (widget.remainingSec - oldWidget.remainingSec).abs() > 0.6) {
+        (widget.remainingSec - oldWidget.remainingSec).abs() > 0.8) {
       _syncSweep();
     }
   }

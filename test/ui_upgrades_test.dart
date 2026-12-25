@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:rivibe/app.dart';
 import 'package:rivibe/core/haptics.dart';
+import 'package:rivibe/core/lyric_romanizer.dart';
 import 'package:rivibe/core/theme.dart';
 import 'package:rivibe/models/music_models.dart';
 import 'package:rivibe/screens/settings_screen.dart';
@@ -280,7 +281,7 @@ void main() {
             source: 'lrclib',
             syncedLines: [
               LyricLine(timeSec: 0, text: 'First glowing line'),
-              LyricLine(timeSec: 9, text: 'Active glowing chorus'),
+              LyricLine(timeSec: 9, text: 'तेरी मेरी कहानी'),
               LyricLine(timeSec: 20, text: 'Trailing lyric line'),
             ],
           ),
@@ -292,14 +293,30 @@ void main() {
     expect(find.byKey(const ValueKey('now-playing-landscape-split')), findsOneWidget);
     expect(find.byKey(const ValueKey('now-playing-format-badge')), findsOneWidget);
     expect(find.text('OPUS · YT'), findsOneWidget);
-    expect(find.text('Active glowing chorus'), findsOneWidget);
+    expect(find.text('तेरी मेरी कहानी'), findsOneWidget);
     expect(find.text('Up Next (1)'), findsOneWidget);
-    expect(find.byKey(const ValueKey('lyrics-sync-controls')), findsOneWidget);
+    // Romanize button is removed and non-Latin lyrics auto-romanize.
+    expect(find.text('Romanize'), findsNothing);
+    expect(find.text(LyricRomanizer.romanize('तेरी मेरी कहानी')), findsOneWidget);
+
+    // Sync controls and Share Card sit cleanly on a single line.
+    final syncRect = tester.getRect(find.byKey(const ValueKey('lyrics-sync-controls')));
+    final shareRect = tester.getRect(find.text('Share Card'));
+    expect((syncRect.center.dy - shareRect.center.dy).abs(), lessThan(4.0));
+
     await tester.tap(find.text('+0.5'));
     await tester.pump();
     expect(find.text('+0.5s'), findsOneWidget);
     await tester.tap(find.text('+0.5s'));
     await tester.pump();
     expect(find.text('Sync 0s'), findsOneWidget);
+
+    // Tapping a forward or previous lyric line seeks playback directly to that timestamp.
+    await tester.tap(find.text('Trailing lyric line'));
+    await tester.pump();
+    expect(container.read(playerProvider).currentTime, closeTo(20.0, 0.1));
+    await tester.tap(find.text('First glowing line'));
+    await tester.pump();
+    expect(container.read(playerProvider).currentTime, closeTo(0.0, 0.1));
   });
 }
