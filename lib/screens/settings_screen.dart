@@ -650,100 +650,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             _SwitchSettingRow(
               key: const ValueKey('settings-pure-black-switch'),
               title: 'Pure Black (OLED)',
-              subtitle: 'Use true #000000 background for deeper contrast & battery savings',
+              subtitle: 'Use true #000000 background with crisp white highlights',
               value: settings.pureBlackOled,
               onChanged: (v) {
                 RiVibeHaptics.selection();
                 settingsNotifier.setPureBlackOled(v);
               },
-            ),
-            const Divider(height: 1, color: RiVibeColors.borderSubtle),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Accent Color',
-                    style: TextStyle(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: RiVibeColors.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  const Text(
-                    'Customize primary buttons, sliders, and active highlights',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: RiVibeColors.textSecondary,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: RiVibeAccentPreset.values.map((preset) {
-                      final selected = settings.accentPreset == preset.name;
-                      return Semantics(
-                        button: true,
-                        selected: selected,
-                        label: '${preset.label} accent color',
-                        child: InkWell(
-                          key: ValueKey('settings-accent-${preset.name}'),
-                          borderRadius: BorderRadius.circular(999),
-                          onTap: () {
-                            RiVibeHaptics.selection();
-                            settingsNotifier.setAccentPreset(preset.name);
-                          },
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 160),
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? preset.accent.withValues(alpha: 0.18)
-                                  : Colors.white.withValues(alpha: 0.05),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(
-                                color: selected ? preset.accentBright : RiVibeColors.borderSubtle,
-                                width: selected ? 1.5 : 1.0,
-                              ),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  width: 14,
-                                  height: 14,
-                                  decoration: BoxDecoration(
-                                    color: preset.accent,
-                                    shape: BoxShape.circle,
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: selected
-                                      ? const Icon(Icons.check_rounded, size: 10, color: Colors.white)
-                                      : null,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  preset.label,
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                                    color: selected
-                                        ? RiVibeColors.textPrimary
-                                        : RiVibeColors.textSecondary,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(growable: false),
-                  ),
-                ],
-              ),
             ),
             const Divider(height: 1, color: RiVibeColors.borderSubtle),
             _SwitchSettingRow(

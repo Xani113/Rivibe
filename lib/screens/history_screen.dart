@@ -9,6 +9,7 @@ import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../widgets/artwork_image.dart';
 import '../widgets/confirm_dialog.dart';
+import '../widgets/shimmer_skeleton.dart';
 
 enum _TimeGroup { today, yesterday, thisWeek, thisMonth, older }
 
@@ -240,8 +241,12 @@ class _HistorySliver extends ConsumerWidget {
     final overlayNotifier = ref.read(overlayProvider.notifier);
 
     return async.when(
-      loading: () => const SliverFillRemaining(
-        child: Center(child: CircularProgressIndicator()),
+      loading: () => const SliverToBoxAdapter(
+        child: ShimmerTrackList(
+          itemCount: 8,
+          padding: EdgeInsets.fromLTRB(6, 8, 6, 24),
+          semanticLabel: 'Loading listening history',
+        ),
       ),
       error: (_, _) => const SliverFillRemaining(
         child: Center(

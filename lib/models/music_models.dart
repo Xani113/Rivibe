@@ -768,7 +768,6 @@ class PlayerSettings {
     this.autoplayEnergyBias = 0.0,
     this.preferLocalFiles = true,
     this.pureBlackOled = false,
-    this.accentPreset = 'violet',
     this.hapticsEnabled = true,
   });
 
@@ -803,14 +802,7 @@ class PlayerSettings {
   final double autoplayEnergyBias;
   final bool preferLocalFiles;
   final bool pureBlackOled;
-  final String accentPreset;
   final bool hapticsEnabled;
-
-  static String normalizeAccentPreset(String? raw) {
-    final norm = (raw ?? '').trim().toLowerCase();
-    const valid = {'violet', 'ocean', 'emerald', 'rose', 'amber', 'crimson'};
-    return valid.contains(norm) ? norm : 'violet';
-  }
 
   static int clampAutoCacheMinPlays(int value) => value.clamp(1, 10);
 
@@ -877,7 +869,6 @@ class PlayerSettings {
     double? autoplayEnergyBias,
     bool? preferLocalFiles,
     bool? pureBlackOled,
-    String? accentPreset,
     bool? hapticsEnabled,
   }) {
     return PlayerSettings(
@@ -933,9 +924,6 @@ class PlayerSettings {
           : this.autoplayEnergyBias,
       preferLocalFiles: preferLocalFiles ?? this.preferLocalFiles,
       pureBlackOled: pureBlackOled ?? this.pureBlackOled,
-      accentPreset: accentPreset != null
-          ? normalizeAccentPreset(accentPreset)
-          : this.accentPreset,
       hapticsEnabled: hapticsEnabled ?? this.hapticsEnabled,
     );
   }
@@ -972,7 +960,6 @@ class PlayerSettings {
     'autoplayEnergyBias': autoplayEnergyBias,
     'preferLocalFiles': preferLocalFiles,
     'pureBlackOled': pureBlackOled,
-    'accentPreset': accentPreset,
     'hapticsEnabled': hapticsEnabled,
   };
 
@@ -1061,7 +1048,6 @@ class PlayerSettings {
           ? json['preferLocalFiles'] as bool
           : true,
       pureBlackOled: json['pureBlackOled'] == true,
-      accentPreset: normalizeAccentPreset(json['accentPreset']?.toString()),
       hapticsEnabled: json['hapticsEnabled'] is bool
           ? json['hapticsEnabled'] as bool
           : true,
@@ -1135,7 +1121,6 @@ class PlayerSettings {
         other.autoplayEnergyBias == autoplayEnergyBias &&
         other.preferLocalFiles == preferLocalFiles &&
         other.pureBlackOled == pureBlackOled &&
-        other.accentPreset == accentPreset &&
         other.hapticsEnabled == hapticsEnabled;
   }
 
@@ -1172,7 +1157,6 @@ class PlayerSettings {
     autoplayEnergyBias,
     preferLocalFiles,
     pureBlackOled,
-    accentPreset,
     hapticsEnabled,
   ]);
 }

@@ -11,6 +11,7 @@ import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../widgets/artwork_image.dart';
+import '../widgets/shimmer_skeleton.dart';
 import 'history_screen.dart';
 
 enum _StatRange { w1, m1, y1, all }
@@ -119,8 +120,8 @@ class _StatsSliver extends ConsumerWidget {
     final playerNotifier = ref.read(playerProvider.notifier);
 
     return async.when(
-      loading: () => const SliverFillRemaining(
-        child: Center(child: CircularProgressIndicator()),
+      loading: () => const SliverToBoxAdapter(
+        child: ShimmerStatsSkeleton(),
       ),
       error: (_, _) => const SliverFillRemaining(
         child: Center(child: Text('Error loading stats')),

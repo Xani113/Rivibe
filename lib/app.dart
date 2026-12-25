@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/haptics.dart';
 import 'core/theme.dart';
 import 'models/music_models.dart';
 import 'services/app_update_service.dart';
+import 'services/intent_link_handler.dart';
 import 'screens/history_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/library_screen.dart';
@@ -31,18 +33,13 @@ class RiVibeApp extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final appearance = ref.watch(
-      settingsProvider.select(
-        (s) => (pureBlack: s.pureBlackOled, accent: s.accentPreset),
-      ),
+    final pureBlack = ref.watch(
+      settingsProvider.select((s) => s.pureBlackOled),
     );
     return MaterialApp(
       title: 'RiVibe',
       debugShowCheckedModeBanner: false,
-      theme: buildRiVibeTheme(
-        pureBlack: appearance.pureBlack,
-        accentPreset: RiVibeAccentPreset.fromName(appearance.accent),
-      ),
+      theme: buildRiVibeTheme(pureBlack: pureBlack),
       home: const _RiVibeBootstrapShell(),
     );
   }
@@ -57,6 +54,7 @@ class _RiVibeBootstrapShell extends ConsumerStatefulWidget {
 
 class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
   final FocusNode _searchFocusNode = FocusNode();
+  final IntentLinkService _intentLinkService = IntentLinkService();
   DateTime? _lastBackPressedAt;
   Timer? _updateCheckTimer;
 
@@ -64,13 +62,69 @@ class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
   void initState() {
     super.initState();
     _updateCheckTimer = Timer(const Duration(seconds: 3), _checkForUpdateOnLaunch);
+    if (!kIsWeb) {
+      unawaited(_intentLinkService.initialize(_handleSharedIntent));
+    }
   }
 
   @override
   void dispose() {
     _updateCheckTimer?.cancel();
+    _intentLinkService.dispose();
     _searchFocusNode.dispose();
     super.dispose();
+  }
+
+  void _handleSharedIntent(String raw) {
+    if (!mounted) return;
+    final target = parseSharedIntentText(raw);
+    if (target == null) return;
+
+    final playerNotifier = ref.read(playerProvider.notifier);
+    final overlayNotifier = ref.read(overlayProvider.notifier);
+    final libraryNotifier = ref.read(libraryProvider.notifier);
+
+    switch (target.kind) {
+      case IntentTargetKind.youtubeTrack:
+        final videoId = target.videoId!;
+        final sharedTrack = Track(
+          id: 'yt-$videoId',
+          title: 'Shared Track',
+          artist: 'YouTube Music',
+          album: 'Shared Link',
+          artworkUrl: 'https://i.ytimg.com/vi/$videoId/hqdefault.jpg',
+          youtubeVideoId: videoId,
+          streamType: StreamType.youtube,
+          durationSec: 0,
+          genres: const ['YouTube Music'],
+          moods: const ['for-you'],
+          source: MusicProviderId.youtube,
+        );
+        playerNotifier.showToast('Playing shared track...');
+        unawaited(
+          playerNotifier.playTrack(
+            sharedTrack,
+            contextTracks: [sharedTrack],
+            appendSimilar: true,
+          ),
+        );
+      case IntentTargetKind.youtubePlaylist:
+        final playlistId = target.playlistId!;
+        playerNotifier.showToast('Opening shared playlist...');
+        overlayNotifier.openRemotePlaylist(
+          RemotePlaylistSummary(
+            id: playlistId,
+            title: 'Shared Playlist',
+            playlistId: playlistId,
+            itemType: 'playlist',
+          ),
+        );
+      case IntentTargetKind.searchQuery:
+        final query = target.query!;
+        overlayNotifier.selectTab(AppTab.search);
+        libraryNotifier.setSearchQuery(query);
+        playerNotifier.showToast('Searching "$query"...');
+    }
   }
 
   Future<void> _checkForUpdateOnLaunch() async {
@@ -287,9 +341,10 @@ class _TabContentStackState extends ConsumerState<_TabContentStack> {
   @override
   Widget build(BuildContext context) {
     final activeTab = ref.watch(overlayProvider.select((s) => s.activeTab));
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     _activatedTabs.add(activeTab.index);
 
-    return IndexedStack(
+    final stack = IndexedStack(
       index: activeTab.index,
       children: [
         const HomeScreen(),
@@ -306,6 +361,23 @@ class _TabContentStackState extends ConsumerState<_TabContentStack> {
             ? const StatsScreen()
             : const SizedBox.shrink(),
       ],
+    );
+
+    if (disableAnimations) return stack;
+
+    return TweenAnimationBuilder<double>(
+      key: ValueKey('tab-anim-${activeTab.index}'),
+      tween: Tween<double>(begin: 0.0, end: 1.0),
+      duration: const Duration(milliseconds: 210),
+      curve: Curves.easeOutCubic,
+      builder: (_, t, child) => Opacity(
+        opacity: 0.35 + 0.65 * t,
+        child: Transform.translate(
+          offset: Offset(0, (1.0 - t) * 10),
+          child: child,
+        ),
+      ),
+      child: stack,
     );
   }
 }
@@ -408,38 +480,44 @@ class _ObsidianTopBar extends ConsumerWidget {
                         itemBuilder: (_, idx) {
                           final mood = _homeMoods[idx];
                           final active = activeMood == mood;
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(999),
-                            onTap: () {
-                              RiVibeHaptics.selection();
-                              ref.read(libraryProvider.notifier).setActiveMood(mood);
-                            },
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 15,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: active
-                                    ? Theme.of(context).colorScheme.primary
-                                    : const Color(0xFF121620),
-                                borderRadius: BorderRadius.circular(999),
-                                border: Border.all(
-                                  color: active
-                                      ? Theme.of(context).colorScheme.secondary
-                                      : RiVibeColors.borderSubtle,
+                          final animMs = MediaQuery.disableAnimationsOf(context) ? 0 : 180;
+                          return Semantics(
+                            button: true,
+                            selected: active,
+                            label: '${mood.label} mood filter',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(999),
+                              onTap: () {
+                                RiVibeHaptics.selection();
+                                ref.read(libraryProvider.notifier).setActiveMood(mood);
+                              },
+                              child: AnimatedContainer(
+                                duration: Duration(milliseconds: animMs),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 15,
+                                  vertical: 6,
                                 ),
-                              ),
-                              alignment: Alignment.center,
-                              child: Text(
-                                mood.label,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
+                                decoration: BoxDecoration(
                                   color: active
-                                      ? Colors.white
-                                      : RiVibeColors.textSecondary,
+                                      ? Theme.of(context).colorScheme.primary
+                                      : const Color(0xFF121620),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: active
+                                        ? Theme.of(context).colorScheme.secondary
+                                        : RiVibeColors.borderSubtle,
+                                  ),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  mood.label,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: active
+                                        ? Theme.of(context).colorScheme.onPrimary
+                                        : RiVibeColors.textSecondary,
+                                  ),
                                 ),
                               ),
                             ),
@@ -497,13 +575,14 @@ class _BottomDockLayer extends ConsumerWidget {
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 80;
     final hidden = keyboardOpen || nowPlayingOpen;
     final showShuffleFab = !settingsOpen && !browseOpen;
+    final slideMs = MediaQuery.disableAnimationsOf(context) ? 0 : 220;
 
     return RepaintBoundary(
       child: IgnorePointer(
         ignoring: hidden,
         child: AnimatedSlide(
           offset: hidden ? const Offset(0, 1.15) : Offset.zero,
-          duration: const Duration(milliseconds: 220),
+          duration: Duration(milliseconds: slideMs),
           curve: Curves.easeOutCubic,
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -609,16 +688,17 @@ class _GlobalShuffleFab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
     return FloatingActionButton(
       key: const ValueKey('global-shuffle-fab'),
       heroTag: 'global_shuffle_fab',
       tooltip: 'Shuffle play',
-      backgroundColor: Theme.of(context).colorScheme.primary,
+      backgroundColor: scheme.primary,
       onPressed: () {
         RiVibeHaptics.light();
         _onShufflePressed(ref);
       },
-      child: const Icon(Icons.shuffle_rounded, color: Colors.white),
+      child: Icon(Icons.shuffle_rounded, color: scheme.onPrimary),
     );
   }
 }
@@ -687,6 +767,7 @@ class _ToastOverlayLayer extends ConsumerWidget {
     final toastMessage = ref.watch(playerProvider.select((s) => s.toastMessage));
     final nowPlayingOpen = ref.watch(overlayProvider.select((s) => s.nowPlayingOpen));
     final safeBottom = MediaQuery.viewPaddingOf(context).bottom;
+    final switchMs = MediaQuery.disableAnimationsOf(context) ? 0 : 220;
 
     return Positioned(
       left: 20,
@@ -695,7 +776,7 @@ class _ToastOverlayLayer extends ConsumerWidget {
       child: IgnorePointer(
         child: Center(
           child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
+            duration: Duration(milliseconds: switchMs),
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
             child: toastMessage == null
@@ -785,29 +866,34 @@ class _ObsidianBottomNav extends StatelessWidget {
                   ? Colors.white
                   : Colors.white.withValues(alpha: 0.65);
               return Expanded(
-                child: InkWell(
-                  onTap: () => onSelect(item.tab),
-                  borderRadius: BorderRadius.circular(12),
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        selected ? item.activeIcon : item.icon,
-                        size: 22,
-                        color: fg,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        item.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                child: Semantics(
+                  button: true,
+                  selected: selected,
+                  label: item.label,
+                  child: InkWell(
+                    onTap: () => onSelect(item.tab),
+                    borderRadius: BorderRadius.circular(12),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          selected ? item.activeIcon : item.icon,
+                          size: 22,
                           color: fg,
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        Text(
+                          item.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                            color: fg,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               );
@@ -830,34 +916,38 @@ class _PlaybackNoticeBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: const Color(0xEC1A1424),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: RiVibeColors.accent.withValues(alpha: 0.45)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.info_outline_rounded, size: 16, color: RiVibeColors.accentBright),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              message,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 12, color: RiVibeColors.textPrimary),
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      label: message,
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: const Color(0xEC1A1424),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: RiVibeColors.accent.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.info_outline_rounded, size: 16, color: RiVibeColors.accentBright),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                message,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12, color: RiVibeColors.textPrimary),
+              ),
             ),
-          ),
-          GestureDetector(
-            onTap: onDismiss,
-            child: const Padding(
-              padding: EdgeInsets.only(left: 8),
-              child: Icon(Icons.close_rounded, size: 16, color: RiVibeColors.textMuted),
+            IconButton(
+              tooltip: 'Dismiss notice',
+              visualDensity: VisualDensity.compact,
+              onPressed: onDismiss,
+              icon: const Icon(Icons.close_rounded, size: 16, color: RiVibeColors.textMuted),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -869,27 +959,31 @@ class _ToastPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xF0151A26),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.48),
-            blurRadius: 16,
-            offset: const Offset(0, 6),
+    return Semantics(
+      liveRegion: true,
+      label: message,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        decoration: BoxDecoration(
+          color: const Color(0xF0151A26),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.48),
+              blurRadius: 16,
+              offset: const Offset(0, 6),
+            ),
+          ],
+        ),
+        child: Text(
+          message,
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w500,
+            color: RiVibeColors.textPrimary,
           ),
-        ],
-      ),
-      child: Text(
-        message,
-        textAlign: TextAlign.center,
-        style: const TextStyle(
-          fontSize: 12.5,
-          fontWeight: FontWeight.w500,
-          color: RiVibeColors.textPrimary,
         ),
       ),
     );

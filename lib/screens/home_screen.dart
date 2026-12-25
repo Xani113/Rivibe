@@ -9,6 +9,8 @@ import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../widgets/artwork_image.dart';
+import '../widgets/onboarding_card.dart';
+import '../widgets/shimmer_skeleton.dart';
 import '../widgets/track_row.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -79,30 +81,36 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
           sliver: SliverList(
             delegate: SliverChildListDelegate([
+              // First-run non-blocking welcome card
+              const OnboardingCard(),
+
               // Quick Picks Header
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'START LISTENING',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 1.4,
-                          color: RiVibeColors.accentBright,
+                  Semantics(
+                    header: true,
+                    child: const Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'START LISTENING',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 1.4,
+                            color: RiVibeColors.accentBright,
+                          ),
                         ),
-                      ),
-                      Text(
-                        'Quick Picks',
-                        style: TextStyle(
-                          fontSize: 19,
-                          fontWeight: FontWeight.w700,
+                        Text(
+                          'Quick Picks',
+                          style: TextStyle(
+                            fontSize: 19,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                   if (quickPicks.isNotEmpty)
                     OutlinedButton(
@@ -138,9 +146,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               const SizedBox(height: 10),
 
               if (libSlice.isLoadingCatalog && quickPicks.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 28),
-                  child: Center(child: CircularProgressIndicator()),
+                const ShimmerTrackList(
+                  itemCount: 4,
+                  semanticLabel: 'Loading quick picks',
                 )
               else if (quickPicks.isNotEmpty)
                 SizedBox(
@@ -198,9 +206,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               // Keep Listening Horizontal Strip
               if (recentStrip.isNotEmpty) ...[
                 const SizedBox(height: 18),
-                const Text(
-                  'Keep Listening',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                Semantics(
+                  header: true,
+                  child: const Text(
+                    'Keep Listening',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  ),
                 ),
                 const SizedBox(height: 10),
                 SizedBox(
@@ -273,23 +284,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
         if (libSlice.homeShelves.isEmpty && libSlice.isLoadingHomeShelves)
           const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.symmetric(vertical: 20),
-              child: Center(
-                child: SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
-            ),
+            child: ShimmerShelfStrip(itemCount: 3),
           ),
         if (moreTracks.isNotEmpty)
-          const SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, 20, 16, 10),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 10),
             sliver: SliverToBoxAdapter(
-              child: Text(
-                'More to Explore',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              child: Semantics(
+                header: true,
+                child: const Text(
+                  'More to Explore',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
               ),
             ),
           ),
@@ -426,11 +432,14 @@ class _HomeShelfSection extends StatelessWidget {
               ),
               const SizedBox(height: 3),
             ],
-            Text(
-              shelf.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            Semantics(
+              header: true,
+              child: Text(
+                shelf.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
             ),
           ],
           const SizedBox(height: 10),

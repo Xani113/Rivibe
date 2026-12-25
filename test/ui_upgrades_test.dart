@@ -78,37 +78,33 @@ void main() {
     GoogleFonts.config.allowRuntimeFetching = false;
   });
 
-  test('PlayerSettings round-trips pureBlackOled, accentPreset, and hapticsEnabled', () {
+  test('PlayerSettings round-trips pureBlackOled and hapticsEnabled', () {
     const initial = PlayerSettings(
       pureBlackOled: true,
-      accentPreset: 'emerald',
       hapticsEnabled: false,
     );
     final decoded = PlayerSettings.fromJson(initial.toJson());
     expect(decoded, equals(initial));
     expect(decoded.pureBlackOled, isTrue);
-    expect(decoded.accentPreset, 'emerald');
     expect(decoded.hapticsEnabled, isFalse);
 
-    // Invalid preset falls back safely to violet.
-    expect(PlayerSettings.normalizeAccentPreset('nonexistent'), 'violet');
-    expect(PlayerSettings.fromJson(const {}).hapticsEnabled, isTrue);
-    expect(PlayerSettings.fromJson(const {}).pureBlackOled, isFalse);
+    // Unknown legacy keys (e.g. accentPreset) are safely ignored.
+    final legacy = PlayerSettings.fromJson(const {'accentPreset': 'ocean'});
+    expect(legacy.pureBlackOled, isFalse);
+    expect(legacy.hapticsEnabled, isTrue);
   });
 
-  test('buildRiVibeTheme applies Pure Black OLED canvas and accent preset colors', () {
+  test('buildRiVibeTheme applies Pure Black OLED black-and-white colors', () {
     final defaultTheme = buildRiVibeTheme();
     expect(defaultTheme.scaffoldBackgroundColor, RiVibeColors.bgCanvas);
-    expect(defaultTheme.colorScheme.primary, RiVibeAccentPreset.violet.accent);
+    expect(defaultTheme.colorScheme.primary, RiVibeColors.accent);
+    expect(defaultTheme.colorScheme.onPrimary, Colors.white);
 
-    final oledTheme = buildRiVibeTheme(
-      pureBlack: true,
-      accentPreset: RiVibeAccentPreset.ocean,
-    );
+    final oledTheme = buildRiVibeTheme(pureBlack: true);
     expect(oledTheme.scaffoldBackgroundColor, const Color(0xFF000000));
     expect(oledTheme.canvasColor, const Color(0xFF000000));
-    expect(oledTheme.colorScheme.primary, RiVibeAccentPreset.ocean.accent);
-    expect(oledTheme.colorScheme.secondary, RiVibeAccentPreset.ocean.accentBright);
+    expect(oledTheme.colorScheme.primary, Colors.white);
+    expect(oledTheme.colorScheme.onPrimary, const Color(0xFF090B10));
   });
 
   test('formatBadgeLabelForTrack derives accurate codec and source labels', () {
@@ -176,7 +172,8 @@ void main() {
     );
   });
 
-  testWidgets('Settings toggles Pure Black OLED, Accent Color, and Haptics live', (tester) async {
+  testWidgets('Settings toggles Pure Black OLED and Haptics live without Accent Color picker',
+      (tester) async {
     tester.view.physicalSize = const Size(412, 915);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(() {
@@ -218,13 +215,8 @@ void main() {
     await tester.tap(oledFinder);
     await tester.pump(const Duration(milliseconds: 120));
     expect(container.read(settingsProvider).pureBlackOled, isTrue);
-
-    final oceanFinder = find.byKey(const ValueKey('settings-accent-ocean'));
-    await tester.ensureVisible(oceanFinder);
-    await tester.pump(const Duration(milliseconds: 120));
-    await tester.tap(oceanFinder);
-    await tester.pump(const Duration(milliseconds: 120));
-    expect(container.read(settingsProvider).accentPreset, 'ocean');
+    expect(find.text('Accent Color'), findsNothing);
+    expect(find.byKey(const ValueKey('settings-accent-ocean')), findsNothing);
 
     final hapticsFinder = find.byKey(const ValueKey('settings-haptics-switch'));
     await tester.ensureVisible(hapticsFinder);
@@ -302,5 +294,12 @@ void main() {
     expect(find.text('OPUS · YT'), findsOneWidget);
     expect(find.text('Active glowing chorus'), findsOneWidget);
     expect(find.text('Up Next (1)'), findsOneWidget);
+    expect(find.byKey(const ValueKey('lyrics-sync-controls')), findsOneWidget);
+    await tester.tap(find.text('+0.5'));
+    await tester.pump();
+    expect(find.text('+0.5s'), findsOneWidget);
+    await tester.tap(find.text('+0.5s'));
+    await tester.pump();
+    expect(find.text('Sync 0s'), findsOneWidget);
   });
 }

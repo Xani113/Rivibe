@@ -976,9 +976,9 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 
-    // Scaled synced lyric line should reflect 16.0 * 1.25 = 20.0 (or 14.0 * 1.25 = 17.5)
-    final lyricText = tester.widget<Text>(find.text('First verse line'));
-    expect(lyricText.style?.fontSize, closeTo(20.0, 0.1));
+    // Scaled synced lyric line should reflect 16.0 * 1.25 = 20.0 (animated via AnimatedDefaultTextStyle)
+    final lyricElement = tester.element(find.text('First verse line'));
+    expect(DefaultTextStyle.of(lyricElement).style.fontSize, closeTo(20.0, 0.1));
 
     // Collapse drawer and open menu dialog -> verify speed & pitch controls
     await tester.tap(find.byTooltip('Minimize panel'));

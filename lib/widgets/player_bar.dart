@@ -1,3 +1,4 @@
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/haptics.dart';
@@ -31,10 +32,25 @@ class PlayerBar extends ConsumerWidget {
     final libraryNotifier = ref.read(libraryProvider.notifier);
     final overlayNotifier = ref.read(overlayProvider.notifier);
 
+    final miniSummary = track == null
+        ? 'Mini player. Nothing queued.'
+        : 'Mini player. ${track.title} by ${track.artist}, ${slice.isPlaying ? 'playing' : 'paused'}.';
+
     return RepaintBoundary(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-        child: GestureDetector(
+        child: Semantics(
+          container: true,
+          label: miniSummary,
+          customSemanticsActions: {
+            const CustomSemanticsAction(label: 'Open now playing'):
+                overlayNotifier.openNowPlaying,
+            const CustomSemanticsAction(label: 'Next track'):
+                () => playerNotifier.nextTrack(userSkipped: true),
+            const CustomSemanticsAction(label: 'Previous track'):
+                playerNotifier.prevTrack,
+          },
+          child: GestureDetector(
           onVerticalDragEnd: (details) {
             if ((details.primaryVelocity ?? 0) < -240) {
               overlayNotifier.openNowPlaying();
@@ -136,18 +152,32 @@ class PlayerBar extends ConsumerWidget {
                             RiVibeHaptics.medium();
                             playerNotifier.togglePlay();
                           },
-                          child: Container(
-                            width: 36,
-                            height: 36,
-                            decoration: const BoxDecoration(
-                              color: RiVibeColors.textPrimary,
-                              shape: BoxShape.circle,
-                            ),
-                            alignment: Alignment.center,
-                            child: Icon(
-                              slice.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                              color: RiVibeColors.bgCanvas,
-                              size: 21,
+                          child: Semantics(
+                            button: true,
+                            label: slice.isPlaying ? 'Pause' : 'Play',
+                            child: Container(
+                              width: 36,
+                              height: 36,
+                              decoration: const BoxDecoration(
+                                color: RiVibeColors.textPrimary,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: AnimatedSwitcher(
+                                duration: MediaQuery.disableAnimationsOf(context)
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 160),
+                                transitionBuilder: (child, anim) => ScaleTransition(
+                                  scale: anim,
+                                  child: FadeTransition(opacity: anim, child: child),
+                                ),
+                                child: Icon(
+                                  slice.isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                  key: ValueKey(slice.isPlaying),
+                                  color: RiVibeColors.bgCanvas,
+                                  size: 21,
+                                ),
+                              ),
                             ),
                           ),
                         ),
@@ -171,6 +201,7 @@ class PlayerBar extends ConsumerWidget {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

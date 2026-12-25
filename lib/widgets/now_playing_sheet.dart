@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/dominant_color.dart';
@@ -1062,7 +1064,26 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                       )
                     else
                       // Primary Foreground Shell & 120fps Gesture Surface (Portrait)
-                      GestureDetector(
+                      Semantics(
+                        container: true,
+                        label: 'Now playing controls',
+                        customSemanticsActions: {
+                          const CustomSemanticsAction(label: 'Close now playing'):
+                              overlayNotifier.closeNowPlaying,
+                          const CustomSemanticsAction(label: 'Next track'):
+                              () => playerNotifier.nextTrack(userSkipped: true),
+                          const CustomSemanticsAction(label: 'Previous track'):
+                              () => playerNotifier.prevTrack(forcePrevious: true),
+                          const CustomSemanticsAction(label: 'Open up next queue'): () {
+                            overlayNotifier.setNowPlayingTab('queue');
+                            overlayNotifier.setNowPlayingExpanded(true);
+                          },
+                          const CustomSemanticsAction(label: 'Open lyrics'): () {
+                            overlayNotifier.setNowPlayingTab('lyrics');
+                            overlayNotifier.setNowPlayingExpanded(true);
+                          },
+                        },
+                        child: GestureDetector(
                       key: const ValueKey('now-playing-gesture-area'),
                       behavior: HitTestBehavior.translucent,
                       onVerticalDragStart: expanded
@@ -1531,6 +1552,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                         ),
                       ],
                     ),
+                  ),
                   ),
 
                   // Inline Album-Synced Sleep Timer Popover
@@ -2006,6 +2028,75 @@ class _LyricsBody extends ConsumerStatefulWidget {
 
 class _LyricsBodyState extends ConsumerState<_LyricsBody> {
   bool _romanize = false;
+  double _syncOffsetSec = 0.0;
+  String? _lastTrackId;
+  int _lastAutoScrollIdx = -1;
+  bool _userPausedAutoScroll = false;
+  Timer? _autoScrollResumeTimer;
+  final Map<int, GlobalKey> _lineKeys = {};
+
+  @override
+  void dispose() {
+    _autoScrollResumeTimer?.cancel();
+    super.dispose();
+  }
+
+  void _pauseAutoScrollTemporarily() {
+    if (!_userPausedAutoScroll && mounted) {
+      setState(() => _userPausedAutoScroll = true);
+    }
+    _autoScrollResumeTimer?.cancel();
+    _autoScrollResumeTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) {
+        setState(() {
+          _userPausedAutoScroll = false;
+          _lastAutoScrollIdx = -1;
+        });
+      }
+    });
+  }
+
+  void _scheduleAutoScroll({
+    required int activeIdx,
+    required int totalCount,
+    required bool disableAnimations,
+    bool force = false,
+  }) {
+    if (activeIdx < 0 || totalCount <= 0) return;
+    if (!force && (_userPausedAutoScroll || activeIdx == _lastAutoScrollIdx)) return;
+    _lastAutoScrollIdx = activeIdx;
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final controller = widget.scrollController;
+      if (!controller.hasClients) return;
+      final lineCtx = _lineKeys[activeIdx]?.currentContext;
+      if (lineCtx != null) {
+        Scrollable.ensureVisible(
+          lineCtx,
+          alignment: 0.36,
+          duration: disableAnimations
+              ? Duration.zero
+              : const Duration(milliseconds: 360),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        final maxExtent = controller.position.maxScrollExtent;
+        if (maxExtent <= 0) return;
+        final ratio = totalCount <= 1 ? 0.0 : activeIdx / (totalCount - 1);
+        final target = (maxExtent * ratio).clamp(0.0, maxExtent);
+        if (disableAnimations) {
+          controller.jumpTo(target);
+        } else {
+          controller.animateTo(
+            target,
+            duration: const Duration(milliseconds: 380),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2019,6 +2110,15 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
         ),
       ),
     );
+    final currentTrackId = slice.track?.id;
+    if (currentTrackId != _lastTrackId) {
+      _lastTrackId = currentTrackId;
+      _syncOffsetSec = 0.0;
+      _lastAutoScrollIdx = -1;
+      _userPausedAutoScroll = false;
+      _lineKeys.clear();
+    }
+
     final lyricsSettings = ref.watch(
       settingsProvider.select(
         (s) => (
@@ -2082,19 +2182,105 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
     final hasNonLatin = shareLines.any(LyricRomanizer.hasNonLatinScript);
     final fontScale = lyricsSettings.fontScale;
 
-    Widget buildHeaderBar(int defaultShareIdx) {
+    Widget buildHeaderBar(int defaultShareIdx, {bool showSyncControls = false}) {
       if (shareLines.isEmpty || slice.track == null) return const SizedBox.shrink();
+      final offsetLabel = _syncOffsetSec == 0.0
+          ? 'Sync 0s'
+          : '${_syncOffsetSec > 0 ? '+' : ''}${_syncOffsetSec.toStringAsFixed(1)}s';
       return Padding(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 2),
-        child: Row(
+        child: Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.spaceBetween,
           children: [
-            if (hasNonLatin)
-              FilterChip(
-                label: const Text('Romanize', style: TextStyle(fontSize: 11.5)),
-                selected: _romanize,
-                onSelected: (v) => setState(() => _romanize = v),
-              ),
-            const Spacer(),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (hasNonLatin) ...[
+                  FilterChip(
+                    label: const Text('Romanize', style: TextStyle(fontSize: 11.5)),
+                    selected: _romanize,
+                    onSelected: (v) => setState(() => _romanize = v),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                if (showSyncControls)
+                  Container(
+                    key: const ValueKey('lyrics-sync-controls'),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.06),
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(color: RiVibeColors.borderSubtle),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            RiVibeHaptics.selection();
+                            setState(() {
+                              _syncOffsetSec = (_syncOffsetSec - 0.5).clamp(-5.0, 5.0);
+                              _lastAutoScrollIdx = -1;
+                            });
+                          },
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                            child: Text(
+                              '−0.5',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            if (_syncOffsetSec == 0.0) return;
+                            RiVibeHaptics.selection();
+                            setState(() {
+                              _syncOffsetSec = 0.0;
+                              _lastAutoScrollIdx = -1;
+                            });
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                            child: Text(
+                              offsetLabel,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: _syncOffsetSec == 0.0
+                                    ? RiVibeColors.textSecondary
+                                    : RiVibeColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            RiVibeHaptics.selection();
+                            setState(() {
+                              _syncOffsetSec = (_syncOffsetSec + 0.5).clamp(-5.0, 5.0);
+                              _lastAutoScrollIdx = -1;
+                            });
+                          },
+                          child: const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+                            child: Text(
+                              '+0.5',
+                              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
             ActionChip(
               avatar: const Icon(Icons.ios_share_rounded, size: 15),
               label: const Text('Share Card', style: TextStyle(fontSize: 11.5)),
@@ -2126,113 +2312,185 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
       final onSeek = ref.read(playerProvider.notifier).seekTo;
       var activeIdx = -1;
       for (var i = 0; i < synced.length; i++) {
-        if (currentTime + 0.2 >= synced[i].timeSec) {
+        if (currentTime + 0.25 + _syncOffsetSec >= synced[i].timeSec) {
           activeIdx = i;
         } else {
           break;
         }
       }
+      if (isOpen) {
+        _scheduleAutoScroll(
+          activeIdx: activeIdx,
+          totalCount: synced.length,
+          disableAnimations: disableAnimations,
+        );
+      }
       final glowColor = slice.accentColor;
+      final animDuration = disableAnimations
+          ? Duration.zero
+          : const Duration(milliseconds: 260);
       return Column(
         children: [
-          buildHeaderBar(activeIdx >= 0 ? activeIdx : 0),
+          buildHeaderBar(activeIdx >= 0 ? activeIdx : 0, showSyncControls: true),
           Expanded(
-            child: ListView.builder(
-              controller: widget.scrollController,
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              itemCount: synced.length,
-              itemBuilder: (_, idx) {
-                final line = synced[idx];
-                final active = idx == activeIdx;
-                final distance = activeIdx < 0 ? 1 : (idx - activeIdx).abs();
-                final lineAlpha = active
-                    ? 1.0
-                    : distance == 1
-                        ? 0.66
-                        : distance == 2
-                            ? 0.46
-                            : 0.34;
-                final showRoman = _romanize && LyricRomanizer.hasNonLatinScript(line.text);
-                return InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () {
-                    RiVibeHaptics.selection();
-                    onSeek(line.timeSec);
+            child: Stack(
+              children: [
+                NotificationListener<UserScrollNotification>(
+                  onNotification: (notification) {
+                    if (notification.metrics.axis == Axis.vertical) {
+                      _pauseAutoScrollTemporarily();
+                    }
+                    return false;
                   },
-                  onLongPress: slice.track == null
-                      ? null
-                      : () {
-                          RiVibeHaptics.light();
-                          showLyricShareSheet(
-                            context,
-                            track: slice.track!,
-                            lines: shareLines,
-                            initialIndex: idx,
-                            accentColor: slice.accentColor,
+                  child: ListView.builder(
+                    controller: widget.scrollController,
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 72),
+                    itemCount: synced.length,
+                    itemBuilder: (_, idx) {
+                      final line = synced[idx];
+                      final lineKey = _lineKeys.putIfAbsent(idx, GlobalKey.new);
+                      final active = idx == activeIdx;
+                      final distance = activeIdx < 0 ? 1 : (idx - activeIdx).abs();
+                      final lineAlpha = active
+                          ? 1.0
+                          : distance == 1
+                              ? 0.68
+                              : distance == 2
+                                  ? 0.44
+                                  : 0.28;
+                      final showRoman = _romanize && LyricRomanizer.hasNonLatinScript(line.text);
+                      return InkWell(
+                        key: lineKey,
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () {
+                          RiVibeHaptics.selection();
+                          _userPausedAutoScroll = false;
+                          _autoScrollResumeTimer?.cancel();
+                          onSeek((line.timeSec - _syncOffsetSec).clamp(0.0, double.infinity));
+                          _scheduleAutoScroll(
+                            activeIdx: idx,
+                            totalCount: synced.length,
+                            disableAnimations: disableAnimations,
+                            force: true,
                           );
                         },
-                  child: AnimatedContainer(
-                    duration: disableAnimations
-                        ? Duration.zero
-                        : const Duration(milliseconds: 180),
-                    curve: Curves.easeOutCubic,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: active ? 10 : 7,
-                    ),
-                    decoration: BoxDecoration(
-                      color: active ? glowColor.withValues(alpha: 0.14) : Colors.transparent,
-                      borderRadius: BorderRadius.circular(12),
-                      border: active
-                          ? Border.all(color: glowColor.withValues(alpha: 0.28))
-                          : null,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          line.text,
-                          style: TextStyle(
-                            fontSize: (active ? 16.0 : 14.0) * fontScale,
-                            height: active ? 1.28 : 1.32,
-                            fontWeight: active ? FontWeight.w800 : FontWeight.w500,
-                            color: active
-                                ? RiVibeColors.textPrimary
-                                : RiVibeColors.textPrimary.withValues(alpha: lineAlpha),
-                            shadows: active
-                                ? [
-                                    Shadow(
-                                      color: glowColor.withValues(alpha: 0.72),
-                                      blurRadius: 14,
+                        onLongPress: slice.track == null
+                            ? null
+                            : () {
+                                RiVibeHaptics.light();
+                                showLyricShareSheet(
+                                  context,
+                                  track: slice.track!,
+                                  lines: shareLines,
+                                  initialIndex: idx,
+                                  accentColor: slice.accentColor,
+                                );
+                              },
+                        child: AnimatedOpacity(
+                          duration: animDuration,
+                          curve: Curves.easeOutCubic,
+                          opacity: lineAlpha,
+                          child: AnimatedContainer(
+                            duration: animDuration,
+                            curve: Curves.easeOutCubic,
+                            margin: const EdgeInsets.symmetric(vertical: 2),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: active ? 11 : 7,
+                            ),
+                            decoration: BoxDecoration(
+                              color: active
+                                  ? glowColor.withValues(alpha: 0.14)
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border(
+                                left: BorderSide(
+                                  color: active ? glowColor : Colors.transparent,
+                                  width: 3,
+                                ),
+                              ),
+                            ),
+                            child: AnimatedScale(
+                              scale: active ? 1.03 : 1.0,
+                              alignment: Alignment.centerLeft,
+                              duration: animDuration,
+                              curve: Curves.easeOutCubic,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  AnimatedDefaultTextStyle(
+                                    duration: animDuration,
+                                    curve: Curves.easeOutCubic,
+                                    style: TextStyle(
+                                      fontSize: (active ? 16.0 : 14.0) * fontScale,
+                                      height: active ? 1.28 : 1.32,
+                                      fontWeight: active ? FontWeight.w800 : FontWeight.w500,
+                                      color: RiVibeColors.textPrimary,
+                                      shadows: active
+                                          ? [
+                                              Shadow(
+                                                color: glowColor.withValues(alpha: 0.78),
+                                                blurRadius: 16,
+                                              ),
+                                              Shadow(
+                                                color: glowColor.withValues(alpha: 0.36),
+                                                blurRadius: 30,
+                                              ),
+                                            ]
+                                          : null,
                                     ),
-                                    Shadow(
-                                      color: glowColor.withValues(alpha: 0.34),
-                                      blurRadius: 28,
+                                    child: Text(line.text),
+                                  ),
+                                  if (showRoman)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 3),
+                                      child: Text(
+                                        LyricRomanizer.romanize(line.text),
+                                        style: TextStyle(
+                                          fontSize: 11.5 * fontScale,
+                                          fontStyle: FontStyle.italic,
+                                          color: active
+                                              ? const Color(0xE0E2D9FD)
+                                              : RiVibeColors.textPrimary.withValues(alpha: 0.75),
+                                        ),
+                                      ),
                                     ),
-                                  ]
-                                : null,
-                          ),
-                        ),
-                        if (showRoman)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 3),
-                            child: Text(
-                              LyricRomanizer.romanize(line.text),
-                              style: TextStyle(
-                                fontSize: 11.5 * fontScale,
-                                fontStyle: FontStyle.italic,
-                                color: active
-                                    ? const Color(0xE0E2D9FD)
-                                    : RiVibeColors.textPrimary
-                                        .withValues(alpha: (lineAlpha * 0.75).clamp(0.28, 0.7)),
+                                ],
                               ),
                             ),
                           ),
-                      ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                if (_userPausedAutoScroll && activeIdx >= 0)
+                  Positioned(
+                    right: 16,
+                    bottom: 14,
+                    child: FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xE6171C28),
+                        foregroundColor: RiVibeColors.textPrimary,
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        shape: const StadiumBorder(),
+                      ),
+                      onPressed: () {
+                        RiVibeHaptics.selection();
+                        _autoScrollResumeTimer?.cancel();
+                        setState(() => _userPausedAutoScroll = false);
+                        _scheduleAutoScroll(
+                          activeIdx: activeIdx,
+                          totalCount: synced.length,
+                          disableAnimations: disableAnimations,
+                          force: true,
+                        );
+                      },
+                      icon: const Icon(Icons.my_location_rounded, size: 15),
+                      label: const Text('Follow sync', style: TextStyle(fontSize: 12)),
                     ),
                   ),
-                );
-              },
+              ],
             ),
           ),
         ],

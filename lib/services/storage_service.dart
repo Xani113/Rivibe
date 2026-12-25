@@ -40,6 +40,21 @@ class StorageService {
   static const _keyRecentSearches = 'rivibe_recent_searches_v1';
   static const _keySettings = 'rivibe_player_settings_v1';
   static const _keyActiveAccount = 'rivibe_active_account_v1';
+  static const _keyOnboardingDone = 'rivibe_onboarding_done_v1';
+
+  bool loadOnboardingCompleted() {
+    try {
+      return _prefs.getBool(_keyOnboardingDone) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> saveOnboardingCompleted(bool completed) async {
+    try {
+      await _prefs.setBool(_keyOnboardingDone, completed);
+    } catch (_) {}
+  }
 
   UserAccount? loadActiveAccount() {
     try {

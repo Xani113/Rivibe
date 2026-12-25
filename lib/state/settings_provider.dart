@@ -175,9 +175,6 @@ class SettingsNotifier extends Notifier<PlayerSettings> {
   void setPureBlackOled(bool enabled) =>
       _applyUpdate(state.copyWith(pureBlackOled: enabled));
 
-  void setAccentPreset(String preset) =>
-      _applyUpdate(state.copyWith(accentPreset: preset));
-
   void setHapticsEnabled(bool enabled) =>
       _applyUpdate(state.copyWith(hapticsEnabled: enabled));
 
