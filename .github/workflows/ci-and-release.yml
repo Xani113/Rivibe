@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   verify-flutter:
-    name: Analyze, Test & Verify Backend
+    name: Analyze & Test Flutter APK
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -29,15 +29,16 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: backend/package-lock.json
-      - run: npm --prefix backend ci --prefer-offline --no-audit --no-fund
-      - run: npm --prefix backend run typecheck
-      - run: npm --prefix backend test
-      - run: npm --prefix backend run build
+      # Backend/website CI paused for now (APK-only mode); uncomment to re-enable.
+      # - uses: actions/setup-node@v4
+      #   with:
+      #     node-version: 22
+      #     cache: npm
+      #     cache-dependency-path: backend/package-lock.json
+      # - run: npm --prefix backend ci --prefer-offline --no-audit --no-fund
+      # - run: npm --prefix backend run typecheck
+      # - run: npm --prefix backend test
+      # - run: npm --prefix backend run build
 
   build-android-apk:
     name: Build Release APKs, AAB & Measure Sizes
