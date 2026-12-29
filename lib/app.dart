@@ -20,6 +20,7 @@ import 'state/library_provider.dart';
 import 'state/overlay_provider.dart';
 import 'state/player_provider.dart';
 import 'state/settings_provider.dart';
+import 'widgets/frosted.dart';
 import 'widgets/account_auth_sheet.dart';
 import 'widgets/artist_info_modal.dart';
 import 'widgets/category_browse_sheet.dart';
@@ -341,43 +342,27 @@ class _TabContentStackState extends ConsumerState<_TabContentStack> {
   @override
   Widget build(BuildContext context) {
     final activeTab = ref.watch(overlayProvider.select((s) => s.activeTab));
-    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     _activatedTabs.add(activeTab.index);
 
-    final stack = IndexedStack(
-      index: activeTab.index,
-      children: [
-        const HomeScreen(),
-        _activatedTabs.contains(AppTab.search.index)
-            ? SearchScreen(focusNode: widget.searchFocusNode)
-            : const SizedBox.shrink(),
-        _activatedTabs.contains(AppTab.library.index)
-            ? const LibraryScreen()
-            : const SizedBox.shrink(),
-        _activatedTabs.contains(AppTab.history.index)
-            ? const HistoryScreen()
-            : const SizedBox.shrink(),
-        _activatedTabs.contains(AppTab.stats.index)
-            ? const StatsScreen()
-            : const SizedBox.shrink(),
-      ],
-    );
-
-    if (disableAnimations) return stack;
-
-    return TweenAnimationBuilder<double>(
-      key: ValueKey('tab-anim-${activeTab.index}'),
-      tween: Tween<double>(begin: 0.0, end: 1.0),
-      duration: const Duration(milliseconds: 210),
-      curve: Curves.easeOutCubic,
-      builder: (_, t, child) => Opacity(
-        opacity: 0.35 + 0.65 * t,
-        child: Transform.translate(
-          offset: Offset(0, (1.0 - t) * 10),
-          child: child,
-        ),
+    return RepaintBoundary(
+      child: IndexedStack(
+        index: activeTab.index,
+        children: [
+          const HomeScreen(),
+          _activatedTabs.contains(AppTab.search.index)
+              ? SearchScreen(focusNode: widget.searchFocusNode)
+              : const SizedBox.shrink(),
+          _activatedTabs.contains(AppTab.library.index)
+              ? const LibraryScreen()
+              : const SizedBox.shrink(),
+          _activatedTabs.contains(AppTab.history.index)
+              ? const HistoryScreen()
+              : const SizedBox.shrink(),
+          _activatedTabs.contains(AppTab.stats.index)
+              ? const StatsScreen()
+              : const SizedBox.shrink(),
+        ],
       ),
-      child: stack,
     );
   }
 }
@@ -410,11 +395,8 @@ class _ObsidianTopBar extends ConsumerWidget {
 
     return RepaintBoundary(
       child: DecoratedBox(
-        decoration: const BoxDecoration(
-          color: Color(0xEB090B10),
-          border: Border(
-            bottom: BorderSide(color: RiVibeColors.borderSubtle),
-          ),
+        decoration: BoxDecoration(
+          color: Theme.of(context).scaffoldBackgroundColor,
         ),
         child: SafeArea(
           top: true,
@@ -590,7 +572,7 @@ class _BottomDockLayer extends ConsumerWidget {
             children: [
               if (showShuffleFab)
                 Padding(
-                  padding: const EdgeInsets.only(right: 20, bottom: 12),
+                  padding: const EdgeInsets.only(right: 18, bottom: 10),
                   child: _GlobalShuffleFab(activeTab: activeTab),
                 ),
               if (playbackNotice != null)
@@ -689,7 +671,7 @@ class _GlobalShuffleFab extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
-    return FloatingActionButton(
+    return FloatingActionButton.small(
       key: const ValueKey('global-shuffle-fab'),
       heroTag: 'global_shuffle_fab',
       tooltip: 'Shuffle play',
@@ -772,7 +754,7 @@ class _ToastOverlayLayer extends ConsumerWidget {
     return Positioned(
       left: 20,
       right: 20,
-      bottom: nowPlayingOpen ? safeBottom + 86 : safeBottom + 152,
+      bottom: nowPlayingOpen ? safeBottom + 86 : safeBottom + 164,
       child: IgnorePointer(
         child: Center(
           child: AnimatedSwitcher(
@@ -837,67 +819,80 @@ class _ObsidianBottomNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final safeBottom = MediaQuery.paddingOf(context).bottom;
-    final bottomInset = math.max(2.0, safeBottom - 4.0);
-
+    final bottomInset = math.max(6.0, safeBottom - 2.0);
+    final animMs = MediaQuery.disableAnimationsOf(context) ? 0 : 200;
     final navBase = Theme.of(context).scaffoldBackgroundColor;
-    return Material(
-      type: MaterialType.transparency,
-      child: Container(
-        key: const ValueKey('bottom-nav-bar'),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            stops: const [0.0, 0.35, 1.0],
-            colors: [
-              navBase.withValues(alpha: 0.0),
-              navBase.withValues(alpha: 0.72),
-              navBase.withValues(alpha: 0.94),
-            ],
-          ),
+
+    return Container(
+      key: const ValueKey('bottom-nav-bar'),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            navBase.withValues(alpha: 0.0),
+            navBase.withValues(alpha: 0.86),
+          ],
         ),
-        padding: EdgeInsets.only(top: 6, bottom: bottomInset),
+      ),
+      padding: EdgeInsets.fromLTRB(12, 2, 12, bottomInset),
+      child: Frosted(
+        radius: 25,
         child: SizedBox(
-          height: 46,
-          child: Row(
-            children: _items.map((item) {
-              final selected = activeTab == item.tab;
-              final fg = selected
-                  ? Colors.white
-                  : Colors.white.withValues(alpha: 0.65);
-              return Expanded(
-                child: Semantics(
-                  button: true,
-                  selected: selected,
-                  label: item.label,
-                  child: InkWell(
-                    onTap: () => onSelect(item.tab),
-                    borderRadius: BorderRadius.circular(12),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          selected ? item.activeIcon : item.icon,
-                          size: 22,
-                          color: fg,
+          height: 48,
+          child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _items.map((item) {
+                final selected = activeTab == item.tab;
+                final fg = selected
+                    ? Colors.white
+                    : Colors.white.withValues(alpha: 0.58);
+                return Expanded(
+                  child: Semantics(
+                    button: true,
+                    selected: selected,
+                    label: item.label,
+                    child: InkWell(
+                      onTap: () => onSelect(item.tab),
+                      customBorder: const StadiumBorder(),
+                      child: AnimatedContainer(
+                        duration: Duration(milliseconds: animMs),
+                        curve: Curves.easeOutCubic,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: selected ? 0.13 : 0.0),
+                          borderRadius: BorderRadius.circular(999),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          item.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                            color: fg,
-                          ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Icon(
+                              selected ? item.activeIcon : item.icon,
+                              size: 20,
+                              color: fg,
+                            ),
+                            Text(
+                              item.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textScaler: MediaQuery.textScalerOf(context)
+                                  .clamp(maxScaleFactor: 1.2),
+                              style: TextStyle(
+                                fontSize: 10,
+                                height: 1.2,
+                                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                color: fg,
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
-                ),
-              );
-            }).toList(growable: false),
+                );
+              }).toList(growable: false),
+            ),
           ),
         ),
       ),

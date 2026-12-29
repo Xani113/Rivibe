@@ -92,6 +92,10 @@ class MusicApiService {
     r'\b(cover|karaoke|made famous|originally performed|in the style of|tribute|fingerstyle|slowed|reverb|8d audio|nightcore|sped up|bass boosted|tutorial|lesson|reaction|chords|instrumental version|acoustic cover|piano version|guitar version|vocal cover|drum cover)\b',
     caseSensitive: false,
   );
+  static final RegExp _videoVersionRe = RegExp(
+    r'\b(official video|music video|official music video|official mv|full video|lyric video|lyrics video|visualizer|live at|live performance|live session|4k video|hd video|video song)\b',
+    caseSensitive: false,
+  );
 
   /// Ranks tracks for search relevance and popularity so official/famous
   /// hits appear ahead of amateur covers, karaoke, or unrelated remixes.
@@ -152,6 +156,8 @@ class MusicApiService {
         .map((m) => m.group(0)!.toLowerCase())
         .toSet();
     final wantsDerivative = requestedDerivatives.isNotEmpty;
+    final wantsVideo = _videoVersionRe.hasMatch(nq) ||
+        RegExp(r'\b(video|mv|live|visualizer)\b', caseSensitive: false).hasMatch(nq);
     final isSemantic = !wantsDerivative && isSemanticOrLyricQuery(query, tracks);
 
     int scoreFor(Track track, int idx) {
@@ -211,6 +217,16 @@ class MusicApiService {
       }
       if (!wantsDerivative && track.title.contains('|') && !query.contains('|')) {
         score -= 35;
+      }
+      // Prefer clean studio/album audio over music video uploads (which often have
+      // extra intro sounds, dialogue, skits, or pauses) unless explicitly requested.
+      if (!wantsVideo && _videoVersionRe.hasMatch(combinedRaw)) {
+        score -= 48;
+      } else if (!wantsVideo &&
+          track.album.trim().isNotEmpty &&
+          track.album.trim().toLowerCase() != 'single' &&
+          !_videoVersionRe.hasMatch(track.album)) {
+        score += 12;
       }
       return score;
     }

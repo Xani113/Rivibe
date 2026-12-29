@@ -682,34 +682,14 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
     }
 
     private void requestFocus() {
-        if (audioManager == null) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (focusRequest == null) {
-                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                        .setAudioAttributes(new AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                                .build())
-                        .setOnAudioFocusChangeListener(focusChangeListener)
-                        .build();
-            }
-            audioManager.requestAudioFocus(focusRequest);
-        } else {
-            audioManager.requestAudioFocus(
-                    focusChangeListener,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN
-            );
-        }
+        // Intentionally no-op: Chromium WebView's internal AudioFocusDelegate already
+        // requests and manages system AUDIOFOCUS_GAIN for the embedded YouTube IFrame.
+        // Requesting a separate AudioFocusRequest here causes Chromium and
+        // IframeMedia3Player to ping-pong AUDIOFOCUS_LOSS (-1) and pause playback.
     }
 
     private void abandonFocus() {
-        if (audioManager == null) return;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && focusRequest != null) {
-            audioManager.abandonAudioFocusRequest(focusRequest);
-        } else {
-            audioManager.abandonAudioFocus(focusChangeListener);
-        }
+        // Managed by Chromium WebView's AudioFocusDelegate alongside iframeEngine.pause()/stop().
     }
 
     private void registerBecomingNoisyReceiver() {

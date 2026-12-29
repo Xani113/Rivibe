@@ -8,6 +8,7 @@ import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../state/settings_provider.dart';
 import 'artwork_image.dart';
+import 'frosted.dart';
 
 class PlayerBar extends ConsumerWidget {
   const PlayerBar({super.key});
@@ -19,10 +20,15 @@ class PlayerBar extends ConsumerWidget {
         (s) => (
           track: s.currentTrack,
           isPlaying: s.isPlaying,
+          accentColor: s.activeTint.accentColor,
         ),
       ),
     );
     final track = slice.track;
+    final dynamicTint = ref.watch(
+      settingsProvider.select((s) => s.dynamicAlbumTint),
+    );
+    final tint = dynamicTint ? slice.accentColor : RiVibeColors.accent;
     final liked = ref.watch(
       libraryProvider.select(
         (s) => track != null && s.tasteProfile.likedTrackIds.contains(track.id),
@@ -38,7 +44,7 @@ class PlayerBar extends ConsumerWidget {
 
     return RepaintBoundary(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
         child: Semantics(
           container: true,
           label: miniSummary,
@@ -64,31 +70,27 @@ class PlayerBar extends ConsumerWidget {
               playerNotifier.prevTrack();
             }
           },
-          child: Material(
-            color: const Color(0xF20D1018),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(18),
-              side: BorderSide(color: Colors.white.withValues(alpha: 0.11)),
+          child: Frosted(
+            radius: 26,
+            color: Color.alphaBlend(
+              tint.withValues(alpha: 0.14),
+              const Color(0xD114151C),
             ),
-            elevation: 10,
-            shadowColor: Colors.black.withValues(alpha: 0.52),
-            clipBehavior: Clip.antiAlias,
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const _MiniPlayerProgressBar(),
                 InkWell(
                   onTap: () => overlayNotifier.openNowPlaying(),
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    padding: const EdgeInsets.fromLTRB(10, 9, 10, 6),
                     child: Row(
                       children: [
                         ArtworkImage(
                           src: track?.artworkUrl,
                           youtubeVideoId: track?.youtubeVideoId,
-                          width: 44,
-                          height: 44,
-                          borderRadius: BorderRadius.circular(10),
+                          width: 48,
+                          height: 48,
+                          borderRadius: BorderRadius.circular(16),
                           keepPreviousImage: true,
                         ),
                         const SizedBox(width: 10),
@@ -102,8 +104,8 @@ class PlayerBar extends ConsumerWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
                                   color: RiVibeColors.textPrimary,
                                 ),
                               ),
@@ -133,19 +135,6 @@ class PlayerBar extends ConsumerWidget {
                               color: liked ? RiVibeColors.accentBright : RiVibeColors.textSecondary,
                             ),
                           ),
-                        IconButton(
-                          tooltip: 'Previous track',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () {
-                            RiVibeHaptics.light();
-                            playerNotifier.prevTrack();
-                          },
-                          icon: const Icon(
-                            Icons.skip_previous_rounded,
-                            size: 22,
-                            color: RiVibeColors.textPrimary,
-                          ),
-                        ),
                         InkWell(
                           customBorder: const CircleBorder(),
                           onTap: () {
@@ -156,8 +145,8 @@ class PlayerBar extends ConsumerWidget {
                             button: true,
                             label: slice.isPlaying ? 'Pause' : 'Play',
                             child: Container(
-                              width: 36,
-                              height: 36,
+                              width: 40,
+                              height: 40,
                               decoration: const BoxDecoration(
                                 color: RiVibeColors.textPrimary,
                                 shape: BoxShape.circle,
@@ -198,6 +187,10 @@ class PlayerBar extends ConsumerWidget {
                     ),
                   ),
                 ),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(24, 0, 24, 3),
+                  child: _MiniPlayerProgressBar(),
+                ),
               ],
             ),
           ),
@@ -231,7 +224,7 @@ class _MiniPlayerProgressBar extends ConsumerWidget {
 
     return RepaintBoundary(
       child: SizedBox(
-        height: 2.5,
+        height: 2,
         width: double.infinity,
         child: ColoredBox(
           color: Colors.white.withValues(alpha: 0.10),

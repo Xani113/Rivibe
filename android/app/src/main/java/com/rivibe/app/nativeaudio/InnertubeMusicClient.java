@@ -343,14 +343,8 @@ public final class InnertubeMusicClient {
             mergeOrder.add(broadParsed);
             mergeOrder.add(songParsed);
         } else {
-            // Keep YT Music's Top Result card (#1) first, then canonical Songs list, then rest of broad search
-            if (broadParsed.length() > 0
-                    && broadParsed.optJSONObject(0) != null
-                    && broadParsed.optJSONObject(0).optBoolean("isTopResult", false)) {
-                JSONArray topOnly = new JSONArray();
-                topOnly.put(broadParsed.optJSONObject(0));
-                mergeOrder.add(topOnly);
-            }
+            // Prioritize canonical Songs (official studio/album audio tracks without video
+            // intros/skits/pauses) ahead of broad search / music video Top Result cards.
             mergeOrder.add(songParsed);
             mergeOrder.add(broadParsed);
         }

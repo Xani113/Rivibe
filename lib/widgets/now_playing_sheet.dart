@@ -141,12 +141,16 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
     final libraryNotifier = ref.read(libraryProvider.notifier);
     final playerNotifier = ref.read(playerProvider.notifier);
 
+    final pureBlack = ref.read(settingsProvider).pureBlackOled;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: const Color(0xFF0E121B),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      backgroundColor: pureBlack ? Colors.black : Theme.of(context).colorScheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: pureBlack ? 0.14 : 0.08),
+        ),
       ),
       builder: (ctx) => Consumer(
         builder: (ctx, modalRef, _) {
@@ -1260,8 +1264,9 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                                           maxLines: 2,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                            fontSize: 23,
-                                            fontWeight: FontWeight.w700,
+                                            fontSize: 26,
+                                            fontWeight: FontWeight.w800,
+                                            letterSpacing: -0.5,
                                             height: 1.15,
                                             color: RiVibeColors.textPrimary,
                                           ),

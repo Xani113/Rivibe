@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:rivibe/app.dart';
 import 'package:rivibe/core/theme.dart';
@@ -471,10 +470,6 @@ Future<ProviderContainer> _pumpRiVibeApp(
 }
 
 void main() {
-  setUpAll(() {
-    GoogleFonts.config.allowRuntimeFetching = false;
-  });
-
   testWidgets('PlaylistCover renders heart emblem specifically for Liked Songs playlist',
       (tester) async {
     const liked = Playlist(

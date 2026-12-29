@@ -73,7 +73,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final overlayNotifier = ref.read(overlayProvider.notifier);
 
     final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
-    final bottomPad = 122.0 + keyboardInset;
+    final bottomPad = 190.0 + keyboardInset;
     final query = libSlice.searchQuery;
     final hasQuery = query.trim().isNotEmpty;
     final results = libSlice.searchResults;
@@ -96,6 +96,50 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final suggestions = hasQuery ? libSlice.searchSuggestions : const <String>[];
     final searchPlaylists = hasQuery ? libSlice.searchPlaylists : const <RemotePlaylistSummary>[];
     final likedIds = libSlice.likedIds;
+
+    Widget buildResult(UnifiedSearchItem item, {bool top = false}) {
+      switch (item) {
+        case UnifiedArtistSearchItem(:final artist):
+          return _ArtistResult(
+            key: ValueKey('search-artist-row-${artist.name}'),
+            artist: artist,
+            top: top,
+            onTap: () {
+              libraryNotifier.addRecentSearch(query);
+              overlayNotifier.openArtistInfo(
+                artist.name,
+                artist.tracks.isNotEmpty ? artist.tracks.first : null,
+              );
+            },
+          );
+        case UnifiedTrackSearchItem(:final track):
+          final active = playerSlice.currentTrackId == track.id;
+          return _TrackResult(
+            key: ValueKey('sr-${track.id}'),
+            track: track,
+            top: top,
+            isActive: active,
+            isPlaying: playerSlice.isPlaying,
+            isLiked: likedIds.contains(track.id),
+            onTap: () {
+              libraryNotifier.addRecentSearch(query);
+              playerNotifier.playTrack(track, appendSimilar: true);
+            },
+            onPlayButton: () {
+              libraryNotifier.addRecentSearch(query);
+              if (active) {
+                playerNotifier.togglePlay();
+              } else {
+                playerNotifier.playTrack(track, appendSimilar: true);
+              }
+            },
+            onToggleLike: () => libraryNotifier.toggleLike(track),
+            onOpenMenu: () => overlayNotifier.openTrackMenu(
+              TrackMenuTarget(track: track),
+            ),
+          );
+      }
+    }
 
     return CustomScrollView(
       scrollCacheExtent: const ScrollCacheExtent.pixels(300),
@@ -123,7 +167,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   hintText: 'What do you want to listen to?',
                   hintStyle: const TextStyle(color: RiVibeColors.textMuted, fontSize: 14),
                   filled: true,
-                  fillColor: const Color(0xFF141821),
+                  fillColor: RiVibeColors.bgElevated,
                   contentPadding: const EdgeInsets.symmetric(vertical: 11),
                   prefixIcon: hasQuery
                       ? IconButton(
@@ -159,11 +203,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                     },
                   ),
                   enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    borderSide: const BorderSide(color: RiVibeColors.borderSubtle),
+                    borderRadius: BorderRadius.circular(999),
+                    borderSide: BorderSide.none,
                   ),
                   focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(999),
                     borderSide: const BorderSide(color: RiVibeColors.accentBright),
                   ),
                 ),
@@ -215,17 +259,35 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   const SizedBox(height: 6),
                 ],
                 if (suggestions.isNotEmpty) ...[
-                  for (final s in suggestions)
-                    _SearchSuggestionRow(
-                      suggestion: s,
-                      query: effectiveUnifiedQuery,
-                      onSelect: () {
-                        widget.focusNode.unfocus();
-                        _applyQuery(s, commitHistory: true);
+                  SizedBox(
+                    height: 48,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: suggestions.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (_, idx) {
+                        final suggestion = suggestions[idx];
+                        return Center(
+                          child: ActionChip(
+                            avatar: const Icon(
+                              Icons.search_rounded,
+                              size: 16,
+                              color: RiVibeColors.textSecondary,
+                            ),
+                            label: Text(suggestion, style: const TextStyle(fontSize: 12.5)),
+                            backgroundColor: RiVibeColors.bgElevated,
+                            side: BorderSide.none,
+                            shape: const StadiumBorder(),
+                            onPressed: () {
+                              widget.focusNode.unfocus();
+                              _applyQuery(suggestion, commitHistory: true);
+                            },
+                          ),
+                        );
                       },
-                      onFill: () => _applyQuery(s),
                     ),
-                  const SizedBox(height: 6),
+                  ),
+                  const SizedBox(height: 4),
                 ],
                 if ((libSlice.isSearching || libSlice.isLoadingArtistProfile) &&
                     unifiedItems.isEmpty &&
@@ -312,10 +374,24 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
             ]),
           ),
         ),
+        if (hasQuery && unifiedItems.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            sliver: SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('TOP RESULT', style: _resultHeader),
+                  const SizedBox(height: 8),
+                  buildResult(unifiedItems.first, top: true),
+                ],
+              ),
+            ),
+          ),
         if (hasQuery && searchPlaylists.isNotEmpty)
           SliverToBoxAdapter(
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 0, 12),
+              padding: const EdgeInsets.fromLTRB(16, 16, 0, 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -330,7 +406,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                   ),
                   const SizedBox(height: 8),
                   SizedBox(
-                    height: 168,
+                    height: 184,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.only(right: 16),
@@ -339,10 +415,10 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                       itemBuilder: (_, idx) {
                         final pl = searchPlaylists[idx];
                         return SizedBox(
-                          width: 122,
+                          width: 138,
                           child: InkWell(
                             key: ValueKey('search-playlist-${pl.id}'),
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(18),
                             onTap: () {
                               libraryNotifier.addRecentSearch(query);
                               if (pl.browseId.startsWith('local-pl:')) {
@@ -359,9 +435,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
                                 ArtworkImage(
                                   src: pl.artworkUrl,
                                   youtubeVideoId: pl.youtubeVideoId,
-                                  width: 122,
-                                  height: 122,
-                                  borderRadius: BorderRadius.circular(14),
+                                  width: 138,
+                                  height: 138,
+                                  borderRadius: BorderRadius.circular(18),
                                 ),
                                 const SizedBox(height: 6),
                                 Text(
@@ -394,44 +470,19 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               ),
             ),
           ),
+        if (hasQuery && unifiedItems.length > 1)
+          const SliverPadding(
+            padding: EdgeInsets.fromLTRB(16, 20, 16, 4),
+            sliver: SliverToBoxAdapter(
+              child: Text('MORE RESULTS', style: _resultHeader),
+            ),
+          ),
         if (hasQuery && unifiedItems.isNotEmpty)
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(16, 4, 16, bottomPad),
+            padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
             sliver: SliverList.builder(
-              itemCount: unifiedItems.length,
-              itemBuilder: (_, idx) {
-                final item = unifiedItems[idx];
-                switch (item) {
-                  case UnifiedArtistSearchItem(:final artist):
-                    return _SpotifyArtistResultTile(
-                      key: ValueKey('search-artist-row-${artist.name}'),
-                      artist: artist,
-                      onTap: () {
-                        if (hasQuery) libraryNotifier.addRecentSearch(query);
-                        overlayNotifier.openArtistInfo(
-                          artist.name,
-                          artist.tracks.isNotEmpty ? artist.tracks.first : null,
-                        );
-                      },
-                    );
-                  case UnifiedTrackSearchItem(:final track):
-                    return _SpotifyTrackResultTile(
-                      key: ValueKey('sr-${track.id}'),
-                      track: track,
-                      isActive: playerSlice.currentTrackId == track.id,
-                      isPlaying: playerSlice.isPlaying,
-                      isLiked: likedIds.contains(track.id),
-                      onTap: () {
-                        if (hasQuery) libraryNotifier.addRecentSearch(query);
-                        playerNotifier.playTrack(track, appendSimilar: true);
-                      },
-                      onToggleLike: () => libraryNotifier.toggleLike(track),
-                      onOpenMenu: () => overlayNotifier.openTrackMenu(
-                        TrackMenuTarget(track: track),
-                      ),
-                    );
-                }
-              },
+              itemCount: unifiedItems.length - 1,
+              itemBuilder: (_, idx) => buildResult(unifiedItems[idx + 1]),
             ),
           )
         else if (!hasQuery)
@@ -501,85 +552,23 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   }
 }
 
-class _SearchSuggestionRow extends StatelessWidget {
-  const _SearchSuggestionRow({
-    required this.suggestion,
-    required this.query,
-    required this.onSelect,
-    required this.onFill,
-  });
+const TextStyle _resultHeader = TextStyle(
+  fontSize: 11,
+  fontWeight: FontWeight.w700,
+  letterSpacing: 1.0,
+  color: RiVibeColors.textMuted,
+);
 
-  final String suggestion;
-  final String query;
-  final VoidCallback onSelect;
-  final VoidCallback onFill;
-
-  @override
-  Widget build(BuildContext context) {
-    final cleanQ = query.trim().toLowerCase();
-    final lowerS = suggestion.toLowerCase();
-    final startsWithPrefix = cleanQ.isNotEmpty && lowerS.startsWith(cleanQ);
-
-    return InkWell(
-      onTap: onSelect,
-      borderRadius: BorderRadius.circular(10),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-        child: Row(
-          children: [
-            const Icon(Icons.search_rounded, size: 19, color: RiVibeColors.textSecondary),
-            const SizedBox(width: 14),
-            Expanded(
-              child: startsWithPrefix
-                  ? RichText(
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      text: TextSpan(
-                        style: const TextStyle(fontSize: 14.5, color: RiVibeColors.textPrimary),
-                        children: [
-                          TextSpan(
-                            text: suggestion.substring(0, cleanQ.length),
-                            style: const TextStyle(color: RiVibeColors.textSecondary),
-                          ),
-                          TextSpan(
-                            text: suggestion.substring(cleanQ.length),
-                            style: const TextStyle(fontWeight: FontWeight.w600),
-                          ),
-                        ],
-                      ),
-                    )
-                  : Text(
-                      suggestion,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 14.5, color: RiVibeColors.textPrimary),
-                    ),
-            ),
-            IconButton(
-              tooltip: 'Fill suggestion',
-              onPressed: onFill,
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(
-                Icons.north_west_rounded,
-                size: 18,
-                color: RiVibeColors.textSecondary,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SpotifyArtistResultTile extends ConsumerWidget {
-  const _SpotifyArtistResultTile({
+class _ArtistResult extends ConsumerWidget {
+  const _ArtistResult({
     super.key,
     required this.artist,
+    required this.top,
     required this.onTap,
   });
 
   final SearchArtistMatch artist;
+  final bool top;
   final VoidCallback onTap;
 
   @override
@@ -594,205 +583,283 @@ class _SpotifyArtistResultTile extends ConsumerWidget {
         : hasDedicatedPortrait
             ? artist.artworkUrl
             : '';
+    final size = top ? 92.0 : 56.0;
 
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-        child: Row(
-          children: [
-            ClipOval(
-              child: effectiveImg.isNotEmpty
-                  ? ArtworkImage(
-                      src: effectiveImg,
-                      width: 50,
-                      height: 50,
-                      keepPreviousImage: true,
-                      maxCacheDimension: 160,
-                    )
-                  : Container(
-                      width: 50,
-                      height: 50,
-                      color: RiVibeColors.bgElevated,
-                      alignment: Alignment.center,
-                      child: Text(
-                        artist.name.trim().isNotEmpty
-                            ? artist.name.trim()[0].toUpperCase()
-                            : '♪',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w700,
-                          color: RiVibeColors.textSecondary,
-                        ),
-                      ),
-                    ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          artist.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: RiVibeColors.textPrimary,
-                          ),
-                        ),
-                      ),
-                      if (artist.isVerified) ...[
-                        const SizedBox(width: 5),
-                        const Icon(
-                          Icons.verified_rounded,
-                          size: 15,
-                          color: Color(0xFF93E8AE),
-                        ),
-                      ],
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  const Text(
-                    'Artist',
+    final row = Row(
+      children: [
+        ClipOval(
+          child: effectiveImg.isNotEmpty
+              ? ArtworkImage(
+                  src: effectiveImg,
+                  width: size,
+                  height: size,
+                  keepPreviousImage: true,
+                  maxCacheDimension: 280,
+                )
+              : Container(
+                  width: size,
+                  height: size,
+                  color: RiVibeColors.accentSoft,
+                  alignment: Alignment.center,
+                  child: Text(
+                    artist.name.trim().isNotEmpty
+                        ? artist.name.trim()[0].toUpperCase()
+                        : '♪',
                     style: TextStyle(
-                      fontSize: 12.5,
-                      color: RiVibeColors.textSecondary,
+                      fontSize: top ? 32 : 20,
+                      fontWeight: FontWeight.w800,
+                      color: RiVibeColors.textPrimary,
                     ),
                   ),
+                ),
+        ),
+        SizedBox(width: top ? 16 : 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      artist.name,
+                      maxLines: top ? 2 : 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: top ? 22 : 15,
+                        fontWeight: top ? FontWeight.w800 : FontWeight.w600,
+                        color: RiVibeColors.textPrimary,
+                      ),
+                    ),
+                  ),
+                  if (artist.isVerified) ...[
+                    const SizedBox(width: 5),
+                    const Icon(Icons.verified_rounded, size: 16, color: Color(0xFF93E8AE)),
+                  ],
                 ],
               ),
-            ),
-          ],
+              const SizedBox(height: 3),
+              const Text(
+                'Artist',
+                style: TextStyle(fontSize: 12.5, color: RiVibeColors.textSecondary),
+              ),
+            ],
+          ),
+        ),
+        const Icon(Icons.chevron_right_rounded, color: RiVibeColors.textMuted),
+      ],
+    );
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Material(
+        color: top ? RiVibeColors.bgElevated : Colors.transparent,
+        borderRadius: BorderRadius.circular(top ? 24 : 16),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(top ? 24 : 16),
+          child: Padding(
+            padding: top
+                ? const EdgeInsets.all(14)
+                : const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+            child: row,
+          ),
         ),
       ),
     );
   }
 }
 
-class _SpotifyTrackResultTile extends StatelessWidget {
-  const _SpotifyTrackResultTile({
+class _TrackResult extends StatelessWidget {
+  const _TrackResult({
     super.key,
     required this.track,
+    required this.top,
     required this.isActive,
     required this.isPlaying,
     required this.isLiked,
     required this.onTap,
+    required this.onPlayButton,
     required this.onToggleLike,
     required this.onOpenMenu,
   });
 
   final Track track;
+  final bool top;
   final bool isActive;
   final bool isPlaying;
   final bool isLiked;
   final VoidCallback onTap;
+  final VoidCallback onPlayButton;
   final VoidCallback onToggleLike;
   final VoidCallback onOpenMenu;
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(12),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
-        child: Row(
+    final size = top ? 92.0 : 56.0;
+    final radius = BorderRadius.circular(top ? 18 : 12);
+
+    final artwork = SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ArtworkImage(
+            src: track.artworkUrl,
+            youtubeVideoId: track.youtubeVideoId,
+            width: size,
+            height: size,
+            borderRadius: radius,
+            keepPreviousImage: true,
+            maxCacheDimension: 280,
+          ),
+          if (isActive && isPlaying)
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.48),
+                borderRadius: radius,
+              ),
+              child: const Center(
+                child: EqualizerBars(color: RiVibeColors.accentBright, height: 16),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(
+          track.title,
+          maxLines: top ? 2 : 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: top ? 21 : 15,
+            fontWeight: top ? FontWeight.w800 : FontWeight.w600,
+            color: isActive ? RiVibeColors.accentBright : RiVibeColors.textPrimary,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Row(
           children: [
-            ArtworkImage(
-              src: track.artworkUrl,
-              youtubeVideoId: track.youtubeVideoId,
-              width: 50,
-              height: 50,
-              borderRadius: BorderRadius.circular(6),
-              keepPreviousImage: true,
-              maxCacheDimension: 160,
-            ),
-            const SizedBox(width: 12),
+            if (track.explicit)
+              Container(
+                margin: const EdgeInsets.only(right: 5),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(3),
+                ),
+                child: const Text(
+                  'E',
+                  style: TextStyle(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0A0C12),
+                  ),
+                ),
+              ),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
-                      color: isActive && isPlaying
-                          ? RiVibeColors.accentBright
-                          : RiVibeColors.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: [
-                      if (track.explicit)
-                        Container(
-                          margin: const EdgeInsets.only(right: 5),
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.22),
-                            borderRadius: BorderRadius.circular(3),
-                          ),
-                          child: const Text(
-                            'E',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w800,
-                              color: Color(0xFF0A0C12),
-                            ),
-                          ),
-                        ),
-                      Expanded(
-                        child: Text(
-                          'Song · ${track.artist}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: RiVibeColors.textSecondary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            IconButton(
-              tooltip: 'Track actions',
-              onPressed: onOpenMenu,
-              visualDensity: VisualDensity.compact,
-              icon: const Icon(
-                Icons.more_vert_rounded,
-                size: 19,
-                color: RiVibeColors.textSecondary,
-              ),
-            ),
-            IconButton(
-              tooltip: isLiked ? 'Remove from Liked' : 'Save to Liked',
-              onPressed: onToggleLike,
-              visualDensity: VisualDensity.compact,
-              icon: Icon(
-                isLiked ? Icons.check_circle_rounded : Icons.add_circle_outline_rounded,
-                size: 20,
-                color: isLiked ? RiVibeColors.accentBright : RiVibeColors.textSecondary,
+              child: Text(
+                'Song · ${track.artist}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12.5, color: RiVibeColors.textSecondary),
               ),
             ),
           ],
+        ),
+      ],
+    );
+
+    final likeButton = IconButton(
+      tooltip: isLiked ? 'Remove from Liked' : 'Save to Liked',
+      onPressed: onToggleLike,
+      visualDensity: VisualDensity.compact,
+      icon: Icon(
+        isLiked ? Icons.favorite_rounded : Icons.favorite_border_rounded,
+        size: 20,
+        color: isLiked ? RiVibeColors.accentBright : RiVibeColors.textSecondary,
+      ),
+    );
+    final menuButton = IconButton(
+      tooltip: 'Track actions',
+      onPressed: onOpenMenu,
+      visualDensity: VisualDensity.compact,
+      icon: const Icon(Icons.more_vert_rounded, size: 20, color: RiVibeColors.textSecondary),
+    );
+
+    final content = top
+        ? Column(
+            children: [
+              Row(
+                children: [
+                  artwork,
+                  const SizedBox(width: 16),
+                  Expanded(child: info),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  FilledButton.icon(
+                    onPressed: onPlayButton,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.white,
+                      foregroundColor: Colors.black,
+                      shape: const StadiumBorder(),
+                      padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+                    ),
+                    icon: Icon(
+                      isActive && isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      size: 22,
+                    ),
+                    label: Text(isActive && isPlaying ? 'Pause' : 'Play'),
+                  ),
+                  const Spacer(),
+                  likeButton,
+                  menuButton,
+                ],
+              ),
+            ],
+          )
+        : Row(
+            children: [
+              artwork,
+              const SizedBox(width: 14),
+              Expanded(child: info),
+              likeButton,
+              menuButton,
+            ],
+          );
+
+    final background = top
+        ? RiVibeColors.bgElevated
+        : (isActive ? RiVibeColors.accentSoft : Colors.transparent);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Material(
+        color: background,
+        borderRadius: BorderRadius.circular(top ? 24 : 16),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(top ? 24 : 16),
+          child: Padding(
+            padding: top
+                ? const EdgeInsets.all(14)
+                : const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+            child: content,
+          ),
         ),
       ),
     );
   }
 }
-
 
 // ─────────────────────────────────────────────
 //  Vibe & Genre Explore Card

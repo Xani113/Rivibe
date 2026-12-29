@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/semantics.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -11,6 +12,7 @@ import '../state/player_provider.dart';
 import '../widgets/artwork_image.dart';
 import '../widgets/onboarding_card.dart';
 import '../widgets/shimmer_skeleton.dart';
+import '../widgets/spotlight_hero.dart';
 import '../widgets/track_row.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -61,8 +63,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     final tracks = libSlice.homeTracks;
     final quickPicks = tracks.take(8).toList(growable: false);
-    final moreTracks = tracks.skip(8).take(12).toList(growable: false);
-    final recentStrip = libSlice.recentTracks.take(8).toList(growable: false);
+    // Spotlight uses songs beyond Quick Picks when there are enough of them.
+    final hasExtra = tracks.length > 8;
+    final spotlight = tracks.skip(hasExtra ? 8 : 0).take(5).toList(growable: false);
+    final moreTracks = tracks.skip(13).take(12).toList(growable: false);
+    final seenRecent = <String>{};
+    final recentStrip = libSlice.recentTracks
+        .where((t) => seenRecent.add('${t.title}|${t.artist}'.toLowerCase()))
+        .take(8)
+        .toList(growable: false);
     final likedIds = libSlice.likedIds;
     final pageCount = (quickPicks.length / 4).ceil();
 
@@ -84,33 +93,37 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               // First-run non-blocking welcome card
               const OnboardingCard(),
 
+              if (spotlight.isNotEmpty) ...[
+                SpotlightHero(
+                  tracks: spotlight,
+                  currentTrackId: playerSlice.currentTrackId,
+                  isPlaying: playerSlice.isPlaying,
+                  onPlay: (track) {
+                    if (playerSlice.currentTrackId == track.id) {
+                      playerNotifier.togglePlay();
+                    } else {
+                      playerNotifier.playTrack(
+                        track,
+                        contextTracks: tracks,
+                        appendSimilar: true,
+                      );
+                    }
+                  },
+                  onAddToQueue: playerNotifier.addToQueue,
+                  onOpenMenu: (track) => overlayNotifier.openTrackMenu(
+                    TrackMenuTarget(track: track),
+                  ),
+                ),
+                const SizedBox(height: 26),
+              ],
+
               // Quick Picks Header
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Semantics(
                     header: true,
-                    child: const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'START LISTENING',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 1.4,
-                            color: RiVibeColors.accentBright,
-                          ),
-                        ),
-                        Text(
-                          'Quick Picks',
-                          style: TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
+                    child: const Text('Quick Picks', style: _sectionTitle),
                   ),
                   if (quickPicks.isNotEmpty)
                     OutlinedButton(
@@ -120,10 +133,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         appendSimilar: true,
                       ),
                       style: OutlinedButton.styleFrom(
-                        backgroundColor: const Color(0xFF121620),
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.12),
-                        ),
+                        backgroundColor: RiVibeColors.bgElevated,
+                        side: BorderSide.none,
                         shape: const StadiumBorder(),
                         padding: const EdgeInsets.symmetric(
                           horizontal: 14,
@@ -152,7 +163,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 )
               else if (quickPicks.isNotEmpty)
                 SizedBox(
-                  height: math.min(4, quickPicks.length) * 66.0,
+                  height: math.min(4, quickPicks.length) * 74.0,
                   child: PageView.builder(
                     controller: pageCount > 1
                         ? _multiPageController
@@ -176,6 +187,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                   track: entry.value,
                                   index: pageIdx * 4 + entry.key,
                                   compact: true,
+                                  minimal: true,
                                   isActive:
                                       playerSlice.currentTrackId ==
                                       entry.value.id,
@@ -205,17 +217,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
               // Keep Listening Horizontal Strip
               if (recentStrip.isNotEmpty) ...[
-                const SizedBox(height: 18),
+                const SizedBox(height: 28),
                 Semantics(
                   header: true,
-                  child: const Text(
-                    'Keep Listening',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
+                  child: const Text('Keep Listening', style: _sectionTitle),
                 ),
                 const SizedBox(height: 10),
                 SizedBox(
-                  height: 174,
+                  height: 204,
                   child: ListView.separated(
                     scrollDirection: Axis.horizontal,
                     itemCount: recentStrip.length,
@@ -225,7 +234,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       return _SquareTrackCard(
                         key: ValueKey('recent-${track.id}'),
                         track: track,
-                        width: 118,
+                        width: 144,
                         isActive: playerSlice.currentTrackId == track.id,
                         isPlaying: playerSlice.isPlaying,
                         onPlay: () => playerNotifier.playTrack(
@@ -234,6 +243,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           appendSimilar: true,
                         ),
                         onAddToQueue: () => playerNotifier.addToQueue(track),
+                        onOpenMenu: () => overlayNotifier.openTrackMenu(
+                          TrackMenuTarget(track: track),
+                        ),
                       );
                     },
                   ),
@@ -245,7 +257,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         for (final shelf in libSlice.homeShelves)
           if (shelf.items.isNotEmpty)
             SliverPadding(
-              padding: const EdgeInsets.only(top: 18),
+              padding: const EdgeInsets.only(top: 28),
               sliver: SliverToBoxAdapter(
                 child: _HomeShelfSection(
                   shelf: shelf,
@@ -288,27 +300,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         if (moreTracks.isNotEmpty)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 20, 16, 10),
+            padding: const EdgeInsets.fromLTRB(16, 28, 16, 12),
             sliver: SliverToBoxAdapter(
               child: Semantics(
                 header: true,
-                child: const Text(
-                  'More to Explore',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
+                child: const Text('More to Explore', style: _sectionTitle),
               ),
             ),
           ),
         if (moreTracks.isNotEmpty)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 122),
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 190),
             sliver: SliverGrid.builder(
               itemCount: moreTracks.length,
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: 0.68,
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 200,
+                mainAxisSpacing: 16,
+                crossAxisSpacing: 14,
+                childAspectRatio: 0.76,
               ),
               itemBuilder: (_, idx) {
                 final track = moreTracks[idx];
@@ -323,17 +332,26 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     appendSimilar: true,
                   ),
                   onAddToQueue: () => playerNotifier.addToQueue(track),
+                  onOpenMenu: () => overlayNotifier.openTrackMenu(
+                    TrackMenuTarget(track: track),
+                  ),
                 );
               },
             ),
           )
         else
-          const SliverToBoxAdapter(child: SizedBox(height: 122)),
+          const SliverToBoxAdapter(child: SizedBox(height: 190)),
       ],
       ),
     );
   }
 }
+
+const TextStyle _sectionTitle = TextStyle(
+  fontSize: 21,
+  fontWeight: FontWeight.w800,
+  letterSpacing: -0.4,
+);
 
 class _HomeShelfSection extends StatelessWidget {
   const _HomeShelfSection({
@@ -438,13 +456,13 @@ class _HomeShelfSection extends StatelessWidget {
                 shelf.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                style: _sectionTitle,
               ),
             ),
           ],
           const SizedBox(height: 10),
           SizedBox(
-            height: 174,
+            height: 204,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               itemCount: shelf.items.length,
@@ -478,7 +496,7 @@ class _HomeShelfCard extends StatelessWidget {
     final collages = summary.collageArtworks;
 
     return SizedBox(
-      width: 116,
+      width: 144,
       child: Semantics(
         button: true,
         label:
@@ -493,7 +511,7 @@ class _HomeShelfCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
+                    borderRadius: BorderRadius.circular(18),
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
@@ -518,7 +536,7 @@ class _HomeShelfCard extends StatelessWidget {
                             youtubeVideoId: summary.youtubeVideoId.isNotEmpty
                                 ? summary.youtubeVideoId
                                 : null,
-                            maxCacheDimension: 200,
+                            maxCacheDimension: 360,
                           ),
                         if (showPlayBadge)
                           Positioned(
@@ -548,8 +566,8 @@ class _HomeShelfCard extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
                 if (summary.subtitle.isNotEmpty)
@@ -558,7 +576,7 @@ class _HomeShelfCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 10,
+                      fontSize: 11.5,
                       color: RiVibeColors.textMuted,
                     ),
                   ),
@@ -579,6 +597,7 @@ class _SquareTrackCard extends StatelessWidget {
     required this.isPlaying,
     required this.onPlay,
     required this.onAddToQueue,
+    required this.onOpenMenu,
     this.width,
   });
 
@@ -587,118 +606,81 @@ class _SquareTrackCard extends StatelessWidget {
   final bool isPlaying;
   final VoidCallback onPlay;
   final VoidCallback onAddToQueue;
+  final VoidCallback onOpenMenu;
   final double? width;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return SizedBox(
       width: width,
-      padding: const EdgeInsets.all(6),
-      decoration: BoxDecoration(
-        color: isActive
-            ? RiVibeColors.accent.withValues(alpha: 0.08)
-            : const Color(0xFF10131B),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: isActive
-              ? RiVibeColors.accentBright.withValues(alpha: 0.48)
-              : Colors.white.withValues(alpha: 0.07),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          AspectRatio(
-            aspectRatio: 1,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: onPlay,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ArtworkImage(
-                    src: track.artworkUrl,
-                    youtubeVideoId: track.youtubeVideoId,
-                    borderRadius: BorderRadius.circular(10),
-                    maxCacheDimension: 260,
-                  ),
-                  if (isActive)
-                    Positioned(
-                      right: 6,
-                      bottom: 6,
-                      child: Container(
-                        width: 26,
-                        height: 26,
-                        decoration: const BoxDecoration(
-                          color: RiVibeColors.accent,
-                          shape: BoxShape.circle,
-                        ),
-                        alignment: Alignment.center,
-                        child: isPlaying
-                            ? const EqualizerBars(
-                                color: Colors.white,
-                                height: 10,
-                              )
-                            : const Icon(
-                                Icons.play_arrow_rounded,
-                                size: 16,
-                                color: Colors.white,
-                              ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Row(
+      child: Semantics(
+        button: true,
+        label: '${track.title} by ${track.artist}',
+        customSemanticsActions: {
+          CustomSemanticsAction(label: 'Add ${track.title} to queue'): onAddToQueue,
+          CustomSemanticsAction(label: 'More options for ${track.title}'): onOpenMenu,
+        },
+        child: InkWell(
+          borderRadius: BorderRadius.circular(18),
+          onTap: onPlay,
+          onLongPress: onOpenMenu,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: InkWell(
-                  onTap: onPlay,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: isActive
-                              ? RiVibeColors.accentBright
-                              : RiVibeColors.textPrimary,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    ArtworkImage(
+                      src: track.artworkUrl,
+                      youtubeVideoId: track.youtubeVideoId,
+                      borderRadius: BorderRadius.circular(18),
+                      maxCacheDimension: 360,
+                    ),
+                    if (isActive)
+                      Positioned(
+                        right: 8,
+                        bottom: 8,
+                        child: Container(
+                          width: 30,
+                          height: 30,
+                          decoration: const BoxDecoration(
+                            color: RiVibeColors.accent,
+                            shape: BoxShape.circle,
+                          ),
+                          alignment: Alignment.center,
+                          child: isPlaying
+                              ? const EqualizerBars(color: Colors.white, height: 12)
+                              : const Icon(
+                                  Icons.play_arrow_rounded,
+                                  size: 18,
+                                  color: Colors.white,
+                                ),
                         ),
                       ),
-                      Text(
-                        track.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 10.5,
-                          color: RiVibeColors.textMuted,
-                        ),
-                      ),
-                    ],
-                  ),
+                  ],
                 ),
               ),
-              IconButton(
-                tooltip: 'Add ${track.title} to queue',
-                visualDensity: VisualDensity.compact,
-                padding: EdgeInsets.zero,
-                constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-                onPressed: onAddToQueue,
-                icon: const Icon(
-                  Icons.playlist_add_rounded,
-                  size: 16,
-                  color: RiVibeColors.textMuted,
+              const SizedBox(height: 8),
+              Text(
+                track.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: isActive ? RiVibeColors.accentBright : RiVibeColors.textPrimary,
                 ),
+              ),
+              Text(
+                track.artist,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11.5, color: RiVibeColors.textMuted),
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }

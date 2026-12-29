@@ -3,9 +3,9 @@ import 'package:material_ui/material_ui.dart';
 class RiVibeColors {
   const RiVibeColors._();
 
-  static const Color bgCanvas = Color(0xFF090B10);
-  static const Color bgSurface = Color(0xFF0F131B);
-  static const Color bgElevated = Color(0xFF161B26);
+  static const Color bgCanvas = Color(0xFF060608);
+  static const Color bgSurface = Color(0xFF0E0F14);
+  static const Color bgElevated = Color(0xFF181A22);
   static const Color bgOverlay = Color(0xE00B0E15);
   static const Color bgOledCanvas = Color(0xFF000000);
   static const Color bgOledSurface = Color(0xFF0A0A0D);

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:rivibe/models/music_models.dart';
 import 'package:rivibe/services/intent_link_handler.dart';
+import 'package:rivibe/services/music_apis.dart';
 import 'package:rivibe/services/native_audio_bridge.dart';
 import 'package:rivibe/services/storage_service.dart';
 import 'package:rivibe/state/app_providers.dart';
@@ -277,5 +278,50 @@ void main() {
     final barData = barNode.getSemanticsData();
     expect(barData.customSemanticsActionIds, isNotEmpty);
     handle.dispose();
+  });
+
+  test('rankSearchTracks prefers studio/album audio over music video unless requested', () {
+    const videoUpload = Track(
+      id: 'yt-vid',
+      title: 'Midnight Echo (Official Music Video)',
+      artist: 'Aurora Lane',
+      album: '',
+      artworkUrl: '',
+      youtubeVideoId: 'vid12345678',
+      streamType: StreamType.youtube,
+      durationSec: 260,
+      genres: ['indie'],
+      moods: ['chill'],
+      source: MusicProviderId.youtube,
+      popularity: 92,
+    );
+    const albumTrack = Track(
+      id: 'yt-aud',
+      title: 'Midnight Echo',
+      artist: 'Aurora Lane',
+      album: 'Neon Drift',
+      artworkUrl: '',
+      youtubeVideoId: 'aud12345678',
+      streamType: StreamType.youtube,
+      durationSec: 210,
+      genres: ['indie'],
+      moods: ['chill'],
+      source: MusicProviderId.youtube,
+      popularity: 85,
+    );
+
+    final defaultRanked = MusicApiService.rankSearchTracks(
+      'Midnight Echo',
+      const [videoUpload, albumTrack],
+      sortByPopularity: true,
+    );
+    expect(defaultRanked.first.id, 'yt-aud');
+
+    final videoRequested = MusicApiService.rankSearchTracks(
+      'Midnight Echo official video',
+      const [albumTrack, videoUpload],
+      sortByPopularity: true,
+    );
+    expect(videoRequested.first.id, 'yt-vid');
   });
 }

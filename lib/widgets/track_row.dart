@@ -13,6 +13,7 @@ class TrackRow extends StatelessWidget {
     required this.isPlaying,
     required this.isLiked,
     this.compact = false,
+    this.minimal = false,
     required this.onPlay,
     required this.onAddToQueue,
     required this.onToggleLike,
@@ -25,6 +26,9 @@ class TrackRow extends StatelessWidget {
   final bool isPlaying;
   final bool isLiked;
   final bool compact;
+
+  /// Larger artwork; Add to Queue moves into the overflow menu.
+  final bool minimal;
   final VoidCallback onPlay;
   final VoidCallback onAddToQueue;
   final VoidCallback onToggleLike;
@@ -69,23 +73,23 @@ class TrackRow extends StatelessWidget {
             child: Row(
               children: [
                 SizedBox(
-                  width: 44,
-                  height: 44,
+                  width: minimal ? 52 : 44,
+                  height: minimal ? 52 : 44,
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
                       ArtworkImage(
                         src: track.artworkUrl,
                         youtubeVideoId: track.youtubeVideoId,
-                        width: 44,
-                        height: 44,
-                        borderRadius: BorderRadius.circular(9),
+                        width: minimal ? 52 : 44,
+                        height: minimal ? 52 : 44,
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       if (isActive && isPlaying)
                         Container(
                           decoration: BoxDecoration(
                             color: Colors.black.withValues(alpha: 0.48),
-                            borderRadius: BorderRadius.circular(9),
+                            borderRadius: BorderRadius.circular(12),
                           ),
                           alignment: Alignment.center,
                           child: const EqualizerBars(color: RiVibeColors.accentBright, height: 14),
@@ -122,16 +126,17 @@ class TrackRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                IconButton(
-                  visualDensity: VisualDensity.compact,
-                  tooltip: 'Add ${track.title} to queue',
-                  onPressed: onAddToQueue,
-                  icon: const Icon(
-                    Icons.playlist_add_rounded,
-                    size: 19,
-                    color: RiVibeColors.textSecondary,
+                if (!minimal)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    tooltip: 'Add ${track.title} to queue',
+                    onPressed: onAddToQueue,
+                    icon: const Icon(
+                      Icons.playlist_add_rounded,
+                      size: 19,
+                      color: RiVibeColors.textSecondary,
+                    ),
                   ),
-                ),
                 IconButton(
                   visualDensity: VisualDensity.compact,
                   tooltip: isLiked ? 'Unlike ${track.title}' : 'Like ${track.title}',

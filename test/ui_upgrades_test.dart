@@ -1,6 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:rivibe/app.dart';
 import 'package:rivibe/core/haptics.dart';
@@ -75,10 +74,6 @@ class _NoopBridge implements NativeAudioBridge {
 }
 
 void main() {
-  setUpAll(() {
-    GoogleFonts.config.allowRuntimeFetching = false;
-  });
-
   test('PlayerSettings round-trips pureBlackOled and hapticsEnabled', () {
     const initial = PlayerSettings(
       pureBlackOled: true,

@@ -19,10 +19,65 @@ class TrackActionSheet extends ConsumerStatefulWidget {
   ConsumerState<TrackActionSheet> createState() => _TrackActionSheetState();
 }
 
-class _TrackActionSheetState extends ConsumerState<TrackActionSheet> {
+class _TrackActionSheetState extends ConsumerState<TrackActionSheet>
+    with SingleTickerProviderStateMixin {
   bool _showPlaylists = false;
   bool _showTrimControls = false;
   bool _showMatchWhy = false;
+  bool _isClosing = false;
+  late final AnimationController _entryController = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 280),
+    reverseDuration: const Duration(milliseconds: 190),
+  );
+  late final Animation<Offset> _slideAnimation = Tween<Offset>(
+    begin: const Offset(0, 1.0),
+    end: Offset.zero,
+  ).animate(
+    CurvedAnimation(
+      parent: _entryController,
+      curve: Curves.easeOutQuart,
+      reverseCurve: Curves.easeInCubic,
+    ),
+  );
+  late final Animation<double> _fadeAnimation = CurvedAnimation(
+    parent: _entryController,
+    curve: Curves.easeOutCubic,
+    reverseCurve: Curves.easeInCubic,
+  );
+  bool _didStartEntry = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_didStartEntry) {
+      _didStartEntry = true;
+      if (MediaQuery.disableAnimationsOf(context)) {
+        _entryController.value = 1.0;
+      } else {
+        _entryController.forward();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _entryController.dispose();
+    super.dispose();
+  }
+
+  void _closeSheet() {
+    if (_isClosing) return;
+    _isClosing = true;
+    final close = ref.read(overlayProvider.notifier).closeTrackMenu;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      close();
+      return;
+    }
+    _entryController.reverse().whenComplete(() {
+      if (mounted) close();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -30,9 +85,13 @@ class _TrackActionSheetState extends ConsumerState<TrackActionSheet> {
     final track = target.track;
     final playerState = ref.watch(playerProvider);
     final libraryState = ref.watch(libraryProvider);
+    final pureBlack = ref.watch(settingsProvider.select((s) => s.pureBlackOled));
     final playerNotifier = ref.read(playerProvider.notifier);
     final libraryNotifier = ref.read(libraryProvider.notifier);
     final overlayNotifier = ref.read(overlayProvider.notifier);
+
+    final sheetBg = pureBlack ? Colors.black : Theme.of(context).colorScheme.surface;
+    final elevatedBg = pureBlack ? const Color(0xFF0A0A0D) : RiVibeColors.bgElevated;
 
     final q = playerState.queue;
     final matchedIdx = (target.queueIndex != null &&
@@ -44,79 +103,87 @@ class _TrackActionSheetState extends ConsumerState<TrackActionSheet> {
     final inQueue = matchedIdx >= 0;
 
     return GestureDetector(
-      onTap: overlayNotifier.closeTrackMenu,
-      child: Material(
-        color: Colors.black.withValues(alpha: 0.65),
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: GestureDetector(
-            onTap: () {},
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: 460,
-                maxHeight: MediaQuery.sizeOf(context).height * 0.78,
-              ),
-              child: Material(
-                color: const Color(0xFF0E121B),
-                shape: const RoundedRectangleBorder(
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Container(
-                  width: double.infinity,
-                  decoration: BoxDecoration(
-                    border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.12))),
+      onTap: _closeSheet,
+      child: FadeTransition(
+        opacity: _fadeAnimation,
+        child: Material(
+          color: Colors.black.withValues(alpha: pureBlack ? 0.78 : 0.65),
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: SlideTransition(
+              position: _slideAnimation,
+              child: GestureDetector(
+                onTap: () {},
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: 460,
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.78,
                   ),
-                  padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 10),
-                  child: SwipeDownDismissSheet(
-                    onDismiss: overlayNotifier.closeTrackMenu,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 8, 12),
-                          child: Row(
-                            children: [
-                              ArtworkImage(
-                                src: track.artworkUrl,
-                                youtubeVideoId: track.youtubeVideoId,
-                                width: 46,
-                                height: 46,
-                                borderRadius: BorderRadius.circular(9),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      track.title,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 14.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: RiVibeColors.textPrimary,
-                                      ),
-                                    ),
-                                    Text(
-                                      '${track.artist} · ${formatDuration(track.durationSec.toDouble())}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                          fontSize: 12, color: RiVibeColors.textSecondary),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Close track menu',
-                                onPressed: overlayNotifier.closeTrackMenu,
-                                icon: const Icon(Icons.close_rounded, color: RiVibeColors.textSecondary),
-                              ),
-                            ],
+                  child: Material(
+                    color: sheetBg,
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Container(
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        border: Border(
+                          top: BorderSide(
+                            color: Colors.white.withValues(alpha: pureBlack ? 0.16 : 0.12),
                           ),
                         ),
+                      ),
+                      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 10),
+                      child: SwipeDownDismissSheet(
+                        onDismiss: _closeSheet,
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 4, 8, 12),
+                              child: Row(
+                                children: [
+                                  ArtworkImage(
+                                    src: track.artworkUrl,
+                                    youtubeVideoId: track.youtubeVideoId,
+                                    width: 46,
+                                    height: 46,
+                                    borderRadius: BorderRadius.circular(9),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          track.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: RiVibeColors.textPrimary,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${track.artist} · ${formatDuration(track.durationSec.toDouble())}',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              fontSize: 12, color: RiVibeColors.textSecondary),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Close track menu',
+                                    onPressed: _closeSheet,
+                                    icon: const Icon(Icons.close_rounded, color: RiVibeColors.textSecondary),
+                                  ),
+                                ],
+                              ),
+                            ),
                         const Divider(height: 1, color: RiVibeColors.borderSubtle),
                         Flexible(
                           child: SingleChildScrollView(
@@ -247,7 +314,7 @@ class _TrackActionSheetState extends ConsumerState<TrackActionSheet> {
                               margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
                               padding: const EdgeInsets.all(10),
                               decoration: BoxDecoration(
-                                color: RiVibeColors.bgElevated,
+                                color: elevatedBg,
                                 borderRadius: BorderRadius.circular(12),
                                 border: Border.all(color: RiVibeColors.borderSubtle),
                               ),
@@ -350,6 +417,8 @@ class _TrackActionSheetState extends ConsumerState<TrackActionSheet> {
     ),
   ),
 ),
+),
+),
 );
   }
 }
@@ -370,11 +439,12 @@ class _TrackTrimPanel extends ConsumerWidget {
     final startVal = trim.startSec.clamp(0.0, maxDur - 5.0);
     final endVal = trim.endSec > startVal + 2.0 ? trim.endSec.clamp(startVal + 2.0, maxDur) : maxDur;
 
+    final pureBlack = ref.watch(settingsProvider.select((s) => s.pureBlackOled));
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 2, 12, 6),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: RiVibeColors.bgElevated,
+        color: pureBlack ? const Color(0xFF0A0A0D) : RiVibeColors.bgElevated,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: RiVibeColors.borderSubtle),
       ),
