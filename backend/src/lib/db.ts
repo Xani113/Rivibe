@@ -290,6 +290,23 @@ export function createLibsqlAdapter(
   };
 }
 
+function stripEnvValue(value?: string | null): string {
+  if (!value) return '';
+  let trimmed = value.trim();
+  if (
+    trimmed.length >= 2 &&
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    trimmed = trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+function normalizeRemoteLibsqlUrl(value: string): string {
+  return stripEnvValue(value).replace(/\/+$/, '');
+}
+
 function resolveDbConfig(targetOrOptions?: string | CreateDbOptions): {
   kind: DbDriverKind;
   remoteUrl?: string;
@@ -309,17 +326,17 @@ function resolveDbConfig(targetOrOptions?: string | CreateDbOptions): {
     };
   }
 
-  const explicitTarget = options.url?.trim() || options.path?.trim();
+  const explicitTarget = stripEnvValue(options.url) || stripEnvValue(options.path);
   const authToken =
-    options.authToken?.trim() ||
-    (process.env.TURSO_AUTH_TOKEN ?? process.env.LIBSQL_AUTH_TOKEN ?? '').trim() ||
+    stripEnvValue(options.authToken) ||
+    stripEnvValue(process.env.TURSO_AUTH_TOKEN ?? process.env.LIBSQL_AUTH_TOKEN) ||
     undefined;
 
   if (explicitTarget) {
     if (isRemoteLibsqlUrl(explicitTarget)) {
       return {
         kind: 'turso',
-        remoteUrl: explicitTarget,
+        remoteUrl: normalizeRemoteLibsqlUrl(explicitTarget),
         authToken,
         skipSchemaInit: Boolean(options.skipSchemaInit),
       };
@@ -332,13 +349,15 @@ function resolveDbConfig(targetOrOptions?: string | CreateDbOptions): {
   }
 
   const envRemoteUrl =
-    (process.env.TURSO_DATABASE_URL ?? process.env.LIBSQL_DATABASE_URL ?? '').trim() ||
-    (isRemoteLibsqlUrl(process.env.DATABASE_URL) ? process.env.DATABASE_URL!.trim() : '');
+    stripEnvValue(process.env.TURSO_DATABASE_URL ?? process.env.LIBSQL_DATABASE_URL) ||
+    (isRemoteLibsqlUrl(stripEnvValue(process.env.DATABASE_URL))
+      ? stripEnvValue(process.env.DATABASE_URL)
+      : '');
 
   if (envRemoteUrl) {
     return {
       kind: 'turso',
-      remoteUrl: envRemoteUrl,
+      remoteUrl: normalizeRemoteLibsqlUrl(envRemoteUrl),
       authToken,
       skipSchemaInit: Boolean(options.skipSchemaInit),
     };

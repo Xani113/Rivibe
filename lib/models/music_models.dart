@@ -586,11 +586,11 @@ class ApiVault {
     this.backendUrl = '',
   });
 
-  /// Fixed default backend URL baked into release builds via
-  /// `--dart-define=RIVIBE_BACKEND_URL=https://...` (or set directly here once deployed).
+  /// Fixed default backend URL baked into release builds; can still be overridden
+  /// via `--dart-define=RIVIBE_BACKEND_URL=https://...` or Settings -> Sync Server URL.
   static const String defaultBackendUrl = String.fromEnvironment(
     'RIVIBE_BACKEND_URL',
-    defaultValue: '',
+    defaultValue: 'https://rivibe-hazel.vercel.app',
   );
 
   final int version;
