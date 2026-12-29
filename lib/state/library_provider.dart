@@ -1104,6 +1104,54 @@ class LibraryNotifier extends Notifier<LibraryState> {
     ref.read(authProvider.notifier).scheduleSyncFromLibrary();
   }
 
+  void reorderPlaylistTracks(String playlistId, int oldIndex, int newIndex) {
+    if (oldIndex == newIndex || oldIndex < 0 || newIndex < 0) return;
+
+    if (playlistId == 'pl-liked') {
+      final currentIds = List<String>.from(state.tasteProfile.likedTrackIds);
+      if (oldIndex >= currentIds.length || newIndex >= currentIds.length) return;
+      final moved = currentIds.removeAt(oldIndex);
+      currentIds.insert(newIndex, moved);
+      final nextTaste = state.tasteProfile.copyWith(likedTrackIds: currentIds);
+      final nextPlaylists = state.playlists.map((pl) {
+        if (pl.id != 'pl-liked') return pl;
+        return pl.copyWith(trackIds: currentIds);
+      }).toList();
+      final trackById = {for (final t in state.catalog) t.id: t};
+      state = state.copyWith(
+        tasteProfile: nextTaste,
+        playlists: nextPlaylists,
+        likedTracks: _computeIdsToTracks(currentIds, trackById),
+      );
+      unawaited(_storage.saveTasteProfile(nextTaste));
+      unawaited(_storage.savePlaylists(nextPlaylists));
+      ref.read(authProvider.notifier).scheduleSyncFromLibrary();
+      return;
+    }
+
+    final next = state.playlists.map((pl) {
+      if (pl.id != playlistId) return pl;
+      if (oldIndex >= pl.trackIds.length || newIndex >= pl.trackIds.length) {
+        return pl;
+      }
+      final ids = List<String>.from(pl.trackIds);
+      final movedId = ids.removeAt(oldIndex);
+      ids.insert(newIndex, movedId);
+
+      List<Track> reorderedTracks = pl.tracks;
+      if (pl.tracks.length == pl.trackIds.length) {
+        final copy = List<Track>.from(pl.tracks);
+        final movedTrack = copy.removeAt(oldIndex);
+        copy.insert(newIndex, movedTrack);
+        reorderedTracks = copy;
+      }
+      return pl.copyWith(trackIds: ids, tracks: reorderedTracks);
+    }).toList();
+    state = state.copyWith(playlists: next);
+    unawaited(_storage.savePlaylists(next));
+    ref.read(authProvider.notifier).scheduleSyncFromLibrary();
+  }
+
   void applyAccountSnapshot(AccountSnapshot snapshot) {
     if (snapshot.tracks.isNotEmpty) {
       registerTracks(snapshot.tracks);

@@ -117,6 +117,7 @@ public final class AudioQualityConfig {
         public final String contentCountry;
         public final int bassBoostStrength;
         public final int reverbPreset;
+        public final boolean smartCrossfade;
 
         public AudioEngineConfig(
                 int crossfadeSec,
@@ -138,7 +139,8 @@ public final class AudioQualityConfig {
                     pitchRatio,
                     contentCountry,
                     0,
-                    0
+                    0,
+                    false
             );
         }
 
@@ -154,6 +156,34 @@ public final class AudioQualityConfig {
                 int bassBoostStrength,
                 int reverbPreset
         ) {
+            this(
+                    crossfadeSec,
+                    gapless,
+                    skipSilence,
+                    loudnessNormalization,
+                    audioQuality,
+                    playbackSpeed,
+                    pitchRatio,
+                    contentCountry,
+                    bassBoostStrength,
+                    reverbPreset,
+                    false
+            );
+        }
+
+        public AudioEngineConfig(
+                int crossfadeSec,
+                boolean gapless,
+                boolean skipSilence,
+                boolean loudnessNormalization,
+                String audioQuality,
+                float playbackSpeed,
+                float pitchRatio,
+                String contentCountry,
+                int bassBoostStrength,
+                int reverbPreset,
+                boolean smartCrossfade
+        ) {
             this.crossfadeSec = clampCrossfadeSec(crossfadeSec);
             this.gapless = gapless;
             this.skipSilence = skipSilence;
@@ -164,10 +194,11 @@ public final class AudioQualityConfig {
             this.contentCountry = normalizeStoredCountry(contentCountry);
             this.bassBoostStrength = clampBassBoostStrength(bassBoostStrength);
             this.reverbPreset = clampReverbPreset(reverbPreset);
+            this.smartCrossfade = smartCrossfade;
         }
 
         public static AudioEngineConfig defaults() {
-            return new AudioEngineConfig(0, true, false, false, "AUTO", 1.0f, 1.0f, "", 0, 0);
+            return new AudioEngineConfig(0, true, false, false, "AUTO", 1.0f, 1.0f, "", 0, 0, false);
         }
 
         @Override
@@ -183,6 +214,7 @@ public final class AudioQualityConfig {
                     && Float.compare(that.pitchRatio, pitchRatio) == 0
                     && bassBoostStrength == that.bassBoostStrength
                     && reverbPreset == that.reverbPreset
+                    && smartCrossfade == that.smartCrossfade
                     && Objects.equals(audioQuality, that.audioQuality)
                     && Objects.equals(contentCountry, that.contentCountry);
         }
@@ -199,7 +231,8 @@ public final class AudioQualityConfig {
                     pitchRatio,
                     contentCountry,
                     bassBoostStrength,
-                    reverbPreset
+                    reverbPreset,
+                    smartCrossfade
             );
         }
     }

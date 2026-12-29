@@ -1432,6 +1432,7 @@ public final class RiVibeFlutterAudioBridge
         String contentCountry = strArg(call, "contentCountry", "AUTO");
         int bassBoostStrength = intArg(call, "bassBoostStrength", 0);
         int reverbPreset = intArg(call, "reverbPreset", 0);
+        boolean smartCrossfade = boolArg(call, "smartCrossfade", false);
 
         AudioQualityConfig.AudioEngineConfig cfg = new AudioQualityConfig.AudioEngineConfig(
                 crossfadeSec,
@@ -1443,7 +1444,8 @@ public final class RiVibeFlutterAudioBridge
                 AudioQualityConfig.clampPitchRatio(pitchRatio),
                 contentCountry,
                 bassBoostStrength,
-                reverbPreset
+                reverbPreset,
+                smartCrossfade
         );
 
         NativeStreamRegistry.getInstance().updateAudioConfig(cfg);

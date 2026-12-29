@@ -146,6 +146,7 @@ abstract class NativeAudioBridge {
     required String contentCountry,
     int bassBoostStrength = 0,
     int reverbPreset = 0,
+    bool smartCrossfade = false,
   });
   Future<AudioOutputRoute> getAudioRoute();
   Future<bool> openSystemEqualizer();
@@ -681,6 +682,7 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
     required String contentCountry,
     int bassBoostStrength = 0,
     int reverbPreset = 0,
+    bool smartCrossfade = false,
   }) async {
     try {
       await _channel.invokeMethod<void>('configureAudioEngine', {
@@ -694,6 +696,7 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
         'contentCountry': contentCountry,
         'bassBoostStrength': bassBoostStrength,
         'reverbPreset': reverbPreset,
+        'smartCrossfade': smartCrossfade,
       });
     } catch (_) {}
   }

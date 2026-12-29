@@ -9,6 +9,7 @@ import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import '../widgets/artwork_image.dart';
+import '../widgets/swipe_track_action.dart';
 
 class SearchScreen extends ConsumerStatefulWidget {
   const SearchScreen({super.key, required this.focusNode});
@@ -114,28 +115,54 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           );
         case UnifiedTrackSearchItem(:final track):
           final active = playerSlice.currentTrackId == track.id;
-          return _TrackResult(
+          final liked = likedIds.contains(track.id);
+          return SwipeTrackAction(
             key: ValueKey('sr-${track.id}'),
-            track: track,
-            top: top,
-            isActive: active,
-            isPlaying: playerSlice.isPlaying,
-            isLiked: likedIds.contains(track.id),
-            onTap: () {
-              libraryNotifier.addRecentSearch(query);
-              playerNotifier.playTrack(track, appendSimilar: true);
-            },
-            onPlayButton: () {
-              libraryNotifier.addRecentSearch(query);
-              if (active) {
-                playerNotifier.togglePlay();
-              } else {
+            borderRadius: top ? 24 : 16,
+            leftAction: TrackSwipeAction(
+              label: liked ? 'Remove like' : 'Add to library',
+              icon: liked ? Icons.favorite_rounded : Icons.library_add_rounded,
+              color: const Color(0xFF7C3AED),
+              onTrigger: () {
+                libraryNotifier.toggleLike(track);
+                playerNotifier.showToast(
+                  liked
+                      ? 'Removed "${track.title}" from Liked Songs'
+                      : 'Added "${track.title}" to Liked Songs',
+                );
+              },
+            ),
+            rightAction: TrackSwipeAction(
+              label: 'Add to queue',
+              icon: Icons.playlist_add_rounded,
+              color: const Color(0xFF1F9D55),
+              onTrigger: () {
+                libraryNotifier.addRecentSearch(query);
+                playerNotifier.addToQueue(track);
+              },
+            ),
+            child: _TrackResult(
+              track: track,
+              top: top,
+              isActive: active,
+              isPlaying: playerSlice.isPlaying,
+              isLiked: liked,
+              onTap: () {
+                libraryNotifier.addRecentSearch(query);
                 playerNotifier.playTrack(track, appendSimilar: true);
-              }
-            },
-            onToggleLike: () => libraryNotifier.toggleLike(track),
-            onOpenMenu: () => overlayNotifier.openTrackMenu(
-              TrackMenuTarget(track: track),
+              },
+              onPlayButton: () {
+                libraryNotifier.addRecentSearch(query);
+                if (active) {
+                  playerNotifier.togglePlay();
+                } else {
+                  playerNotifier.playTrack(track, appendSimilar: true);
+                }
+              },
+              onToggleLike: () => libraryNotifier.toggleLike(track),
+              onOpenMenu: () => overlayNotifier.openTrackMenu(
+                TrackMenuTarget(track: track),
+              ),
             ),
           );
       }
@@ -692,7 +719,6 @@ class _ArtistResult extends ConsumerWidget {
 
 class _TrackResult extends StatelessWidget {
   const _TrackResult({
-    super.key,
     required this.track,
     required this.top,
     required this.isActive,

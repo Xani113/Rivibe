@@ -8,6 +8,7 @@ import '../state/library_provider.dart';
 import '../state/overlay_provider.dart';
 import '../state/player_provider.dart';
 import 'artwork_image.dart';
+import 'swipe_track_action.dart';
 import 'track_row.dart';
 
 class RemotePlaylistSheet extends ConsumerStatefulWidget {
@@ -200,22 +201,46 @@ class _RemotePlaylistSheetState extends ConsumerState<RemotePlaylistSheet> {
                         itemCount: tracks.length,
                         itemBuilder: (_, idx) {
                           final track = tracks[idx];
-                          return TrackRow(
+                          final liked = likedIds.contains(track.id);
+                          return SwipeTrackAction(
                             key: ValueKey('rpl-tr-${track.id}'),
-                            track: track,
-                            index: idx,
-                            isActive: playerSlice.currentTrackId == track.id,
-                            isPlaying: playerSlice.isPlaying,
-                            isLiked: likedIds.contains(track.id),
-                            onPlay: () => playerNotifier.playTrack(
-                              track,
-                              contextTracks: tracks,
-                              playlistId: widget.summary.id,
+                            leftAction: TrackSwipeAction(
+                              label: liked ? 'Remove like' : 'Add to library',
+                              icon: liked
+                                  ? Icons.favorite_rounded
+                                  : Icons.library_add_rounded,
+                              color: const Color(0xFF7C3AED),
+                              onTrigger: () {
+                                libraryNotifier.toggleLike(track);
+                                playerNotifier.showToast(
+                                  liked
+                                      ? 'Removed "${track.title}" from Liked Songs'
+                                      : 'Added "${track.title}" to Liked Songs',
+                                );
+                              },
                             ),
-                            onAddToQueue: () => playerNotifier.addToQueue(track),
-                            onToggleLike: () => libraryNotifier.toggleLike(track),
-                            onOpenMenu: () => overlayNotifier.openTrackMenu(
-                              TrackMenuTarget(track: track),
+                            rightAction: TrackSwipeAction(
+                              label: 'Play next',
+                              icon: Icons.playlist_play_rounded,
+                              color: const Color(0xFF1F9D55),
+                              onTrigger: () => playerNotifier.playNext(track),
+                            ),
+                            child: TrackRow(
+                              track: track,
+                              index: idx,
+                              isActive: playerSlice.currentTrackId == track.id,
+                              isPlaying: playerSlice.isPlaying,
+                              isLiked: liked,
+                              onPlay: () => playerNotifier.playTrack(
+                                track,
+                                contextTracks: tracks,
+                                playlistId: widget.summary.id,
+                              ),
+                              onAddToQueue: () => playerNotifier.addToQueue(track),
+                              onToggleLike: () => libraryNotifier.toggleLike(track),
+                              onOpenMenu: () => overlayNotifier.openTrackMenu(
+                                TrackMenuTarget(track: track),
+                              ),
                             ),
                           );
                         },

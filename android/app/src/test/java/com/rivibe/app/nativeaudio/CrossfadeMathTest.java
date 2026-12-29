@@ -95,4 +95,48 @@ public class CrossfadeMathTest {
         assertTrue(chillFade >= clubFade);
         assertTrue(clubFade >= 1 && chillFade <= AudioQualityConfig.MAX_CROSSFADE_SEC);
     }
+
+    @Test
+    public void computeTempoMatchSpeed_matchesWithinEightPercentAndFoldsOctaves() {
+        // 120 BPM outgoing, 125 BPM incoming -> ratio 0.96 (-4%)
+        float matched = CrossfadeMath.computeTempoMatchSpeed(120.0, 0.8, 125.0, 0.8, 1.0f);
+        assertEquals(0.96f, matched, 0.002f);
+
+        // Respects listener's base speed (e.g. 1.1x)
+        float scaled = CrossfadeMath.computeTempoMatchSpeed(120.0, 0.8, 125.0, 0.8, 1.1f);
+        assertEquals(1.1f * 0.96f, scaled, 0.003f);
+
+        // Half/double-time folding: 126 BPM outgoing vs 63 BPM incoming -> 63*2 = 126 -> ratio 1.0
+        float folded = CrossfadeMath.computeTempoMatchSpeed(126.0, 0.8, 63.0, 0.8, 1.0f);
+        assertEquals(1.0f, folded, 0.002f);
+
+        // Outside ±8% window (120 -> 140 BPM = 0.857) falls back to baseSpeed
+        assertEquals(1.0f, CrossfadeMath.computeTempoMatchSpeed(120.0, 0.8, 140.0, 0.8, 1.0f), 0.0001f);
+
+        // Low confidence falls back to baseSpeed
+        assertEquals(1.0f, CrossfadeMath.computeTempoMatchSpeed(120.0, 0.15, 125.0, 0.8, 1.0f), 0.0001f);
+        assertEquals(1.0f, CrossfadeMath.computeTempoMatchSpeed(120.0, 0.8, 125.0, 0.25, 1.0f), 0.0001f);
+    }
+
+    @Test
+    public void interpolatePlaybackSpeed_holdsThenEasesSmoothly() {
+        assertEquals(0.95f, CrossfadeMath.interpolatePlaybackSpeed(0.0, 0.95f, 1.0f), 0.0001f);
+        assertEquals(0.95f, CrossfadeMath.interpolatePlaybackSpeed(0.30, 0.95f, 1.0f), 0.0001f);
+        float mid = CrossfadeMath.interpolatePlaybackSpeed(0.675, 0.95f, 1.0f);
+        assertTrue("Midpoint should sit halfway between 0.95 and 1.0, got " + mid, mid > 0.97f && mid < 0.98f);
+        assertEquals(1.0f, CrossfadeMath.interpolatePlaybackSpeed(1.0, 0.95f, 1.0f), 0.0001f);
+    }
+
+    @Test
+    public void silenceTrimHelpers_enforceSafetyCaps() {
+        assertEquals(176_000L, CrossfadeMath.effectiveDurationForOutroMs(180_000L, 176_000L));
+        // Over 12s silence cap -> keep full duration
+        assertEquals(180_000L, CrossfadeMath.effectiveDurationForOutroMs(180_000L, 160_000L));
+        // Invalid trailing start -> keep full duration
+        assertEquals(180_000L, CrossfadeMath.effectiveDurationForOutroMs(180_000L, 0L));
+
+        assertEquals(2_200L, CrossfadeMath.safeLeadingTrimMs(2_200L, 180_000L));
+        assertEquals(0L, CrossfadeMath.safeLeadingTrimMs(12_000L, 180_000L));
+        assertEquals(0L, CrossfadeMath.safeLeadingTrimMs(4_000L, 6_000L));
+    }
 }

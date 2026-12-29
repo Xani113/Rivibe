@@ -19,6 +19,7 @@ public final class AudioConfigBundle {
     private static final String KEY_CONTENT_COUNTRY = "contentCountry";
     private static final String KEY_BASS_BOOST_STRENGTH = "bassBoostStrength";
     private static final String KEY_REVERB_PRESET = "reverbPreset";
+    private static final String KEY_SMART_CROSSFADE = "smartCrossfade";
 
     private AudioConfigBundle() {}
 
@@ -35,6 +36,7 @@ public final class AudioConfigBundle {
         b.putString(KEY_CONTENT_COUNTRY, cfg.contentCountry);
         b.putInt(KEY_BASS_BOOST_STRENGTH, cfg.bassBoostStrength);
         b.putInt(KEY_REVERB_PRESET, cfg.reverbPreset);
+        b.putBoolean(KEY_SMART_CROSSFADE, cfg.smartCrossfade);
         return b;
     }
 
@@ -53,7 +55,8 @@ public final class AudioConfigBundle {
                 b.getFloat(KEY_PITCH_RATIO, 1.0f),
                 b.getString(KEY_CONTENT_COUNTRY, ""),
                 b.getInt(KEY_BASS_BOOST_STRENGTH, 0),
-                b.getInt(KEY_REVERB_PRESET, 0)
+                b.getInt(KEY_REVERB_PRESET, 0),
+                b.getBoolean(KEY_SMART_CROSSFADE, false)
         );
     }
 }

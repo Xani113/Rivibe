@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
-import 'package:flutter/semantics.dart';
+import 'dart:ui' show ImageFilter, LineMetrics;
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/dominant_color.dart';
@@ -2371,7 +2371,7 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                     blendMode: BlendMode.dstIn,
                     child: ListView.builder(
                       controller: widget.scrollController,
-                      padding: const EdgeInsets.fromLTRB(22, 22, 24, 96),
+                      padding: const EdgeInsets.fromLTRB(22, 20, 26, 96),
                       itemCount: synced.length + (activeIdx < 0 ? 1 : 0),
                       itemBuilder: (_, rawIdx) {
                         if (activeIdx < 0 && rawIdx == 0) {
@@ -2404,11 +2404,13 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                                     : distance == 2
                                         ? 0.30
                                         : 0.18;
+                        // Scale inactive lines down slightly while active stays at 1.0
+                        // so active lyrics never expand past the right edge and get clipped.
                         final targetScale = active
-                            ? 1.05
+                            ? 1.0
                             : isPast
                                 ? 0.94
-                                : 0.98;
+                                : 0.97;
                         final ImageFilter? blurFilter = (disableAnimations ||
                                 _userPausedAutoScroll ||
                                 active ||
@@ -2427,29 +2429,34 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                                 .clamp(0.0, 1.0)
                             : 0.0;
 
+                        final activeLineStyle = TextStyle(
+                          fontSize: (active ? 16.0 : 15.0) * fontScale,
+                          height: 1.30,
+                          letterSpacing: active ? -0.15 : 0.0,
+                          fontWeight: active ? FontWeight.w800 : FontWeight.w700,
+                          color: RiVibeColors.textPrimary,
+                          shadows: active
+                              ? [
+                                  Shadow(
+                                    color: glowColor.withValues(alpha: 0.55),
+                                    blurRadius: 16,
+                                  ),
+                                  Shadow(
+                                    color: Colors.white.withValues(alpha: 0.22),
+                                    blurRadius: 24,
+                                  ),
+                                ]
+                              : null,
+                        );
+
                         final lineTextWidget = AnimatedDefaultTextStyle(
                           duration: animDuration,
                           curve: Curves.easeOutCubic,
-                          style: TextStyle(
-                            fontSize: (active ? 16.0 : 15.0) * fontScale,
-                            height: 1.30,
-                            letterSpacing: active ? -0.15 : 0.0,
-                            fontWeight: active ? FontWeight.w800 : FontWeight.w700,
-                            color: RiVibeColors.textPrimary,
-                            shadows: active
-                                ? [
-                                    Shadow(
-                                      color: glowColor.withValues(alpha: 0.55),
-                                      blurRadius: 16,
-                                    ),
-                                    Shadow(
-                                      color: Colors.white.withValues(alpha: 0.22),
-                                      blurRadius: 24,
-                                    ),
-                                  ]
-                                : null,
+                          style: activeLineStyle,
+                          child: Text(
+                            line.text,
+                            softWrap: true,
                           ),
-                          child: Text(line.text),
                         );
 
                         Widget styledLine = active && !disableAnimations
@@ -2459,6 +2466,10 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                                 isPlaying: slice.isPlaying,
                                 remainingSec: ((1.0 - sweepProgress) * lineDurationSec)
                                     .clamp(0.0, 12.0),
+                                text: line.text,
+                                style: activeLineStyle,
+                                textScaler: MediaQuery.textScalerOf(context),
+                                textDirection: Directionality.of(context),
                                 child: lineTextWidget,
                               )
                             : lineTextWidget;
@@ -2547,8 +2558,8 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                                               fontWeight: FontWeight.w500,
                                               height: 1.25,
                                               color: active
-                                                  ? const Color(0x9EFFFFFF)
-                                                  : Colors.white.withValues(alpha: 0.48),
+                                                  ? const Color(0xC2FFFFFF)
+                                                  : Colors.white.withValues(alpha: 0.42),
                                             ),
                                           ),
                                         ),
@@ -2974,12 +2985,20 @@ class _MochyKaraokeSweep extends StatefulWidget {
     required this.targetProgress,
     required this.isPlaying,
     required this.remainingSec,
+    required this.text,
+    required this.style,
+    required this.textScaler,
+    required this.textDirection,
     required this.child,
   });
 
   final double targetProgress;
   final bool isPlaying;
   final double remainingSec;
+  final String text;
+  final TextStyle style;
+  final TextScaler textScaler;
+  final TextDirection textDirection;
   final Widget child;
 
   @override
@@ -3034,27 +3053,248 @@ class _MochyKaraokeSweepState extends State<_MochyKaraokeSweep>
     return AnimatedBuilder(
       animation: _controller,
       child: widget.child,
-      builder: (_, child) {
-        final p = _controller.value.clamp(0.0, 1.0);
-        final lead = (p - 0.08).clamp(0.0, 1.0);
-        final trail = (p + 0.08).clamp(0.0, 1.0);
-        return ShaderMask(
-          blendMode: BlendMode.srcIn,
-          shaderCallback: (bounds) => LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            stops: [0.0, lead, trail, 1.0],
-            colors: const [
-              Colors.white,
-              Colors.white,
-              Color(0x6EFFFFFF),
-              Color(0x6EFFFFFF),
-            ],
-          ).createShader(bounds),
-          child: child,
-        );
-      },
+      builder: (_, child) => _MultiLineKaraokeMask(
+        progress: _controller.value.clamp(0.0, 1.0),
+        text: widget.text,
+        style: widget.style,
+        textScaler: widget.textScaler,
+        textDirection: widget.textDirection,
+        child: child!,
+      ),
     );
+  }
+}
+
+/// Paints a single child Text widget twice (dim translucent base + bright sung layer
+/// masked line-by-line with a soft feathered sweep) so wrapped multi-line lyrics fill
+/// sequentially like Apple Music / the reference screen recording while preserving
+/// exact Devanagari/Latin shaping and keeping a single Text node in the widget tree.
+class _MultiLineKaraokeMask extends SingleChildRenderObjectWidget {
+  const _MultiLineKaraokeMask({
+    required this.progress,
+    required this.text,
+    required this.style,
+    required this.textScaler,
+    required this.textDirection,
+    required super.child,
+  });
+
+  final double progress;
+  final String text;
+  final TextStyle style;
+  final TextScaler textScaler;
+  final TextDirection textDirection;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) {
+    return _RenderMultiLineKaraokeMask(
+      progress: progress,
+      text: text,
+      style: style,
+      textScaler: textScaler,
+      textDirection: textDirection,
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderMultiLineKaraokeMask renderObject,
+  ) {
+    renderObject
+      ..progress = progress
+      ..text = text
+      ..style = style
+      ..textScaler = textScaler
+      ..textDirection = textDirection;
+  }
+}
+
+class _RenderMultiLineKaraokeMask extends RenderProxyBox {
+  _RenderMultiLineKaraokeMask({
+    required this._progress,
+    required this._text,
+    required this._style,
+    required this._textScaler,
+    required this._textDirection,
+  });
+
+  double _progress;
+  String _text;
+  TextStyle _style;
+  TextScaler _textScaler;
+  TextDirection _textDirection;
+
+  double? _cachedWidth;
+  List<LineMetrics> _cachedLines = const [];
+  double _cachedTotalWidth = 0.0;
+
+  static const double _glowPad = 24.0;
+  static const double _featherPx = 28.0;
+  static final Paint _dimLayerPaint = Paint()
+    ..colorFilter = const ColorFilter.mode(Color(0x6BFFFFFF), BlendMode.modulate);
+  static final Paint _solidMaskPaint = Paint()..blendMode = BlendMode.dstIn;
+  static final Paint _whiteMaskPaint = Paint()..color = Colors.white;
+
+  set progress(double value) {
+    if (_progress == value) return;
+    _progress = value;
+    markNeedsPaint();
+  }
+
+  set text(String value) {
+    if (_text == value) return;
+    _text = value;
+    _cachedWidth = null;
+    markNeedsPaint();
+  }
+
+  set style(TextStyle value) {
+    if (_style == value) return;
+    _style = value;
+    _cachedWidth = null;
+    markNeedsPaint();
+  }
+
+  set textScaler(TextScaler value) {
+    if (_textScaler == value) return;
+    _textScaler = value;
+    _cachedWidth = null;
+    markNeedsPaint();
+  }
+
+  set textDirection(TextDirection value) {
+    if (_textDirection == value) return;
+    _textDirection = value;
+    _cachedWidth = null;
+    markNeedsPaint();
+  }
+
+  void _ensureLineMetrics(double maxWidth) {
+    if (_cachedWidth != null && (_cachedWidth! - maxWidth).abs() < 0.5) {
+      return;
+    }
+    _cachedWidth = maxWidth;
+    final painter = TextPainter(
+      text: TextSpan(text: _text, style: _style),
+      textDirection: _textDirection,
+      textScaler: _textScaler,
+    )..layout(maxWidth: maxWidth);
+    final lines = painter.computeLineMetrics();
+    painter.dispose();
+    _cachedLines = lines;
+    double total = 0.0;
+    for (final lm in lines) {
+      total += lm.width;
+    }
+    _cachedTotalWidth = total;
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null) return;
+    final canvas = context.canvas;
+    final p = _progress.clamp(0.0, 1.0);
+    if (p >= 0.999) {
+      super.paint(context, offset);
+      return;
+    }
+
+    final layerBounds = Rect.fromLTWH(
+      offset.dx - _glowPad,
+      offset.dy - _glowPad,
+      size.width + _glowPad * 2,
+      size.height + _glowPad * 2,
+    );
+
+    // 1. Base dim layer (unsung lyrics at ~42% white).
+    canvas.saveLayer(layerBounds, _dimLayerPaint);
+    super.paint(context, offset);
+    canvas.restore();
+
+    if (p <= 0.001) return;
+
+    _ensureLineMetrics(size.width);
+    final lines = _cachedLines;
+    if (lines.isEmpty || _cachedTotalWidth <= 0.5) {
+      super.paint(context, offset);
+      return;
+    }
+
+    // 2. Bright sung layer masked by ONE combined alpha mask (completed lines + active feather)
+    // composited with BlendMode.dstIn so earlier lines are never erased by subsequent draws.
+    canvas.saveLayer(layerBounds, Paint());
+    super.paint(context, offset);
+
+    canvas.saveLayer(layerBounds, _solidMaskPaint);
+    final isRtl = _textDirection == TextDirection.rtl;
+    final targetDist = p * (_cachedTotalWidth + _featherPx);
+    double consumed = 0.0;
+
+    for (var i = 0; i < lines.length; i++) {
+      final lm = lines[i];
+      if (lm.width <= 0.0) continue;
+
+      final lineTop = lm.baseline - lm.ascent;
+      final lineBottom = lm.baseline + lm.descent;
+      final top = i == 0
+          ? offset.dy - _glowPad
+          : offset.dy + ((lines[i - 1].baseline + lines[i - 1].descent) + lineTop) * 0.5;
+      final bottom = i == lines.length - 1
+          ? offset.dy + size.height + _glowPad
+          : offset.dy + (lineBottom + (lines[i + 1].baseline - lines[i + 1].ascent)) * 0.5;
+      final leftEdge = offset.dx + lm.left - _glowPad;
+      final rightEdge = offset.dx + lm.left + lm.width + _glowPad;
+
+      final lineDist = targetDist - consumed;
+      if (lineDist >= lm.width + _featherPx) {
+        // Fully sung line.
+        canvas.drawRect(
+          Rect.fromLTRB(leftEdge, top, rightEdge, bottom),
+          _whiteMaskPaint,
+        );
+      } else if (lineDist > 0.0) {
+        // Active line currently sweeping with a soft feathered leading edge.
+        final leadX = offset.dx +
+            (isRtl ? (lm.left + lm.width - lineDist) : (lm.left + lineDist));
+        final gradStart = isRtl ? leadX + _featherPx : leadX - _featherPx;
+        final gradEnd = leadX;
+        final gradRect = isRtl
+            ? Rect.fromLTRB(gradEnd, top, gradStart, bottom)
+            : Rect.fromLTRB(gradStart, top, gradEnd, bottom);
+        if (isRtl) {
+          if (gradStart < rightEdge) {
+            canvas.drawRect(
+              Rect.fromLTRB(gradStart, top, rightEdge, bottom),
+              _whiteMaskPaint,
+            );
+          }
+        } else {
+          if (gradStart > leftEdge) {
+            canvas.drawRect(
+              Rect.fromLTRB(leftEdge, top, gradStart, bottom),
+              _whiteMaskPaint,
+            );
+          }
+        }
+        final featherPaint = Paint()
+          ..shader = LinearGradient(
+            begin: isRtl ? Alignment.centerRight : Alignment.centerLeft,
+            end: isRtl ? Alignment.centerLeft : Alignment.centerRight,
+            colors: const [Colors.white, Colors.transparent],
+          ).createShader(gradRect);
+        canvas.drawRect(gradRect, featherPaint);
+        break;
+      } else {
+        // Remaining lines are unsung (stay dim).
+        break;
+      }
+
+      consumed += lm.width;
+    }
+
+    canvas.restore(); // Applies combined mask once via dstIn.
+    canvas.restore(); // Composites bright sung layer over dim base.
   }
 }
 

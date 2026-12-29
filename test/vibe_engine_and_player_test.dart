@@ -193,6 +193,7 @@ class _UnitFakeBridge implements NativeAudioBridge {
     required String contentCountry,
     int bassBoostStrength = 0,
     int reverbPreset = 0,
+    bool smartCrossfade = false,
   }) async {
     engineConfigs.add({
       'crossfadeSec': crossfadeSec,
@@ -203,6 +204,7 @@ class _UnitFakeBridge implements NativeAudioBridge {
       'playbackSpeed': playbackSpeed,
       'pitch': pitch,
       'contentCountry': contentCountry,
+      'smartCrossfade': smartCrossfade,
       'bassBoostStrength': bassBoostStrength,
       'reverbPreset': reverbPreset,
     });

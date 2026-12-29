@@ -315,4 +315,71 @@ void main() {
     await tester.pump();
     expect(container.read(playerProvider).currentTime, closeTo(0.0, 0.1));
   });
+
+  testWidgets('Long active Devanagari lyric wraps without right-edge clipping in portrait',
+      (tester) async {
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final container = ProviderContainer(
+      overrides: [
+        storageServiceProvider.overrideWithValue(StorageService(prefs)),
+        historyStorageProvider.overrideWithValue(HistoryStorage.inMemory()),
+        nativeAudioBridgeProvider.overrideWithValue(_NoopBridge()),
+        accountDbProvider.overrideWithValue(AccountDb.inMemory()),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    const longLine = 'सांभ-सांभ राखी बहुत, छाती कै लगाई मन्नै';
+    const track = Track(
+      id: 'bairan-1',
+      title: 'Bairan',
+      artist: 'Banjaare',
+      album: 'Bairan',
+      artworkUrl: '',
+      youtubeVideoId: 'bairan123',
+      streamType: StreamType.youtube,
+      durationSec: 210,
+      genres: ['indian'],
+      moods: ['sad'],
+      source: MusicProviderId.youtube,
+    );
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(container: container, child: const RiVibeApp()),
+    );
+    await tester.pump(const Duration(milliseconds: 150));
+
+    container.read(playerProvider.notifier).state = container.read(playerProvider).copyWith(
+          currentTrack: track,
+          queue: const [track],
+          queueIndex: 0,
+          isPlaying: true,
+          currentTime: 10.0,
+          duration: 210.0,
+          lyrics: const LyricsResult(
+            artist: 'Banjaare',
+            title: 'Bairan',
+            lyrics: 'हो, मन्नै सांभ-सांभ राखे\n$longLine\nजित भी गया, रै, तेरी याद खड़ी पाई मन्नै',
+            source: 'lrclib',
+            syncedLines: [
+              LyricLine(timeSec: 0, text: 'हो, मन्नै सांभ-सांभ राखे'),
+              LyricLine(timeSec: 8, text: longLine),
+              LyricLine(timeSec: 18, text: 'जित भी गया, रै, तेरी याद खड़ी पाई मन्नै'),
+            ],
+          ),
+        );
+    container.read(overlayProvider.notifier).openNowPlaying(initialTab: 'lyrics');
+    container.read(overlayProvider.notifier).setNowPlayingExpanded(true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 450));
+
+    final lyricRect = tester.getRect(find.text(longLine));
+    expect(lyricRect.right, lessThanOrEqualTo(412.0 - 20.0));
+    expect(lyricRect.left, greaterThanOrEqualTo(18.0));
+  });
 }

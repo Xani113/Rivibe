@@ -84,6 +84,17 @@ public final class RiVibePlaybackService extends MediaSessionService {
     private boolean monitorScheduled = false;
     private boolean rampScheduled = false;
 
+    @Nullable
+    private TrackAudioAnalyzer trackAnalyzer;
+    private SmartTempoAnalyzer.TrackTempoAnalysis outgoingAnalysis =
+            SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
+    private SmartTempoAnalyzer.TrackTempoAnalysis incomingAnalysis =
+            SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
+    private float crossfadeStartSpeed = 1.0f;
+    private float lastAppliedStandbySpeed = 1.0f;
+    private boolean standbyTrimApplied = false;
+    private String lastAnalyzedPrimaryMediaId = "";
+
     private static final class LoudnessSlot {
         @Nullable
         private LoudnessEnhancer enhancer;
@@ -234,6 +245,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
             if (playbackState == Player.STATE_ENDED && crossfadeMachine.isCrossfading()) {
                 completeCrossfadeHandoff(false);
             } else if (playbackState == Player.STATE_READY && primary != null && primary.isPlaying()) {
+                maybeAnalyzePrimary();
                 scheduleMonitor();
             }
         }
@@ -258,6 +270,11 @@ public final class RiVibePlaybackService extends MediaSessionService {
                     cancelCrossfade(false);
                 }
             }
+            if (mediaItem == null || !mediaItem.mediaId.equals(lastAnalyzedPrimaryMediaId)) {
+                outgoingAnalysis = SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
+                lastAnalyzedPrimaryMediaId = "";
+            }
+            maybeAnalyzePrimary();
             scheduleMonitor();
         }
     };
@@ -449,6 +466,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
         primary.addListener(primaryListener);
         registry.setActiveAudioSessionId(primary.getAudioSessionId());
         primaryLoudnessSlot.apply(primary.getAudioSessionId(), currentConfig);
+        trackAnalyzer = new TrackAudioAnalyzer(getApplicationContext());
 
         sessionPlayer = new MutableDelegatingPlayer(primary, transportHooks);
 
@@ -576,6 +594,8 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
         if (next.crossfadeSec <= 0) {
             cancelCrossfade(true);
+            outgoingAnalysis = SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
+            lastAnalyzedPrimaryMediaId = "";
             if (primary != null) {
                 primary.setPauseAtEndOfMediaItems(false);
                 if (!next.gapless) {
@@ -587,6 +607,15 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 }
             }
         } else {
+            if (!next.smartCrossfade) {
+                outgoingAnalysis = SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
+                incomingAnalysis = SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
+                crossfadeStartSpeed = next.playbackSpeed;
+                lastAppliedStandbySpeed = next.playbackSpeed;
+                lastAnalyzedPrimaryMediaId = "";
+            } else {
+                maybeAnalyzePrimary();
+            }
             if (crossfadeMachine.shouldCancelForCrossfadeSetting(
                     next.crossfadeSec, prev.crossfadeSec)) {
                 cancelCrossfade(false);
@@ -651,18 +680,39 @@ public final class RiVibePlaybackService extends MediaSessionService {
             return;
         }
 
+        if (currentConfig.smartCrossfade && !outgoingAnalysis.isReliable()
+                && outgoingAnalysis.trailingSilenceStartMs <= 0L) {
+            maybeAnalyzePrimary();
+        }
+        long effectiveDurMs = currentConfig.smartCrossfade
+                ? CrossfadeMath.effectiveDurationForOutroMs(durMs, outgoingAnalysis.trailingSilenceStartMs)
+                : durMs;
+
         if (crossfadeMachine.isIdle()) {
-            if (CrossfadeMath.shouldPrebuffer(
-                    posMs, durMs, currentConfig.crossfadeSec, repeatOne, true)) {
+            boolean shouldPrebuf = CrossfadeMath.shouldPrebuffer(
+                    posMs, effectiveDurMs, currentConfig.crossfadeSec, repeatOne, true)
+                    || (currentConfig.smartCrossfade
+                            && effectiveDurMs < durMs
+                            && posMs >= effectiveDurMs
+                            && posMs < durMs - 250L);
+            if (shouldPrebuf) {
                 prepareStandbyForItem(nextItem);
             }
         }
 
         if (crossfadeMachine.isPreparing()) {
-            if (CrossfadeMath.shouldStartCrossfade(
-                    posMs, durMs, currentConfig.crossfadeSec, repeatOne, true)) {
+            boolean shouldStart = CrossfadeMath.shouldStartCrossfade(
+                    posMs, effectiveDurMs, currentConfig.crossfadeSec, repeatOne, true)
+                    || (currentConfig.smartCrossfade
+                            && effectiveDurMs < durMs
+                            && posMs >= effectiveDurMs
+                            && posMs < durMs - 250L);
+            if (shouldStart) {
                 if (standby != null && standby.getPlaybackState() == Player.STATE_READY) {
-                    long remainingMs = Math.max(250L, durMs - posMs);
+                    long baseRemainingMs = posMs < effectiveDurMs
+                            ? (effectiveDurMs - posMs)
+                            : (durMs - posMs);
+                    long remainingMs = Math.max(250L, baseRemainingMs);
                     long effectiveMediaFadeMs = Math.min(
                             CrossfadeMath.effectiveCrossfadeMs(durMs, currentConfig.crossfadeSec),
                             remainingMs
@@ -671,6 +721,39 @@ public final class RiVibePlaybackService extends MediaSessionService {
                             effectiveMediaFadeMs,
                             currentConfig.playbackSpeed
                     );
+
+                    if (currentConfig.smartCrossfade) {
+                        SmartTempoAnalyzer.TrackTempoAnalysis cachedNext =
+                                trackAnalyzer != null ? trackAnalyzer.getCached(nextItem) : null;
+                        if (cachedNext != null) {
+                            incomingAnalysis = cachedNext;
+                        }
+                        if (!standbyTrimApplied && incomingAnalysis.leadingSilenceEndMs > 0L) {
+                            long inDur = standby.getDuration();
+                            long safeTrim = CrossfadeMath.safeLeadingTrimMs(
+                                    incomingAnalysis.leadingSilenceEndMs,
+                                    inDur == C.TIME_UNSET ? 0L : inDur
+                            );
+                            if (safeTrim > 0L) {
+                                standby.seekTo(safeTrim);
+                                standbyTrimApplied = true;
+                            }
+                        }
+                        crossfadeStartSpeed = CrossfadeMath.computeTempoMatchSpeed(
+                                outgoingAnalysis.bpm,
+                                outgoingAnalysis.confidence,
+                                incomingAnalysis.bpm,
+                                incomingAnalysis.confidence,
+                                currentConfig.playbackSpeed
+                        );
+                    } else {
+                        crossfadeStartSpeed = currentConfig.playbackSpeed;
+                    }
+                    standby.setPlaybackParameters(
+                            new PlaybackParameters(crossfadeStartSpeed, currentConfig.pitchRatio)
+                    );
+                    lastAppliedStandbySpeed = crossfadeStartSpeed;
+
                     primary.setPauseAtEndOfMediaItems(true);
                     standby.setVolume(0f);
                     standby.setPlayWhenReady(true);
@@ -685,6 +768,34 @@ public final class RiVibePlaybackService extends MediaSessionService {
         scheduleMonitor();
     }
 
+    private void maybeAnalyzePrimary() {
+        if (trackAnalyzer == null
+                || primary == null
+                || !currentConfig.smartCrossfade
+                || currentConfig.crossfadeSec <= 0) {
+            return;
+        }
+        MediaItem current = primary.getCurrentMediaItem();
+        if (current == null || current.mediaId.isEmpty()) {
+            return;
+        }
+        SmartTempoAnalyzer.TrackTempoAnalysis cached = trackAnalyzer.getCached(current);
+        if (cached != null) {
+            outgoingAnalysis = cached;
+            lastAnalyzedPrimaryMediaId = current.mediaId;
+            return;
+        }
+        lastAnalyzedPrimaryMediaId = current.mediaId;
+        trackAnalyzer.analyzeAsync(current, currentConfig.audioQuality, (mediaId, analysis) -> {
+            if (primary != null) {
+                MediaItem active = primary.getCurrentMediaItem();
+                if (active != null && mediaId.equals(active.mediaId)) {
+                    outgoingAnalysis = analysis;
+                }
+            }
+        });
+    }
+
     private void prepareStandbyForItem(@NonNull MediaItem nextItem) {
         ExoPlayer target = ensureStandbyPlayer();
         target.setAudioAttributes(audioAttributes, false);
@@ -695,9 +806,45 @@ public final class RiVibePlaybackService extends MediaSessionService {
         );
         standbyLoudnessSlot.apply(target.getAudioSessionId(), currentConfig);
         target.setPlayWhenReady(false);
-        target.setMediaItem(nextItem, true);
+
+        SmartTempoAnalyzer.TrackTempoAnalysis cachedNext =
+                (currentConfig.smartCrossfade && trackAnalyzer != null)
+                        ? trackAnalyzer.getCached(nextItem)
+                        : null;
+        incomingAnalysis = cachedNext != null
+                ? cachedNext
+                : SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
+        long initialTrimMs = currentConfig.smartCrossfade
+                ? CrossfadeMath.safeLeadingTrimMs(incomingAnalysis.leadingSilenceEndMs, 0L)
+                : 0L;
+        standbyTrimApplied = initialTrimMs > 0L;
+        crossfadeStartSpeed = currentConfig.playbackSpeed;
+        lastAppliedStandbySpeed = currentConfig.playbackSpeed;
+
+        target.setMediaItem(nextItem, initialTrimMs);
         target.prepare();
         crossfadeMachine.beginPrepare(nextItem.mediaId);
+
+        if (currentConfig.smartCrossfade && trackAnalyzer != null && cachedNext == null) {
+            trackAnalyzer.analyzeAsync(nextItem, currentConfig.audioQuality, (mediaId, analysis) -> {
+                if (!crossfadeMachine.isPreparing()
+                        || !mediaId.equals(crossfadeMachine.getPreparedNextMediaId())) {
+                    return;
+                }
+                incomingAnalysis = analysis;
+                if (!standbyTrimApplied && standby != null && analysis.leadingSilenceEndMs > 0L) {
+                    long inDur = standby.getDuration();
+                    long safeTrim = CrossfadeMath.safeLeadingTrimMs(
+                            analysis.leadingSilenceEndMs,
+                            inDur == C.TIME_UNSET ? 0L : inDur
+                    );
+                    if (safeTrim > 0L) {
+                        standby.seekTo(safeTrim);
+                        standbyTrimApplied = true;
+                    }
+                }
+            });
+        }
     }
 
     private void tickCrossfadeRamp() {
@@ -711,6 +858,21 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
         primary.setVolume(CrossfadeMath.equalPowerFadeOut(progress, masterVol));
         standby.setVolume(CrossfadeMath.equalPowerFadeIn(progress, masterVol));
+
+        if (currentConfig.smartCrossfade
+                && Math.abs(crossfadeStartSpeed - currentConfig.playbackSpeed) >= 0.005f) {
+            float targetSpeed = CrossfadeMath.interpolatePlaybackSpeed(
+                    progress,
+                    crossfadeStartSpeed,
+                    currentConfig.playbackSpeed
+            );
+            if (Math.abs(targetSpeed - lastAppliedStandbySpeed) >= 0.005f || progress >= 1.0) {
+                standby.setPlaybackParameters(
+                        new PlaybackParameters(targetSpeed, currentConfig.pitchRatio)
+                );
+                lastAppliedStandbySpeed = targetSpeed;
+            }
+        }
 
         long durMs = primary.getDuration();
         long posMs = primary.getCurrentPosition();
@@ -795,10 +957,21 @@ public final class RiVibePlaybackService extends MediaSessionService {
         primary.addListener(primaryListener);
         standby.addListener(standbyListener);
 
+        outgoingAnalysis = incomingAnalysis;
+        incomingAnalysis = SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
+        crossfadeStartSpeed = currentConfig.playbackSpeed;
+        lastAppliedStandbySpeed = currentConfig.playbackSpeed;
+        standbyTrimApplied = false;
+        MediaItem promoted = primary.getCurrentMediaItem();
+        lastAnalyzedPrimaryMediaId = (promoted != null && outgoingAnalysis.isReliable())
+                ? promoted.mediaId
+                : "";
+
         crossfadeMachine.completeHandoff();
         sessionPlayer.swapDelegate(primary, true);
 
         if (currentConfig.crossfadeSec > 0 && primary.isPlaying()) {
+            maybeAnalyzePrimary();
             scheduleMonitor();
         }
     }
@@ -822,6 +995,10 @@ public final class RiVibePlaybackService extends MediaSessionService {
         mainHandler.removeCallbacks(rampRunnable);
         rampScheduled = false;
         crossfadeMachine.cancel();
+        incomingAnalysis = SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
+        crossfadeStartSpeed = currentConfig.playbackSpeed;
+        lastAppliedStandbySpeed = currentConfig.playbackSpeed;
+        standbyTrimApplied = false;
 
         if (primary != null) {
             primary.setPauseAtEndOfMediaItems(false);
@@ -1025,6 +1202,10 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
         primaryLoudnessSlot.release();
         standbyLoudnessSlot.release();
+        if (trackAnalyzer != null) {
+            trackAnalyzer.shutdown();
+            trackAnalyzer = null;
+        }
 
         if (mediaSession != null) {
             mediaSession.release();

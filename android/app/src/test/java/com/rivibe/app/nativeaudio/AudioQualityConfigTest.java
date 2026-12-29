@@ -76,6 +76,13 @@ public class AudioQualityConfigTest {
         );
         assertEquals(650, fx.bassBoostStrength);
         assertEquals(4, fx.reverbPreset);
+        assertEquals(false, fx.smartCrossfade);
         assertNotEquals(AudioQualityConfig.AudioEngineConfig.defaults(), fx);
+
+        AudioQualityConfig.AudioEngineConfig smart = new AudioQualityConfig.AudioEngineConfig(
+                4, true, false, true, "HIGH", 0.85f, 0.88f, "US", 650, 4, true
+        );
+        assertEquals(true, smart.smartCrossfade);
+        assertNotEquals(fx, smart);
     }
 }

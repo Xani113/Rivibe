@@ -14,6 +14,7 @@ class TrackRow extends StatelessWidget {
     required this.isLiked,
     this.compact = false,
     this.minimal = false,
+    this.trailingHandle,
     required this.onPlay,
     required this.onAddToQueue,
     required this.onToggleLike,
@@ -29,6 +30,7 @@ class TrackRow extends StatelessWidget {
 
   /// Larger artwork; Add to Queue moves into the overflow menu.
   final bool minimal;
+  final Widget? trailingHandle;
   final VoidCallback onPlay;
   final VoidCallback onAddToQueue;
   final VoidCallback onToggleLike;
@@ -157,6 +159,7 @@ class TrackRow extends StatelessWidget {
                     color: RiVibeColors.textSecondary,
                   ),
                 ),
+                ?trailingHandle,
               ],
             ),
           ),

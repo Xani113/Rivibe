@@ -432,6 +432,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
         contentCountry: settings.contentCountry,
         bassBoostStrength: bassBoost,
         reverbPreset: reverb,
+        smartCrossfade: settings.smartCrossfade,
       ),
     );
   }
