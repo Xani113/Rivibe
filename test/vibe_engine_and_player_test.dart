@@ -870,7 +870,7 @@ void main() {
       expect(nonFinite.crossfadeSec, 0);
       expect(nonFinite.playbackSpeed, 1.0);
       expect(nonFinite.pitchSemitones, 0);
-      expect(nonFinite.lyricsFontScale, 1.0);
+      expect(nonFinite.lyricsFontScale, 1.15);
 
       final wrongTypes = PlayerSettings.fromJson({
         'version': '1',
@@ -887,7 +887,7 @@ void main() {
       expect(wrongTypes.crossfadeSec, 0);
       expect(wrongTypes.playbackSpeed, 1.0);
       expect(wrongTypes.pitchSemitones, 0);
-      expect(wrongTypes.lyricsFontScale, 1.0);
+      expect(wrongTypes.lyricsFontScale, 1.15);
       expect(wrongTypes.gapless, isTrue);
       expect(wrongTypes.skipSilence, isFalse);
       expect(wrongTypes.audioQuality, AudioQuality.auto);

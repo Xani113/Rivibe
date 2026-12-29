@@ -141,16 +141,13 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
     final libraryNotifier = ref.read(libraryProvider.notifier);
     final playerNotifier = ref.read(playerProvider.notifier);
 
-    final pureBlack = ref.read(settingsProvider).pureBlackOled;
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: pureBlack ? Colors.black : Theme.of(context).colorScheme.surface,
+      backgroundColor: const Color(0xFF0E121B),
       shape: RoundedRectangleBorder(
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-        side: BorderSide(
-          color: Colors.white.withValues(alpha: pureBlack ? 0.14 : 0.08),
-        ),
+        side: BorderSide(color: Colors.white.withValues(alpha: 0.10)),
       ),
       builder: (ctx) => Consumer(
         builder: (ctx, modalRef, _) {
@@ -611,7 +608,6 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
     final activeTab = overlaySlice.nowPlayingTab;
     final dynamicTint = ref.watch(settingsProvider.select((s) => s.dynamicAlbumTint));
     final audioQuality = ref.watch(settingsProvider.select((s) => s.audioQuality));
-    final pureBlack = ref.watch(settingsProvider.select((s) => s.pureBlackOled));
     final tint = dynamicTint ? playerSlice.activeTint : obsidianDefaultTint;
     final screenW = MediaQuery.sizeOf(context).width;
     final screenH = MediaQuery.sizeOf(context).height;
@@ -621,7 +617,9 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
     final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final slideSpan = (screenW * 0.72).clamp(240.0, 360.0);
     final formatBadge = formatBadgeLabelForTrack(track, audioQuality);
-    final sheetSurface = pureBlack ? RiVibeColors.bgOledCanvas : tint.deepSurface;
+    // Keep the full-screen Player UI on its original rich album-tinted obsidian
+    // canvas even when Pure Black OLED is enabled for the rest of the app.
+    final sheetSurface = tint.deepSurface;
     final currentCover = _buildDissolvedCover(track);
     final prevCover = playerSlice.prevAdjacentTrack != null
         ? _buildDissolvedCover(playerSlice.prevAdjacentTrack!)
@@ -1457,10 +1455,13 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                         const SizedBox(height: 10),
 
                         // Minimal 3-Action Bottom Bar (Queue · Moon Sleep Timer · Lyrics)
-                        Material(
-                          key: const ValueKey('now-playing-bottom-bar'),
-                          color: sheetSurface,
-                          child: Padding(
+                        // Transparent + RepaintBoundary sits cleanly on the continuous ambient
+                        // backdrop gradient so there is no color seam or flicker on transitions.
+                        RepaintBoundary(
+                          child: Material(
+                            key: const ValueKey('now-playing-bottom-bar'),
+                            type: MaterialType.transparency,
+                            child: Padding(
                             padding: EdgeInsets.fromLTRB(26, 4, 26, safeBottom + 14),
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1555,6 +1556,7 @@ class _NowPlayingSheetState extends ConsumerState<NowPlayingSheet>
                               ],
                             ),
                           ),
+                        ),
                         ),
                       ],
                     ),
@@ -2370,8 +2372,17 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                     child: ListView.builder(
                       controller: widget.scrollController,
                       padding: const EdgeInsets.fromLTRB(22, 22, 24, 96),
-                      itemCount: synced.length,
-                      itemBuilder: (_, idx) {
+                      itemCount: synced.length + (activeIdx < 0 ? 1 : 0),
+                      itemBuilder: (_, rawIdx) {
+                        if (activeIdx < 0 && rawIdx == 0) {
+                          return Padding(
+                            padding: const EdgeInsets.fromLTRB(6, 4, 0, 14),
+                            child: _InterludeDots(
+                              animate: slice.isPlaying && !disableAnimations,
+                            ),
+                          );
+                        }
+                        final idx = activeIdx < 0 ? rawIdx - 1 : rawIdx;
                         final line = synced[idx];
                         final nextLineTime = idx + 1 < synced.length
                             ? synced[idx + 1].timeSec
@@ -2387,14 +2398,14 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                         final lineAlpha = active
                             ? 1.0
                             : isPast
-                                ? (distance == 1 ? 0.30 : 0.20)
+                                ? (distance == 1 ? 0.28 : 0.16)
                                 : distance == 1
-                                    ? 0.56
+                                    ? 0.50
                                     : distance == 2
-                                        ? 0.40
-                                        : 0.28;
+                                        ? 0.30
+                                        : 0.18;
                         final targetScale = active
-                            ? 1.06
+                            ? 1.05
                             : isPast
                                 ? 0.94
                                 : 0.98;
@@ -2461,7 +2472,9 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
 
                         return InkWell(
                           key: lineKey,
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(16),
+                          splashColor: Colors.white.withValues(alpha: 0.10),
+                          highlightColor: Colors.white.withValues(alpha: 0.08),
                           onTap: () {
                             RiVibeHaptics.selection();
                             _autoScrollResumeTimer?.cancel();
@@ -2526,16 +2539,16 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                                       styledLine,
                                       if (romanized.isNotEmpty)
                                         Padding(
-                                          padding: const EdgeInsets.only(top: 4),
+                                          padding: const EdgeInsets.only(top: 5),
                                           child: Text(
                                             romanized,
                                             style: TextStyle(
-                                              fontSize: 11.5 * fontScale,
-                                              fontStyle: FontStyle.italic,
+                                              fontSize: 12.0 * fontScale,
                                               fontWeight: FontWeight.w500,
+                                              height: 1.25,
                                               color: active
-                                                  ? const Color(0xD9FFFFFF)
-                                                  : RiVibeColors.textPrimary.withValues(alpha: 0.65),
+                                                  ? const Color(0x9EFFFFFF)
+                                                  : Colors.white.withValues(alpha: 0.48),
                                             ),
                                           ),
                                         ),
@@ -2842,6 +2855,113 @@ class _TransportIconButton extends StatelessWidget {
             size: size,
             color: active ? (activeColor ?? const Color(0xFFC4B5FD)) : RiVibeColors.textPrimary,
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InterludeDots extends StatefulWidget {
+  const _InterludeDots({required this.animate});
+  final bool animate;
+
+  @override
+  State<_InterludeDots> createState() => _InterludeDotsState();
+}
+
+class _InterludeDotsState extends State<_InterludeDots>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncController();
+  }
+
+  @override
+  void didUpdateWidget(covariant _InterludeDots oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animate != oldWidget.animate) {
+      _syncController();
+    }
+  }
+
+  void _syncController() {
+    if (widget.animate) {
+      _controller ??= AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1400),
+      )..repeat();
+    } else {
+      _controller?.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _controller;
+    if (!widget.animate || c == null) {
+      return const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _InterludeDot(opacity: 0.72, scale: 1.0),
+          SizedBox(width: 10),
+          _InterludeDot(opacity: 0.48, scale: 0.92),
+          SizedBox(width: 10),
+          _InterludeDot(opacity: 0.30, scale: 0.85),
+        ],
+      );
+    }
+    return AnimatedBuilder(
+      animation: c,
+      builder: (_, _) {
+        final t = c.value;
+        double pulse(double phase) {
+          final d = ((t - phase) % 1.0).abs();
+          final wave = (1.0 - (d < 0.5 ? d : 1.0 - d) * 2.0).clamp(0.0, 1.0);
+          return wave * wave;
+        }
+        final p0 = pulse(0.0);
+        final p1 = pulse(0.2);
+        final p2 = pulse(0.4);
+        return Row(
+          key: const ValueKey('lyrics-interlude-dots'),
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _InterludeDot(opacity: 0.32 + 0.68 * p0, scale: 0.82 + 0.24 * p0),
+            const SizedBox(width: 10),
+            _InterludeDot(opacity: 0.32 + 0.68 * p1, scale: 0.82 + 0.24 * p1),
+            const SizedBox(width: 10),
+            _InterludeDot(opacity: 0.32 + 0.68 * p2, scale: 0.82 + 0.24 * p2),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _InterludeDot extends StatelessWidget {
+  const _InterludeDot({required this.opacity, required this.scale});
+  final double opacity;
+  final double scale;
+
+  @override
+  Widget build(BuildContext context) {
+    return Transform.scale(
+      scale: scale,
+      child: Container(
+        width: 12,
+        height: 12,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: opacity),
+          shape: BoxShape.circle,
         ),
       ),
     );

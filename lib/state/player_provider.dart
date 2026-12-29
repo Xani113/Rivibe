@@ -1732,7 +1732,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
     _pendingSeekOriginSec = state.currentTime;
     _pendingSeekTargetSec = bounded;
     _pendingSeekTrackId = state.currentTrack?.id;
-    _seekGraceUntil = DateTime.now().add(const Duration(milliseconds: 900));
+    _seekGraceUntil = DateTime.now().add(const Duration(milliseconds: 2500));
     state = state.copyWith(currentTime: bounded);
     unawaited(_bridge.seekTo(bounded));
   }

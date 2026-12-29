@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Looper;
+import android.os.SystemClock;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
@@ -92,6 +93,8 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
     private long positionMs = 0L;
     private long durationMs = C.TIME_UNSET;
     private long bufferedPositionMs = 0L;
+    private long pendingSeekTargetMs = C.TIME_UNSET;
+    private long pendingSeekUntilMs = 0L;
     private PlaybackParameters playbackParameters = PlaybackParameters.DEFAULT;
     @Nullable
     private PlaybackException playerError = null;
@@ -194,6 +197,8 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
         this.media3AudioAttributes = attrs != null ? attrs : androidx.media3.common.AudioAttributes.DEFAULT;
         this.playerError = null;
         this.positionMs = Math.max(0L, startPosMs);
+        this.pendingSeekTargetMs = C.TIME_UNSET;
+        this.pendingSeekUntilMs = 0L;
         this.bufferedPositionMs = this.positionMs;
         this.durationMs = extractDurationMsFromItem(getActiveItem());
         this.playWhenReady = shouldPlay;
@@ -372,6 +377,8 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
         }
 
         this.positionMs = safePos;
+        this.pendingSeekTargetMs = safePos;
+        this.pendingSeekUntilMs = SystemClock.elapsedRealtime() + 2500L;
         this.bufferedPositionMs = Math.max(this.bufferedPositionMs, safePos);
         if (playbackState == STATE_ENDED) {
             playbackState = STATE_READY;
@@ -606,7 +613,17 @@ final class IframeMedia3Player extends SimpleBasePlayer implements YouTubeIframe
 
     private void updateDurationAndPosition(double currentTimeSec, double durationSec) {
         if (Double.isFinite(currentTimeSec) && currentTimeSec >= 0.0) {
-            positionMs = Math.round(currentTimeSec * 1000.0);
+            long incomingMs = Math.round(currentTimeSec * 1000.0);
+            if (pendingSeekTargetMs != C.TIME_UNSET) {
+                if (Math.abs(incomingMs - pendingSeekTargetMs) <= 2000L
+                        || SystemClock.elapsedRealtime() >= pendingSeekUntilMs) {
+                    pendingSeekTargetMs = C.TIME_UNSET;
+                    pendingSeekUntilMs = 0L;
+                    positionMs = incomingMs;
+                }
+            } else {
+                positionMs = incomingMs;
+            }
         }
         if (Double.isFinite(durationSec) && durationSec > 0.0) {
             durationMs = Math.round(durationSec * 1000.0);

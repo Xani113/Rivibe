@@ -84,9 +84,10 @@ void main() {
     expect(decoded.pureBlackOled, isTrue);
     expect(decoded.hapticsEnabled, isFalse);
 
-    // Unknown legacy keys (e.g. accentPreset) are safely ignored.
+    // Unknown legacy keys (e.g. accentPreset) are safely ignored; OLED defaults to true.
     final legacy = PlayerSettings.fromJson(const {'accentPreset': 'ocean'});
-    expect(legacy.pureBlackOled, isFalse);
+    expect(legacy.pureBlackOled, isTrue);
+    expect(legacy.lyricsFontScale, 1.15);
     expect(legacy.hapticsEnabled, isTrue);
   });
 
@@ -210,7 +211,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 120));
     await tester.tap(oledFinder);
     await tester.pump(const Duration(milliseconds: 120));
-    expect(container.read(settingsProvider).pureBlackOled, isTrue);
+    expect(container.read(settingsProvider).pureBlackOled, isFalse);
     expect(find.text('Accent Color'), findsNothing);
     expect(find.byKey(const ValueKey('settings-accent-ocean')), findsNothing);
 

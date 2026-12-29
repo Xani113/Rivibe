@@ -1357,7 +1357,7 @@ public final class RiVibeFlutterAudioBridge
                     : activeTrackId;
             pendingSeekTargetMs = targetMs;
             pendingSeekTrackId = resolvedId != null ? resolvedId : "";
-            pendingSeekUntilMs = System.currentTimeMillis() + 900L;
+            pendingSeekUntilMs = System.currentTimeMillis() + 2500L;
             controller.seekTo(targetMs);
             emitPlaybackState(controller);
             result.success(null);

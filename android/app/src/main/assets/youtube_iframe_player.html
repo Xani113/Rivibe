@@ -224,7 +224,7 @@
           }
           try {
             player.seekTo(sec, true);
-            emitProgress();
+            setTimeout(emitProgress, 350);
           } catch (_) {}
         },
         setVolume: function (percent) {

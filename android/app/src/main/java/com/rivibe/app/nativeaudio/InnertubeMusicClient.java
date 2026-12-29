@@ -131,7 +131,12 @@ public final class InnertubeMusicClient {
 
     public InnertubeMusicClient(OkHttpClient apiClient, OkHttpClient probeClient) {
         this.apiClient = apiClient;
-        this.probeClient = probeClient;
+        // Keep stream URL probes snappy so dead/403 candidates fail fast instead of
+        // delaying playback startup for 12-30s on mobile networks.
+        this.probeClient = probeClient.newBuilder()
+                .connectTimeout(4, TimeUnit.SECONDS)
+                .readTimeout(5, TimeUnit.SECONDS)
+                .build();
         this.lyricSearchClient = apiClient.newBuilder()
                 .connectTimeout(2, TimeUnit.SECONDS)
                 .readTimeout(2500, TimeUnit.MILLISECONDS)

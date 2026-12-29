@@ -747,7 +747,7 @@ class PlayerSettings {
     this.pitchSemitones = 0,
     this.dynamicAlbumTint = true,
     this.lyricsAutoLoad = true,
-    this.lyricsFontScale = 1.0,
+    this.lyricsFontScale = 1.15,
     this.contentCountry = 'AUTO',
     this.hideExplicit = false,
     this.pauseListenHistory = false,
@@ -767,7 +767,7 @@ class PlayerSettings {
     this.studioAudioOnly = false,
     this.autoplayEnergyBias = 0.0,
     this.preferLocalFiles = true,
-    this.pureBlackOled = false,
+    this.pureBlackOled = true,
     this.hapticsEnabled = true,
   });
 
@@ -984,7 +984,7 @@ class PlayerSettings {
     final rawCrossfade = _safeIntRound(json['crossfadeSec'], 0);
     final rawSpeed = _safeDouble(json['playbackSpeed'], 1.0);
     final rawPitch = _safeIntRound(json['pitchSemitones'], 0);
-    final rawFontScale = _safeDouble(json['lyricsFontScale'], 1.0);
+    final rawFontScale = _safeDouble(json['lyricsFontScale'], 1.15);
     final rawQuality = json['audioQuality'];
     final rawCountry = json['contentCountry'];
 
@@ -1047,7 +1047,9 @@ class PlayerSettings {
       preferLocalFiles: json['preferLocalFiles'] is bool
           ? json['preferLocalFiles'] as bool
           : true,
-      pureBlackOled: json['pureBlackOled'] == true,
+      pureBlackOled: json['pureBlackOled'] is bool
+          ? json['pureBlackOled'] as bool
+          : true,
       hapticsEnabled: json['hapticsEnabled'] is bool
           ? json['hapticsEnabled'] as bool
           : true,
