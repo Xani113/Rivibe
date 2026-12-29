@@ -15,7 +15,7 @@ void main() {
       // 1. User previously created a local-only account on Android and saved a playlist + like.
       final localUser = await db.signUp(
         displayName: 'Listener',
-        email: 'mkgsani9@gmail.com',
+        email: 'listener@rivibe.example',
         password: 'password123',
         preferredId: 'usr-local-1',
       );
@@ -67,7 +67,7 @@ void main() {
               'token': 'jwt-token-123',
               'user': {
                 'id': cloudId,
-                'email': 'mkgsani9@gmail.com',
+                'email': 'listener@rivibe.example',
                 'displayName': 'Listener',
                 'createdAt': 2000,
               },
@@ -129,7 +129,7 @@ void main() {
 
       final sync = AuthSyncService(db, client);
       final loggedIn = await sync.login(
-        email: 'mkgsani9@gmail.com',
+        email: 'listener@rivibe.example',
         password: 'password123',
         backendUrl: 'https://rivibe.example.vercel.app',
       );

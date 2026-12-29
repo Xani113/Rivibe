@@ -41,7 +41,7 @@ jobs:
       # - run: npm --prefix backend run build
 
   build-android-apk:
-    name: Build Release APKs, AAB & Measure Sizes
+    name: Build Release APKs & Measure Sizes
     needs: [verify-flutter]
     runs-on: ubuntu-latest
     outputs:
@@ -92,14 +92,12 @@ jobs:
           RIVIBE_KEY_ALIAS: ${{ secrets.RIVIBE_KEY_ALIAS }}
           RIVIBE_KEY_PASSWORD: ${{ secrets.RIVIBE_KEY_PASSWORD }}
         run: flutter build apk --release --split-per-abi --build-number=$((10 + GITHUB_RUN_NUMBER))
-      - name: Build Universal Release APK & App Bundle
+      - name: Build Universal Release APK
         env:
           RIVIBE_KEYSTORE_PASSWORD: ${{ secrets.RIVIBE_KEYSTORE_PASSWORD }}
           RIVIBE_KEY_ALIAS: ${{ secrets.RIVIBE_KEY_ALIAS }}
           RIVIBE_KEY_PASSWORD: ${{ secrets.RIVIBE_KEY_PASSWORD }}
-        run: |
-          flutter build apk --release --build-number=$((10 + GITHUB_RUN_NUMBER))
-          flutter build appbundle --release --build-number=$((10 + GITHUB_RUN_NUMBER))
+        run: flutter build apk --release --build-number=$((10 + GITHUB_RUN_NUMBER))
       - name: Run Android Native Unit Tests
         working-directory: android
         run: ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
@@ -109,7 +107,6 @@ jobs:
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk release-apk/rivibe-android.apk
           cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk release-apk/rivibe-android-armeabi-v7a.apk
           cp build/app/outputs/flutter-apk/app-release.apk release-apk/rivibe-android-universal.apk
-          cp build/app/outputs/bundle/release/app-release.aab release-apk/rivibe-android.aab
 
           ANALYZER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/apkanalyzer"
           {
@@ -156,4 +153,3 @@ jobs:
             release-apk/rivibe-android.apk
             release-apk/rivibe-android-armeabi-v7a.apk
             release-apk/rivibe-android-universal.apk
-            release-apk/rivibe-android.aab
