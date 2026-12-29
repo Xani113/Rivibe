@@ -254,19 +254,53 @@ class _HistorySliver extends ConsumerWidget {
         ),
       ),
       data: (rawEntries) {
+        final historyLimit = ref.watch(historyLimitProvider);
         final entries = applyHistoryFilters(
           rawEntries,
           localOnly: localOnly,
           query: query,
         );
         if (entries.isEmpty) {
+          final isFiltering = rawEntries.isNotEmpty;
           return SliverFillRemaining(
             child: Center(
-              child: Text(
-                rawEntries.isEmpty
-                    ? 'Your listening history will appear here.'
-                    : 'No history entries match this filter.',
-                style: const TextStyle(fontSize: 12.5, color: RiVibeColors.textSecondary),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      isFiltering ? Icons.filter_list_off_rounded : Icons.history_rounded,
+                      size: 36,
+                      color: RiVibeColors.textMuted,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      isFiltering
+                          ? 'No history entries match this filter.'
+                          : 'Your listening history will appear here.',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(fontSize: 13, color: RiVibeColors.textSecondary),
+                    ),
+                    const SizedBox(height: 14),
+                    OutlinedButton.icon(
+                      key: ValueKey(isFiltering ? 'history-clear-filter-btn' : 'history-discover-btn'),
+                      onPressed: () {
+                        if (isFiltering) {
+                          ref.read(historyLocalOnlyProvider.notifier).setLocalOnly(false);
+                          ref.read(historyQueryProvider.notifier).setQuery('');
+                        } else {
+                          overlayNotifier.selectTab(AppTab.home);
+                        }
+                      },
+                      icon: Icon(
+                        isFiltering ? Icons.close_rounded : Icons.explore_outlined,
+                        size: 16,
+                      ),
+                      label: Text(isFiltering ? 'Clear filters' : 'Discover Music'),
+                    ),
+                  ],
+                ),
               ),
             ),
           );
@@ -294,11 +328,25 @@ class _HistorySliver extends ConsumerWidget {
             .map((e) => trackFromHistoryEntry(e, catalogById))
             .toList(growable: false);
 
+        final hasMorePages = rawEntries.length >= historyLimit && historyLimit < 2000;
         return SliverPadding(
           padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
           sliver: SliverList.builder(
-            itemCount: items.length,
+            itemCount: items.length + (hasMorePages ? 1 : 0),
             itemBuilder: (ctx, idx) {
+              if (idx >= items.length) {
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  child: Center(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('history-load-more-btn'),
+                      onPressed: () => ref.read(historyLimitProvider.notifier).loadMore(),
+                      icon: const Icon(Icons.expand_more_rounded, size: 18),
+                      label: const Text('Load more history'),
+                    ),
+                  ),
+                );
+              }
               final item = items[idx];
               if (item is String) {
                 return Padding(

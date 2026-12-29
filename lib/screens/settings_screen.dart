@@ -1,8 +1,10 @@
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../core/diag_log.dart';
 import '../core/haptics.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart';
@@ -939,6 +941,45 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         child: const Text('Save', style: TextStyle(fontSize: 12)),
                       ),
                     ],
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: RiVibeColors.borderSubtle),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Diagnostic Log',
+                          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${DiagLog.instance.length} local events • No USB needed to inspect errors',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: RiVibeColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    key: const ValueKey('settings-copy-diag-log'),
+                    onPressed: () async {
+                      await Clipboard.setData(
+                        ClipboardData(text: DiagLog.instance.formatReport()),
+                      );
+                      playerNotifier.showToast('Copied diagnostic log');
+                    },
+                    icon: const Icon(Icons.copy_rounded, size: 15),
+                    label: const Text('Copy Log', style: TextStyle(fontSize: 12)),
                   ),
                 ],
               ),

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
+import 'package:rivibe/core/diag_log.dart';
 import 'package:rivibe/models/music_models.dart';
 import 'package:rivibe/services/intent_link_handler.dart';
 import 'package:rivibe/services/music_apis.dart';
@@ -323,5 +324,32 @@ void main() {
       sortByPopularity: true,
     );
     expect(videoRequested.first.id, 'yt-vid');
+  });
+
+  test('DiagLog ring buffer caps at 150 entries, formats report, and clears', () {
+    final log = DiagLog.instance;
+    log.clear();
+    expect(log.length, 0);
+    expect(log.formatReport(), contains('empty'));
+
+    for (var i = 0; i < 165; i++) {
+      log.info('test', 'event-$i');
+    }
+    expect(log.length, DiagLog.maxEntries);
+    expect(log.entries.first.message, 'event-15');
+    expect(log.entries.last.message, 'event-164');
+    expect(log.formatReport(), contains('[INFO][test] event-164'));
+
+    log.clear();
+    expect(log.length, 0);
+  });
+
+  test('historyLimitProvider paginates in 100-item pages', () {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+
+    expect(container.read(historyLimitProvider), 100);
+    container.read(historyLimitProvider.notifier).loadMore();
+    expect(container.read(historyLimitProvider), 200);
   });
 }

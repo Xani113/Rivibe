@@ -481,8 +481,27 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
           SliverPadding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
             sliver: SliverList.builder(
-              itemCount: unifiedItems.length - 1,
-              itemBuilder: (_, idx) => buildResult(unifiedItems[idx + 1]),
+              itemCount: unifiedItems.length - 1 + (unifiedItems.length >= 12 ? 1 : 0),
+              itemBuilder: (_, idx) {
+                if (idx >= unifiedItems.length - 1) {
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    child: Center(
+                      child: OutlinedButton.icon(
+                        key: const ValueKey('search-load-more-btn'),
+                        onPressed: libSlice.isSearching
+                            ? null
+                            : () => libraryNotifier.loadMoreSearchResults(),
+                        icon: const Icon(Icons.expand_more_rounded, size: 18),
+                        label: Text(
+                          libSlice.isSearching ? 'Loading...' : 'Load more results',
+                        ),
+                      ),
+                    ),
+                  );
+                }
+                return buildResult(unifiedItems[idx + 1]);
+              },
             ),
           )
         else if (!hasQuery)

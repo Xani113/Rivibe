@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:http/http.dart' as http;
+import '../core/diag_log.dart';
 import '../core/format_utils.dart';
 import '../models/music_models.dart';
 import 'native_audio_bridge.dart';
@@ -56,6 +57,17 @@ class MusicApiService {
   final Map<String, ({DateTime expiresAt, dynamic data})> _cache = {};
   final Map<String, ({DateTime expiresAt, NativeSearchSummary summary})> _summaryMetaCache = {};
   final Map<String, String> _artistImageCache = {};
+  int _lrclibFailures = 0;
+  DateTime? _lrclibCooldownUntil;
+
+  /// Fetches a deeper catalog page for Search "Load more results".
+  Future<List<Track>> searchMoreMusic(String query, {int limit = 40}) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty || !_bridge.isNativeAvailable) return const [];
+    final summary = await _bridge.searchCatalogSummary(trimmed, limit: limit);
+    if (summary.tracks.isEmpty) return const [];
+    return rankSearchTracks(trimmed, summary.tracks, sortByPopularity: true);
+  }
 
   String? peekCorrectedSearchQuery(String query) {
     final key = query.trim().toLowerCase();
@@ -1098,23 +1110,35 @@ class MusicApiService {
   Future<LyricsResult> fetchLyrics(String artist, String title) async {
     final stripped = title.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
     final cleanTitle = stripped.isNotEmpty ? stripped : title.trim();
-    final lrcUrl =
-        'https://lrclib.net/api/get?artist_name=${Uri.encodeQueryComponent(artist)}&track_name=${Uri.encodeQueryComponent(cleanTitle)}';
-    final lrc = await _fetchJson(lrcUrl, timeout: const Duration(seconds: 6));
-    if (lrc is Map<String, dynamic>) {
-      final synced = _parseLrc(lrc['syncedLyrics']?.toString());
-      final plain = (lrc['plainLyrics']?.toString() ?? '').trim();
-      final text = plain.isNotEmpty
-          ? plain
-          : (synced?.map((l) => l.text).join('\n') ?? '');
-      if (text.isNotEmpty) {
-        return LyricsResult(
-          artist: artist,
-          title: title,
-          lyrics: text,
-          syncedLines: synced,
-          source: 'lrclib',
-        );
+    final now = DateTime.now();
+    final lrclibOpen = _lrclibCooldownUntil == null || !now.isBefore(_lrclibCooldownUntil!);
+    if (lrclibOpen) {
+      final lrcUrl =
+          'https://lrclib.net/api/get?artist_name=${Uri.encodeQueryComponent(artist)}&track_name=${Uri.encodeQueryComponent(cleanTitle)}';
+      final lrc = await _fetchJson(lrcUrl, timeout: const Duration(seconds: 6));
+      if (lrc is Map<String, dynamic>) {
+        _lrclibFailures = 0;
+        _lrclibCooldownUntil = null;
+        final synced = _parseLrc(lrc['syncedLyrics']?.toString());
+        final plain = (lrc['plainLyrics']?.toString() ?? '').trim();
+        final text = plain.isNotEmpty
+            ? plain
+            : (synced?.map((l) => l.text).join('\n') ?? '');
+        if (text.isNotEmpty) {
+          return LyricsResult(
+            artist: artist,
+            title: title,
+            lyrics: text,
+            syncedLines: synced,
+            source: 'lrclib',
+          );
+        }
+      } else {
+        _lrclibFailures++;
+        if (_lrclibFailures >= 2) {
+          _lrclibCooldownUntil = now.add(const Duration(seconds: 45));
+          DiagLog.instance.warn('lyrics', 'LRCLIB circuit open for 45s after repeated failures');
+        }
       }
     }
 

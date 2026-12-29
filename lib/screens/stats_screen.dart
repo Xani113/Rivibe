@@ -184,6 +184,17 @@ class _StatsSliver extends ConsumerWidget {
                   _StatCard(label: 'Minutes', value: '$totalMins'),
                 ],
               ),
+              if (totalPlays == 0) ...[
+                const SizedBox(height: 12),
+                Center(
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('stats-start-listening-btn'),
+                    onPressed: () => overlayNotifier.selectTab(AppTab.home),
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: const Text('Start Listening'),
+                  ),
+                ),
+              ],
               const SizedBox(height: 14),
               Container(
                 padding: const EdgeInsets.all(14),

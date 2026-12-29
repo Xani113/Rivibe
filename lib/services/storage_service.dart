@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/music_models.dart';
 import 'seed_catalog.dart';
@@ -271,7 +272,10 @@ class StorageService {
   Future<BackupImportResult> importBackupJson(String rawJson) async {
     final dynamic decoded;
     try {
-      decoded = jsonDecode(rawJson);
+      // Offload large backup JSON decoding off the UI thread to prevent jank.
+      decoded = rawJson.length > 48 * 1024
+          ? await compute(jsonDecode, rawJson)
+          : jsonDecode(rawJson);
     } catch (_) {
       throw const FormatException('Invalid JSON backup file.');
     }

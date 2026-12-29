@@ -67,12 +67,25 @@ final artistImageUrlProvider = FutureProvider.family<String, String>((ref, artis
   return ref.read(musicApiServiceProvider).fetchArtistImageUrl(artistName);
 });
 
+class HistoryLimitNotifier extends Notifier<int> {
+  static const int pageSize = 100;
+
+  @override
+  int build() => pageSize;
+
+  void loadMore() => state = (state + pageSize).clamp(pageSize, 2000);
+}
+
+final historyLimitProvider =
+    NotifierProvider<HistoryLimitNotifier, int>(HistoryLimitNotifier.new);
+
 final historyEntriesProvider = FutureProvider<List<PlayHistoryEntry>>((ref) async {
   ref.watch(historyRevisionProvider);
+  final limit = ref.watch(historyLimitProvider);
   final storage = ref.read(historyStorageProvider);
   final recentTracks = ref.read(libraryProvider).recentTracks;
   if (recentTracks.isNotEmpty) {
     await storage.migrateFromRecentTracks(recentTracks);
   }
-  return storage.fetchAll(limit: 500);
+  return storage.fetchAll(limit: limit);
 });

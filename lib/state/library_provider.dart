@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/diag_log.dart';
 import '../core/format_utils.dart';
 import '../engine/vibe_engine.dart';
 import '../models/music_models.dart';
@@ -691,11 +692,15 @@ class LibraryNotifier extends Notifier<LibraryState> {
         if (fallbackQuery != null &&
             fallbackQuery.trim().isNotEmpty &&
             normalizeText(fallbackQuery) != normalizeText(trimmed)) {
+          DiagLog.instance.info('search', 'Empty for "$trimmed", retrying "$fallbackQuery"');
           final retried = await _api.searchAllMusic(fallbackQuery.trim());
           if (seq != _searchRequestSeq) return;
           if (retried.isNotEmpty) {
             effectiveRemoteResults = retried;
           }
+        }
+        if (effectiveRemoteResults.isEmpty) {
+          DiagLog.instance.warn('search', 'No remote tracks for "$trimmed"');
         }
       }
 
@@ -827,6 +832,40 @@ class LibraryNotifier extends Notifier<LibraryState> {
   void clearRecentSearches() {
     state = state.copyWith(recentSearches: const []);
     unawaited(_storage.saveRecentSearches(const []));
+  }
+
+  /// Fetches a deeper page of search results (up to 40 tracks) and appends
+  /// unique tracks without clearing existing results.
+  Future<void> loadMoreSearchResults() async {
+    final q = state.searchQuery.trim();
+    if (q.isEmpty || state.isSearching) return;
+    final seq = _searchRequestSeq;
+    state = state.copyWith(isSearching: true);
+    try {
+      final more = await _api.searchMoreMusic(q, limit: 40);
+      if (seq != _searchRequestSeq) return;
+      final seenKeys = <String>{
+        for (final t in _rawSearchResults)
+          '${normalizeText(t.title)}::${normalizeText(t.artist)}',
+      };
+      final merged = <Track>[..._rawSearchResults];
+      for (final t in more) {
+        if (t.source == MusicProviderId.seed || t.source == MusicProviderId.itunes) continue;
+        final key = '${normalizeText(t.title)}::${normalizeText(t.artist)}';
+        if (seenKeys.add(key)) merged.add(t);
+      }
+      _rawSearchResults = merged;
+      registerTracks(merged);
+      final visible = _hideExplicit
+          ? merged.where((t) => !t.explicit).toList(growable: false)
+          : merged;
+      state = state.copyWith(searchResults: visible, isSearching: false);
+    } catch (e) {
+      DiagLog.instance.warn('search', 'loadMore failed: $e');
+      if (seq == _searchRequestSeq) {
+        state = state.copyWith(isSearching: false);
+      }
+    }
   }
 
   void toggleLike(Track track) {

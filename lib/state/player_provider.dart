@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../core/diag_log.dart';
 import '../core/dominant_color.dart';
 import '../core/format_utils.dart';
 import '../engine/vibe_engine.dart';
@@ -568,6 +569,7 @@ class PlayerNotifier extends Notifier<PlayerState> {
           unawaited(nextTrack(userSkipped: false));
         }
       case PlaybackErrorEvent(:final message):
+        DiagLog.instance.error('player', message);
         state = state.copyWith(isPlaying: false, playbackNotice: message);
       case MediaNextEvent():
         unawaited(nextTrack(userSkipped: true));
