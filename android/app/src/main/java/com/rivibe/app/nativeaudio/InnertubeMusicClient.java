@@ -1215,6 +1215,138 @@ public final class InnertubeMusicClient {
                 || (lower.contains("verify") && lower.contains("human"));
     }
 
+    /**
+     * Fetches lyrics for a YouTube Music videoId via Innertube /next -> lyricsBrowseId -> /browse.
+     * Returns JSON { "lyrics": String, "syncedLines": JSONArray (optional), "source": "ytmusic" }
+     * or null when the track has no YouTube Music lyrics tab.
+     */
+    public JSONObject fetchLyricsForVideo(String rawVideoId) throws IOException, JSONException {
+        String videoId = rawVideoId == null ? "" : rawVideoId.replace("yt-", "").trim();
+        if (videoId.isEmpty()) return null;
+        ensureVisitorData();
+
+        JSONObject nextBody = new JSONObject()
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                .put("videoId", videoId);
+        JSONObject nextRes = safePostInnertube("next", YouTubeClientConfig.WEB_REMIX, nextBody);
+        String browseId = extractLyricsBrowseId(nextRes);
+        if (browseId.isEmpty()) return null;
+
+        JSONObject browseBody = new JSONObject()
+                .put("context", YouTubeClientConfig.WEB_REMIX.buildContext(cachedVisitorData, null, contentCountry))
+                .put("browseId", browseId);
+        JSONObject browseRes = safePostInnertube("browse", YouTubeClientConfig.WEB_REMIX, browseBody);
+        if (browseRes == null) return null;
+
+        return parseLyricsBrowseResponse(browseRes);
+    }
+
+    static String extractLyricsBrowseId(JSONObject nextRes) {
+        if (nextRes == null) return "";
+        JSONArray tabs = nextRes.optJSONObject("contents") == null ? null
+                : nextRes.optJSONObject("contents")
+                        .optJSONObject("singleColumnMusicWatchNextResultsRenderer") == null ? null
+                : nextRes.optJSONObject("contents")
+                        .optJSONObject("singleColumnMusicWatchNextResultsRenderer")
+                        .optJSONObject("tabbedRenderer") == null ? null
+                : nextRes.optJSONObject("contents")
+                        .optJSONObject("singleColumnMusicWatchNextResultsRenderer")
+                        .optJSONObject("tabbedRenderer")
+                        .optJSONObject("watchNextTabbedResultsRenderer") == null ? null
+                : nextRes.optJSONObject("contents")
+                        .optJSONObject("singleColumnMusicWatchNextResultsRenderer")
+                        .optJSONObject("tabbedRenderer")
+                        .optJSONObject("watchNextTabbedResultsRenderer")
+                        .optJSONArray("tabs");
+        if (tabs == null) return "";
+
+        for (int i = 0; i < tabs.length(); i++) {
+            JSONObject tab = tabs.optJSONObject(i);
+            JSONObject renderer = tab != null ? tab.optJSONObject("tabRenderer") : null;
+            if (renderer == null) continue;
+            JSONObject endpoint = renderer.optJSONObject("endpoint");
+            JSONObject browse = endpoint != null ? endpoint.optJSONObject("browseEndpoint") : null;
+            String id = browse != null ? browse.optString("browseId", "").trim() : "";
+            String title = renderer.optString("title", "").trim().toLowerCase(Locale.US);
+            if (!id.isEmpty() && (id.startsWith("MPLYt") || "lyrics".equals(title))) {
+                return id;
+            }
+        }
+        return "";
+    }
+
+    static JSONObject parseLyricsBrowseResponse(JSONObject browseRes) throws JSONException {
+        if (browseRes == null) return null;
+        StringBuilder plain = new StringBuilder();
+        JSONArray syncedLines = new JSONArray();
+
+        JSONObject contents = browseRes.optJSONObject("contents");
+        JSONObject sectionList = contents != null ? contents.optJSONObject("sectionListRenderer") : null;
+        JSONArray sections = sectionList != null ? sectionList.optJSONArray("contents") : null;
+        if (sections != null) {
+            for (int i = 0; i < sections.length(); i++) {
+                JSONObject sec = sections.optJSONObject(i);
+                if (sec == null) continue;
+
+                // Timed lyrics (when YouTube Music supplies synced lines)
+                JSONObject timedRenderer = sec.optJSONObject("musicTimedLyricsRenderer");
+                if (timedRenderer == null && sec.optJSONObject("elementRenderer") != null) {
+                    timedRenderer = sec.optJSONObject("elementRenderer").optJSONObject("timedLyricsModel");
+                }
+                if (timedRenderer != null) {
+                    JSONArray timedData = timedRenderer.optJSONArray("timedLyricsData");
+                    if (timedData == null) timedData = timedRenderer.optJSONArray("lines");
+                    if (timedData != null) {
+                        for (int j = 0; j < timedData.length(); j++) {
+                            JSONObject lineObj = timedData.optJSONObject(j);
+                            if (lineObj == null) continue;
+                            String text = lineObj.optString("lyricLine", "").trim();
+                            if (text.isEmpty()) text = lineObj.optString("text", "").trim();
+                            JSONObject cue = lineObj.optJSONObject("cueRange");
+                            long startMs = cue != null
+                                    ? cue.optLong("startTimeMilliseconds", -1L)
+                                    : lineObj.optLong("startTimeMs", -1L);
+                            if (!text.isEmpty() && startMs >= 0L) {
+                                JSONObject entry = new JSONObject();
+                                entry.put("timeSec", startMs / 1000.0);
+                                entry.put("text", text);
+                                syncedLines.put(entry);
+                                if (plain.length() > 0) plain.append('\n');
+                                plain.append(text);
+                            }
+                        }
+                    }
+                }
+
+                // Plain description shelf fallback (standard MPLYt_ response)
+                JSONObject shelf = sec.optJSONObject("musicDescriptionShelfRenderer");
+                if (shelf != null && plain.length() == 0) {
+                    JSONObject desc = shelf.optJSONObject("description");
+                    JSONArray runs = desc != null ? desc.optJSONArray("runs") : null;
+                    if (runs != null) {
+                        for (int r = 0; r < runs.length(); r++) {
+                            JSONObject run = runs.optJSONObject(r);
+                            if (run != null) {
+                                plain.append(run.optString("text", ""));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        String text = plain.toString().trim();
+        if (text.isEmpty()) return null;
+
+        JSONObject result = new JSONObject();
+        result.put("lyrics", text);
+        result.put("source", "ytmusic");
+        if (syncedLines.length() > 0) {
+            result.put("syncedLines", syncedLines);
+        }
+        return result;
+    }
+
     private static void appendUnique(JSONArray target, JSONArray incoming, Set<String> seen, int limit) {
         if (incoming == null) return;
         for (int i = 0; i < incoming.length() && target.length() < limit; i++) {

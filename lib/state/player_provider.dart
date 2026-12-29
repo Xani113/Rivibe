@@ -341,7 +341,13 @@ class PlayerNotifier extends Notifier<PlayerState> {
       return;
     }
     state = state.copyWith(clearLyrics: true, isLoadingLyrics: true);
-    final result = await _api.fetchLyrics(track.artist, track.title);
+    final result = await _api.fetchLyrics(
+      track.artist,
+      track.title,
+      youtubeVideoId: track.youtubeVideoId,
+      durationSec: track.durationSec > 0 ? track.durationSec : null,
+      forceRefresh: force,
+    );
     if (seq == _lyricsRequestSeq) {
       state = state.copyWith(lyrics: result, isLoadingLyrics: false);
     }

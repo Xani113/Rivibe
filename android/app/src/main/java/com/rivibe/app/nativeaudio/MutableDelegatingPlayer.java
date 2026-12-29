@@ -43,6 +43,9 @@ final class MutableDelegatingPlayer implements Player {
         void onQueueTailModified();
         void onRepeatModeChanged(int repeatMode);
         void onTargetVolumeChanged(float volume);
+        default boolean onSongSwitchRequested(@NonNull Runnable switchAction) {
+            return false;
+        }
     }
 
     private final CopyOnWriteArraySet<Listener> listeners = new CopyOnWriteArraySet<>();
@@ -439,38 +442,68 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void setMediaItems(@NonNull List<MediaItem> mediaItems) {
-        hooks.onMediaItemsReplaced();
-        delegate.setMediaItems(mediaItems);
+        Runnable action = () -> {
+            hooks.onMediaItemsReplaced();
+            delegate.setMediaItems(mediaItems);
+        };
+        if (!hooks.onSongSwitchRequested(action)) {
+            action.run();
+        }
     }
 
     @Override
     public void setMediaItems(@NonNull List<MediaItem> mediaItems, boolean resetPosition) {
-        hooks.onMediaItemsReplaced();
-        delegate.setMediaItems(mediaItems, resetPosition);
+        Runnable action = () -> {
+            hooks.onMediaItemsReplaced();
+            delegate.setMediaItems(mediaItems, resetPosition);
+        };
+        if (!hooks.onSongSwitchRequested(action)) {
+            action.run();
+        }
     }
 
     @Override
     public void setMediaItems(@NonNull List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
-        hooks.onMediaItemsReplaced();
-        delegate.setMediaItems(mediaItems, startIndex, startPositionMs);
+        Runnable action = () -> {
+            hooks.onMediaItemsReplaced();
+            delegate.setMediaItems(mediaItems, startIndex, startPositionMs);
+        };
+        if (!hooks.onSongSwitchRequested(action)) {
+            action.run();
+        }
     }
 
     @Override
     public void setMediaItem(@NonNull MediaItem mediaItem) {
-        hooks.onMediaItemsReplaced();
-        delegate.setMediaItem(mediaItem);
+        Runnable action = () -> {
+            hooks.onMediaItemsReplaced();
+            delegate.setMediaItem(mediaItem);
+        };
+        if (!hooks.onSongSwitchRequested(action)) {
+            action.run();
+        }
     }
 
     @Override
     public void setMediaItem(@NonNull MediaItem mediaItem, long startPositionMs) {
-        hooks.onMediaItemsReplaced();
-        delegate.setMediaItem(mediaItem, startPositionMs);
+        Runnable action = () -> {
+            hooks.onMediaItemsReplaced();
+            delegate.setMediaItem(mediaItem, startPositionMs);
+        };
+        if (!hooks.onSongSwitchRequested(action)) {
+            action.run();
+        }
     }
 
     @Override
     public void setMediaItem(@NonNull MediaItem mediaItem, boolean resetPosition) {
-        hooks.onMediaItemsReplaced();
-        delegate.setMediaItem(mediaItem, resetPosition);
+        Runnable action = () -> {
+            hooks.onMediaItemsReplaced();
+            delegate.setMediaItem(mediaItem, resetPosition);
+        };
+        if (!hooks.onSongSwitchRequested(action)) {
+            action.run();
+        }
     }
 
     @Override
@@ -645,6 +678,17 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void seekToDefaultPosition(int mediaItemIndex) {
+        if (mediaItemIndex != delegate.getCurrentMediaItemIndex()) {
+            Runnable action = () -> {
+                hooks.onSeekInitiated();
+                delegate.seekToDefaultPosition(mediaItemIndex);
+            };
+            if (hooks.onSongSwitchRequested(action)) {
+                return;
+            }
+            action.run();
+            return;
+        }
         hooks.onSeekInitiated();
         delegate.seekToDefaultPosition(mediaItemIndex);
     }
@@ -657,6 +701,17 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void seekTo(int mediaItemIndex, long positionMs) {
+        if (mediaItemIndex != delegate.getCurrentMediaItemIndex()) {
+            Runnable action = () -> {
+                hooks.onSeekInitiated();
+                delegate.seekTo(mediaItemIndex, positionMs);
+            };
+            if (hooks.onSongSwitchRequested(action)) {
+                return;
+            }
+            action.run();
+            return;
+        }
         hooks.onSeekInitiated();
         delegate.seekTo(mediaItemIndex, positionMs);
     }
@@ -690,15 +745,23 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void seekToPreviousMediaItem() {
-        hooks.onSeekInitiated();
         if (delegate.getMediaItemCount() > 0) {
             if (delegate.getCurrentPosition() <= 3000L && delegate.hasPreviousMediaItem()) {
-                delegate.seekToPreviousMediaItem();
+                Runnable action = () -> {
+                    hooks.onSeekInitiated();
+                    delegate.seekToPreviousMediaItem();
+                };
+                if (hooks.onSongSwitchRequested(action)) {
+                    return;
+                }
+                action.run();
             } else {
+                hooks.onSeekInitiated();
                 delegate.seekTo(0L);
             }
             return;
         }
+        hooks.onSeekInitiated();
         if (!NativeStreamRegistry.getInstance().dispatchPreviousRequested()) {
             delegate.seekTo(0L);
         }
@@ -721,11 +784,18 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void seekToNextMediaItem() {
-        hooks.onSeekInitiated();
         if (delegate.hasNextMediaItem()) {
-            delegate.seekToNextMediaItem();
+            Runnable action = () -> {
+                hooks.onSeekInitiated();
+                delegate.seekToNextMediaItem();
+            };
+            if (hooks.onSongSwitchRequested(action)) {
+                return;
+            }
+            action.run();
             return;
         }
+        hooks.onSeekInitiated();
         if (!NativeStreamRegistry.getInstance().dispatchNextRequested()) {
             int count = delegate.getMediaItemCount();
             if (count > 0) {

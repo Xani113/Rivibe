@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import '../core/diag_log.dart';
 import '../core/format_utils.dart';
 import '../models/music_models.dart';
+import 'lyrics_cache.dart';
 import 'native_audio_bridge.dart';
 
 class SearchArtistMatch {
@@ -57,8 +58,17 @@ class MusicApiService {
   final Map<String, ({DateTime expiresAt, dynamic data})> _cache = {};
   final Map<String, ({DateTime expiresAt, NativeSearchSummary summary})> _summaryMetaCache = {};
   final Map<String, String> _artistImageCache = {};
-  int _lrclibFailures = 0;
-  DateTime? _lrclibCooldownUntil;
+  final _ProviderBreaker _lrclibBreaker = _ProviderBreaker('lrclib');
+  final _ProviderBreaker _wordSyncBreaker = _ProviderBreaker('word-sync');
+  final _ProviderBreaker _ytmusicLyricsBreaker = _ProviderBreaker('ytmusic');
+  final _ProviderBreaker _lyricsOvhBreaker = _ProviderBreaker('lyricsovh');
+
+  /// Optional custom word-synced lyrics endpoint (e.g. LyricsPlus-compatible JSON API).
+  /// Pass via `--dart-define=RIVIBE_WORDSYNC_URL=https://...` or override in tests.
+  static const String wordSyncEndpoint = String.fromEnvironment(
+    'RIVIBE_WORDSYNC_URL',
+    defaultValue: '',
+  );
 
   /// Fetches a deeper catalog page for Search "Load more results".
   Future<List<Track>> searchMoreMusic(String query, {int limit = 40}) async {
@@ -1092,72 +1102,371 @@ class MusicApiService {
   List<LyricLine>? _parseLrc(String? synced) {
     if (synced == null || synced.isEmpty) return null;
     final lines = <LyricLine>[];
-    final pattern = RegExp(r'^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$');
+    final linePattern = RegExp(r'^\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]\s*(.*)$');
+    final wordTagPattern = RegExp(r'<(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?>\s*([^<]*)');
+
+    double parseStamp(String? mStr, String? sStr, String? fStr) {
+      final mins = int.tryParse(mStr ?? '0') ?? 0;
+      final secs = int.tryParse(sStr ?? '0') ?? 0;
+      final frac = (int.tryParse((fStr ?? '').padRight(3, '0')) ?? 0) / 1000.0;
+      return mins * 60 + secs + frac;
+    }
+
     for (final raw in synced.split(RegExp(r'\r?\n'))) {
-      final m = pattern.firstMatch(raw.trim());
+      final m = linePattern.firstMatch(raw.trim());
       if (m == null) continue;
-      final mins = int.tryParse(m.group(1) ?? '0') ?? 0;
-      final secs = int.tryParse(m.group(2) ?? '0') ?? 0;
-      final fracStr = (m.group(3) ?? '').padRight(3, '0');
-      final frac = (int.tryParse(fracStr) ?? 0) / 1000.0;
-      final text = (m.group(4) ?? '').trim();
-      if (text.isEmpty) continue;
-      lines.add(LyricLine(timeSec: mins * 60 + secs + frac, text: text));
+      final lineTime = parseStamp(m.group(1), m.group(2), m.group(3));
+      final body = (m.group(4) ?? '').trim();
+      if (body.isEmpty) continue;
+
+      final wordMatches = wordTagPattern.allMatches(body).toList(growable: false);
+      if (wordMatches.isNotEmpty) {
+        final rawWords = <({double t, String text})>[];
+        final cleanBuf = StringBuffer();
+        for (final wm in wordMatches) {
+          final wt = parseStamp(wm.group(1), wm.group(2), wm.group(3));
+          final wText = (wm.group(4) ?? '').trim();
+          if (wText.isEmpty) continue;
+          if (cleanBuf.isNotEmpty) cleanBuf.write(' ');
+          cleanBuf.write(wText);
+          rawWords.add((t: wt, text: wText));
+        }
+        final cleanLine = cleanBuf.toString().trim();
+        if (cleanLine.isEmpty) continue;
+        final words = <LyricWord>[
+          for (var i = 0; i < rawWords.length; i++)
+            LyricWord(
+              timeSec: rawWords[i].t,
+              endSec: i + 1 < rawWords.length
+                  ? rawWords[i + 1].t
+                  : rawWords[i].t + 0.45,
+              text: rawWords[i].text,
+            ),
+        ];
+        lines.add(LyricLine(timeSec: lineTime, text: cleanLine, words: words));
+      } else {
+        lines.add(LyricLine(timeSec: lineTime, text: body));
+      }
     }
     return lines.isEmpty ? null : lines;
   }
 
-  Future<LyricsResult> fetchLyrics(String artist, String title) async {
+  double _scoreLrclibCandidate(
+    Map<String, dynamic> item, {
+    required String artist,
+    required String cleanTitle,
+    int? durationSec,
+  }) {
+    final candTitle = normalizeText((item['trackName'] ?? item['name'] ?? '').toString());
+    final candArtist = normalizeText((item['artistName'] ?? '').toString());
+    final normTitle = normalizeText(cleanTitle);
+    final normArtist = normalizeText(artist);
+
+    double score = 0;
+    if (candTitle == normTitle) {
+      score += 50;
+    } else if (normTitle.isNotEmpty &&
+        (candTitle.contains(normTitle) || normTitle.contains(candTitle))) {
+      score += 30;
+    }
+    if (candArtist == normArtist) {
+      score += 35;
+    } else if (normArtist.isNotEmpty &&
+        (candArtist.contains(normArtist) || normArtist.contains(candArtist))) {
+      score += 20;
+    }
+
+    final candDur = (item['duration'] as num?)?.toDouble();
+    if (durationSec != null && durationSec > 0 && candDur != null && candDur > 0) {
+      final diff = (candDur - durationSec).abs();
+      if (diff <= 3) {
+        score += 25;
+      } else if (diff <= 8) {
+        score += 12;
+      } else if (diff > 20) {
+        score -= 18;
+      }
+    }
+
+    final synced = (item['syncedLyrics']?.toString() ?? '').trim();
+    final plain = (item['plainLyrics']?.toString() ?? '').trim();
+    if (synced.isNotEmpty) score += 20;
+    if (plain.isEmpty && synced.isEmpty) score -= 100;
+    return score;
+  }
+
+  LyricsResult? _resultFromLrclibMap(
+    Map<String, dynamic> map, {
+    required String artist,
+    required String title,
+    required String source,
+  }) {
+    final synced = _parseLrc(map['syncedLyrics']?.toString());
+    final plain = (map['plainLyrics']?.toString() ?? '').trim();
+    final text = plain.isNotEmpty
+        ? plain
+        : (synced?.map((l) => l.text).join('\n') ?? '');
+    if (text.isEmpty) return null;
+    return LyricsResult(
+      artist: artist,
+      title: title,
+      lyrics: text,
+      syncedLines: synced,
+      source: source,
+    );
+  }
+
+  Future<LyricsResult?> _fetchWordSyncedLyrics({
+    required String artist,
+    required String cleanTitle,
+    required String originalTitle,
+    int? durationSec,
+    String? endpointOverride,
+  }) async {
+    final endpoint = (endpointOverride ?? wordSyncEndpoint).trim().replaceAll(RegExp(r'/+$'), '');
+    if (endpoint.isEmpty || !_wordSyncBreaker.isAllowing()) return null;
+
+    final query = StringBuffer(
+      '$endpoint?artist=${Uri.encodeQueryComponent(artist)}&title=${Uri.encodeQueryComponent(cleanTitle)}',
+    );
+    if (durationSec != null && durationSec > 0) {
+      query.write('&duration=$durationSec');
+    }
+    final data = await _fetchJson(query.toString(), timeout: const Duration(milliseconds: 3500));
+    if (data is! Map<String, dynamic>) {
+      _wordSyncBreaker.recordFailure();
+      return null;
+    }
+    _wordSyncBreaker.recordSuccess();
+
+    final rawLines = data['lyrics'];
+    if (rawLines is! List || rawLines.isEmpty) return null;
+    final parsed = <LyricLine>[];
+    final plainBuf = StringBuffer();
+
+    for (final raw in rawLines) {
+      if (raw is! Map) continue;
+      final m = Map<String, dynamic>.from(raw);
+      final text = (m['text'] ?? '').toString().trim();
+      final startMs = (m['time'] as num?)?.toDouble() ?? (m['startTimeMs'] as num?)?.toDouble() ?? 0.0;
+      if (text.isEmpty) continue;
+
+      final rawWords = m['syllabus'] ?? m['words'];
+      List<LyricWord>? words;
+      if (rawWords is List && rawWords.isNotEmpty) {
+        final wl = <LyricWord>[];
+        for (final wRaw in rawWords) {
+          if (wRaw is! Map) continue;
+          final wm = Map<String, dynamic>.from(wRaw);
+          final wt = (wm['text'] ?? '').toString().trim();
+          final ws = (wm['time'] as num?)?.toDouble() ?? (wm['startTimeMs'] as num?)?.toDouble() ?? startMs;
+          final wd = (wm['duration'] as num?)?.toDouble() ?? (wm['durationMs'] as num?)?.toDouble() ?? 350.0;
+          if (wt.isEmpty) continue;
+          wl.add(LyricWord(
+            timeSec: ws / 1000.0,
+            endSec: (ws + math.max(80.0, wd)) / 1000.0,
+            text: wt,
+          ));
+        }
+        if (wl.isNotEmpty) words = wl;
+      }
+      parsed.add(LyricLine(timeSec: startMs / 1000.0, text: text, words: words));
+      if (plainBuf.isNotEmpty) plainBuf.write('\n');
+      plainBuf.write(text);
+    }
+    if (parsed.isEmpty) return null;
+    return LyricsResult(
+      artist: artist,
+      title: originalTitle,
+      lyrics: plainBuf.toString(),
+      syncedLines: parsed,
+      source: 'word-sync',
+    );
+  }
+
+  Future<LyricsResult> fetchLyrics(
+    String artist,
+    String title, {
+    String? youtubeVideoId,
+    int? durationSec,
+    bool forceRefresh = false,
+    String? wordSyncEndpointOverride,
+  }) async {
     final stripped = title.replaceAll(RegExp(r'\s*\([^)]*\)'), '').trim();
     final cleanTitle = stripped.isNotEmpty ? stripped : title.trim();
-    final now = DateTime.now();
-    final lrclibOpen = _lrclibCooldownUntil == null || !now.isBefore(_lrclibCooldownUntil!);
-    if (lrclibOpen) {
-      final lrcUrl =
-          'https://lrclib.net/api/get?artist_name=${Uri.encodeQueryComponent(artist)}&track_name=${Uri.encodeQueryComponent(cleanTitle)}';
-      final lrc = await _fetchJson(lrcUrl, timeout: const Duration(seconds: 6));
+    final cacheKey = LyricsCache.keyFor(
+      artist: artist,
+      title: cleanTitle,
+      youtubeVideoId: youtubeVideoId,
+    );
+
+    if (!forceRefresh) {
+      final cached = await LyricsCache.instance.get(cacheKey);
+      if (cached != null) return cached;
+    }
+
+    LyricsResult? bestPlain;
+
+    // 1. Optional word-synced provider (if configured & circuit closed).
+    final wordSyncResult = await _fetchWordSyncedLyrics(
+      artist: artist,
+      cleanTitle: cleanTitle,
+      originalTitle: title,
+      durationSec: durationSec,
+      endpointOverride: wordSyncEndpointOverride,
+    );
+    if (wordSyncResult != null) {
+      await LyricsCache.instance.put(cacheKey, wordSyncResult);
+      return wordSyncResult;
+    }
+
+    // 2. LRCLIB /api/get (exact match with optional duration).
+    if (_lrclibBreaker.isAllowing()) {
+      final getUrl = StringBuffer(
+        'https://lrclib.net/api/get?artist_name=${Uri.encodeQueryComponent(artist)}&track_name=${Uri.encodeQueryComponent(cleanTitle)}',
+      );
+      if (durationSec != null && durationSec > 0) {
+        getUrl.write('&duration=$durationSec');
+      }
+      final lrc = await _fetchJson(getUrl.toString(), timeout: const Duration(seconds: 6));
       if (lrc is Map<String, dynamic>) {
-        _lrclibFailures = 0;
-        _lrclibCooldownUntil = null;
-        final synced = _parseLrc(lrc['syncedLyrics']?.toString());
-        final plain = (lrc['plainLyrics']?.toString() ?? '').trim();
-        final text = plain.isNotEmpty
-            ? plain
-            : (synced?.map((l) => l.text).join('\n') ?? '');
+        _lrclibBreaker.recordSuccess();
+        final res = _resultFromLrclibMap(
+          lrc,
+          artist: artist,
+          title: title,
+          source: 'lrclib',
+        );
+        if (res != null && res.syncedLines != null && res.syncedLines!.isNotEmpty) {
+          await LyricsCache.instance.put(cacheKey, res);
+          return res;
+        }
+        if (res != null) bestPlain = res;
+      } else {
+        _lrclibBreaker.recordFailure();
+      }
+    }
+
+    // 3. LRCLIB /api/search fallback (finds synced matches missed by /api/get).
+    if (_lrclibBreaker.isAllowing()) {
+      final searchUrl =
+          'https://lrclib.net/api/search?q=${Uri.encodeQueryComponent('$artist $cleanTitle')}';
+      final list = await _fetchJson(searchUrl, timeout: const Duration(seconds: 6));
+      if (list is List) {
+        _lrclibBreaker.recordSuccess();
+        if (list.isNotEmpty) {
+          Map<String, dynamic>? bestMap;
+          var bestScore = -1.0;
+          for (final entry in list) {
+            if (entry is! Map) continue;
+            final map = Map<String, dynamic>.from(entry);
+            final score = _scoreLrclibCandidate(
+              map,
+              artist: artist,
+              cleanTitle: cleanTitle,
+              durationSec: durationSec,
+            );
+            if (score > bestScore) {
+              bestScore = score;
+              bestMap = map;
+            }
+          }
+          if (bestMap != null && bestScore >= 40) {
+            final res = _resultFromLrclibMap(
+              bestMap,
+              artist: artist,
+              title: title,
+              source: 'lrclib-search',
+            );
+            if (res != null && res.syncedLines != null && res.syncedLines!.isNotEmpty) {
+              await LyricsCache.instance.put(cacheKey, res);
+              return res;
+            }
+            bestPlain ??= res;
+          }
+        }
+      } else {
+        _lrclibBreaker.recordFailure();
+      }
+    }
+
+    // 4. YouTube Music lyricsBrowseId (strong fallback for regional/indie tracks).
+    final cleanVid = (youtubeVideoId ?? '').replaceFirst('yt-', '').trim();
+    if (cleanVid.isNotEmpty && _bridge.isNativeAvailable && _ytmusicLyricsBreaker.isAllowing()) {
+      try {
+        final ytm = await _bridge.fetchYoutubeMusicLyrics(cleanVid);
+        if (ytm != null) {
+          _ytmusicLyricsBreaker.recordSuccess();
+          final text = (ytm['lyrics']?.toString() ?? '').trim();
+          final rawSynced = ytm['syncedLines'];
+          List<LyricLine>? synced;
+          if (rawSynced is List) {
+            final parsed = rawSynced
+                .whereType<Map>()
+                .map((m) => LyricLine(
+                      timeSec: (m['timeSec'] as num?)?.toDouble() ?? 0.0,
+                      text: (m['text'] ?? '').toString().trim(),
+                    ))
+                .where((l) => l.text.isNotEmpty)
+                .toList(growable: false);
+            if (parsed.isNotEmpty) synced = parsed;
+          }
+          if (text.isNotEmpty) {
+            final res = LyricsResult(
+              artist: artist,
+              title: title,
+              lyrics: text,
+              syncedLines: synced,
+              source: 'ytmusic',
+            );
+            if (synced != null && synced.isNotEmpty) {
+              await LyricsCache.instance.put(cacheKey, res);
+              return res;
+            }
+            bestPlain ??= res;
+          }
+        }
+      } catch (_) {
+        _ytmusicLyricsBreaker.recordFailure();
+      }
+    }
+
+    if (bestPlain != null) {
+      await LyricsCache.instance.put(cacheKey, bestPlain);
+      return bestPlain;
+    }
+
+    // 5. api.lyrics.ovh final fallback.
+    if (_lyricsOvhBreaker.isAllowing()) {
+      final ovhUrl =
+          'https://api.lyrics.ovh/v1/${Uri.encodeComponent(artist)}/${Uri.encodeComponent(cleanTitle)}';
+      final ovh = await _fetchJson(ovhUrl, timeout: const Duration(seconds: 6));
+      if (ovh is Map<String, dynamic>) {
+        _lyricsOvhBreaker.recordSuccess();
+        final text = (ovh['lyrics']?.toString() ?? '').trim();
         if (text.isNotEmpty) {
-          return LyricsResult(
+          final res = LyricsResult(
             artist: artist,
             title: title,
             lyrics: text,
-            syncedLines: synced,
-            source: 'lrclib',
+            source: 'lyricsovh',
           );
+          await LyricsCache.instance.put(cacheKey, res);
+          return res;
         }
       } else {
-        _lrclibFailures++;
-        if (_lrclibFailures >= 2) {
-          _lrclibCooldownUntil = now.add(const Duration(seconds: 45));
-          DiagLog.instance.warn('lyrics', 'LRCLIB circuit open for 45s after repeated failures');
-        }
+        _lyricsOvhBreaker.recordFailure();
       }
     }
 
-    final ovhUrl =
-        'https://api.lyrics.ovh/v1/${Uri.encodeComponent(artist)}/${Uri.encodeComponent(cleanTitle)}';
-    final ovh = await _fetchJson(ovhUrl, timeout: const Duration(seconds: 6));
-    if (ovh is Map<String, dynamic>) {
-      final text = (ovh['lyrics']?.toString() ?? '').trim();
-      if (text.isNotEmpty) {
-        return LyricsResult(artist: artist, title: title, lyrics: text, source: 'lyricsovh');
-      }
-    }
-
-    return LyricsResult(
+    final unavailable = LyricsResult(
       artist: artist,
       title: title,
       lyrics: 'Lyrics are not available for this track right now.',
       source: 'unavailable',
     );
+    await LyricsCache.instance.put(cacheKey, unavailable);
+    return unavailable;
   }
 
   // CC0 photograph of Shiva Nataraja used for devotional category artwork.
@@ -1496,5 +1805,37 @@ class MusicApiService {
     );
 
     return shelves;
+  }
+}
+
+class _ProviderBreaker {
+  _ProviderBreaker(this.name);
+
+  final String name;
+  static const int _failureThreshold = 3;
+  static const Duration _cooldown = Duration(seconds: 45);
+
+  int _failures = 0;
+  DateTime? _openUntil;
+
+  bool isAllowing() {
+    final until = _openUntil;
+    return until == null || !DateTime.now().isBefore(until);
+  }
+
+  void recordSuccess() {
+    _failures = 0;
+    _openUntil = null;
+  }
+
+  void recordFailure() {
+    _failures++;
+    if (_failures >= _failureThreshold) {
+      _openUntil = DateTime.now().add(_cooldown);
+      DiagLog.instance.warn(
+        'lyrics',
+        '$name circuit open for ${_cooldown.inSeconds}s after $_failures failures',
+      );
+    }
   }
 }

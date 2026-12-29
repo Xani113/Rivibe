@@ -2423,10 +2423,12 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                                     ? _blurFilterMid
                                     : _blurFilterFar;
                         final romanized = romanizedFor(line.text);
+                        final effectiveSec = currentTime + _syncOffsetSec + 0.25;
                         final sweepProgress = active
-                            ? ((currentTime + _syncOffsetSec + 0.25 - line.timeSec) /
-                                    lineDurationSec)
-                                .clamp(0.0, 1.0)
+                            ? (line.words != null && line.words!.isNotEmpty
+                                ? _wordSyncedProgress(line, effectiveSec)
+                                : ((effectiveSec - line.timeSec) / lineDurationSec)
+                                    .clamp(0.0, 1.0))
                             : 0.0;
 
                         final activeLineStyle = TextStyle(
@@ -3403,4 +3405,27 @@ class _AudioFormatBadge extends StatelessWidget {
       ),
     );
   }
+}
+
+double _wordSyncedProgress(LyricLine line, double effectiveTimeSec) {
+  final words = line.words;
+  if (words == null || words.isEmpty) return 0.0;
+  final totalWeight =
+      words.fold<int>(0, (sum, w) => sum + w.text.length + 1).clamp(1, 9999);
+  var consumed = 0.0;
+  for (final w in words) {
+    final weight = (w.text.length + 1).toDouble();
+    if (effectiveTimeSec < w.timeSec) {
+      break;
+    }
+    final dur = w.endSec - w.timeSec;
+    if (effectiveTimeSec >= w.endSec || dur <= 0.01) {
+      consumed += weight;
+    } else {
+      final frac = ((effectiveTimeSec - w.timeSec) / dur).clamp(0.0, 1.0);
+      consumed += weight * frac;
+      break;
+    }
+  }
+  return (consumed / totalWeight).clamp(0.0, 1.0);
 }

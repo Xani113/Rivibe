@@ -331,6 +331,7 @@ public final class RiVibeFlutterAudioBridge
             case "fetchBrowseCategory" -> handleFetchBrowseCategory(call, result);
             case "fetchHomeShelves" -> handleFetchHomeShelves(call, result);
             case "fetchPlaylistTracks" -> handleFetchPlaylistTracks(call, result);
+            case "fetchYoutubeMusicLyrics" -> handleFetchYoutubeMusicLyrics(call, result);
             case "hasLocalAudioPermission" ->
                     result.success(LocalAudioScanner.hasPermission(appContext));
             case "requestLocalAudioPermission" -> handleRequestLocalAudioPermission(result);
@@ -1546,6 +1547,25 @@ public final class RiVibeFlutterAudioBridge
                 child.delete();
             }
         }
+    }
+
+    private void handleFetchYoutubeMusicLyrics(MethodCall call, MethodChannel.Result result) {
+        String videoId = strArg(call, "videoId", "");
+        if (videoId.trim().isEmpty()) {
+            result.success(null);
+            return;
+        }
+        networkExecutor.execute(() -> {
+            try {
+                JSONObject data = NativeStreamRegistry.getInstance()
+                        .getInnertubeClient()
+                        .fetchLyricsForVideo(videoId);
+                Map<String, Object> res = data != null ? jsonObjectToMap(data) : null;
+                mainHandler.post(() -> result.success(res));
+            } catch (Exception ex) {
+                mainHandler.post(() -> result.success(null));
+            }
+        });
     }
 
     private void handleFetchExploreCategories(MethodCall call, MethodChannel.Result result) {

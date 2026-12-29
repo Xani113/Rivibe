@@ -153,6 +153,7 @@ abstract class NativeAudioBridge {
   Future<void> clearStreamCache();
   Future<bool> exportBackupFile({required String jsonPayload, required String fileName});
   Future<String?> importBackupFile();
+  Future<Map<String, dynamic>?> fetchYoutubeMusicLyrics(String videoId);
   Future<List<ExploreCategory>> fetchExploreCategories({String? countryCode});
   Future<BrowseCategoryResult> fetchBrowseCategory({
     required String browseId,
@@ -760,6 +761,20 @@ class MethodChannelNativeAudioBridge implements NativeAudioBridge {
         .map(normalizeNativeTrackDto)
         .where((t) => (t.youtubeVideoId?.isNotEmpty ?? false) && t.title.isNotEmpty)
         .toList(growable: false);
+  }
+
+  @override
+  Future<Map<String, dynamic>?> fetchYoutubeMusicLyrics(String videoId) async {
+    if (videoId.trim().isEmpty) return null;
+    try {
+      final raw = await _channel.invokeMethod<dynamic>('fetchYoutubeMusicLyrics', {
+        'videoId': videoId.trim(),
+      });
+      if (raw is Map) {
+        return Map<String, dynamic>.from(raw);
+      }
+    } catch (_) {}
+    return null;
   }
 
   @override

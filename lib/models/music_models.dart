@@ -637,10 +637,66 @@ class ApiVault {
 }
 
 @immutable
+class LyricWord {
+  const LyricWord({
+    required this.timeSec,
+    required this.endSec,
+    required this.text,
+  });
+
+  final double timeSec;
+  final double endSec;
+  final String text;
+
+  Map<String, dynamic> toJson() => {
+        't': timeSec,
+        'e': endSec,
+        'w': text,
+      };
+
+  factory LyricWord.fromJson(Map<String, dynamic> json) => LyricWord(
+        timeSec: (json['t'] as num?)?.toDouble() ?? 0.0,
+        endSec: (json['e'] as num?)?.toDouble() ?? 0.0,
+        text: (json['w'] ?? '').toString(),
+      );
+}
+
+@immutable
 class LyricLine {
-  const LyricLine({required this.timeSec, required this.text});
+  const LyricLine({
+    required this.timeSec,
+    required this.text,
+    this.words,
+  });
+
   final double timeSec;
   final String text;
+  final List<LyricWord>? words;
+
+  Map<String, dynamic> toJson() => {
+        't': timeSec,
+        's': text,
+        if (words != null && words!.isNotEmpty)
+          'w': words!.map((w) => w.toJson()).toList(growable: false),
+      };
+
+  factory LyricLine.fromJson(Map<String, dynamic> json) {
+    final rawWords = json['w'];
+    List<LyricWord>? parsedWords;
+    if (rawWords is List) {
+      final list = rawWords
+          .whereType<Map>()
+          .map((m) => LyricWord.fromJson(Map<String, dynamic>.from(m)))
+          .where((w) => w.text.isNotEmpty)
+          .toList(growable: false);
+      if (list.isNotEmpty) parsedWords = list;
+    }
+    return LyricLine(
+      timeSec: (json['t'] as num?)?.toDouble() ?? 0.0,
+      text: (json['s'] ?? '').toString(),
+      words: parsedWords,
+    );
+  }
 }
 
 @immutable
@@ -657,7 +713,40 @@ class LyricsResult {
   final String title;
   final String lyrics;
   final List<LyricLine>? syncedLines;
-  final String source; // 'lyricsovh' | 'lrclib' | 'unavailable'
+  final String source; // 'lrclib' | 'lrclib-search' | 'word-sync' | 'ytmusic' | 'lyricsovh' | 'unavailable'
+
+  bool get hasWordSync =>
+      syncedLines != null &&
+      syncedLines!.any((l) => l.words != null && l.words!.isNotEmpty);
+
+  Map<String, dynamic> toJson() => {
+        'artist': artist,
+        'title': title,
+        'lyrics': lyrics,
+        'source': source,
+        if (syncedLines != null && syncedLines!.isNotEmpty)
+          'syncedLines': syncedLines!.map((l) => l.toJson()).toList(growable: false),
+      };
+
+  factory LyricsResult.fromJson(Map<String, dynamic> json) {
+    final rawLines = json['syncedLines'];
+    List<LyricLine>? lines;
+    if (rawLines is List) {
+      final parsed = rawLines
+          .whereType<Map>()
+          .map((m) => LyricLine.fromJson(Map<String, dynamic>.from(m)))
+          .where((l) => l.text.isNotEmpty)
+          .toList(growable: false);
+      if (parsed.isNotEmpty) lines = parsed;
+    }
+    return LyricsResult(
+      artist: (json['artist'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      lyrics: (json['lyrics'] ?? '').toString(),
+      syncedLines: lines,
+      source: (json['source'] ?? 'unavailable').toString(),
+    );
+  }
 }
 
 @immutable

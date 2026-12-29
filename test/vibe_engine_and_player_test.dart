@@ -239,6 +239,9 @@ class _UnitFakeBridge implements NativeAudioBridge {
   Future<String?> importBackupFile() async => mockImportPayload;
 
   @override
+  Future<Map<String, dynamic>?> fetchYoutubeMusicLyrics(String videoId) async => null;
+
+  @override
   Future<List<ExploreCategory>> fetchExploreCategories({String? countryCode}) async => const [];
 
   @override
@@ -413,7 +416,14 @@ class _UnitFakeApi extends MusicApiService {
   Future<Track> resolveFullSongTrack(Track track) async => track;
 
   @override
-  Future<LyricsResult> fetchLyrics(String artist, String title) async {
+  Future<LyricsResult> fetchLyrics(
+    String artist,
+    String title, {
+    String? youtubeVideoId,
+    int? durationSec,
+    bool forceRefresh = false,
+    String? wordSyncEndpointOverride,
+  }) async {
     lyricsCalls++;
     return LyricsResult(
       artist: artist,
