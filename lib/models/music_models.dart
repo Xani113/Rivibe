@@ -586,10 +586,24 @@ class ApiVault {
     this.backendUrl = '',
   });
 
+  /// Fixed default backend URL baked into release builds via
+  /// `--dart-define=RIVIBE_BACKEND_URL=https://...` (or set directly here once deployed).
+  static const String defaultBackendUrl = String.fromEnvironment(
+    'RIVIBE_BACKEND_URL',
+    defaultValue: '',
+  );
+
   final int version;
   final String youtubeApiKey;
   final String githubRepoUrl;
   final String backendUrl;
+
+  /// Returns the user's saved backend URL if non-empty, otherwise [defaultBackendUrl].
+  String get effectiveBackendUrl {
+    final custom = backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (custom.isNotEmpty) return custom;
+    return defaultBackendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+  }
 
   ApiVault copyWith({
     String? youtubeApiKey,

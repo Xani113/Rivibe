@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../core/haptics.dart';
 import '../core/theme.dart';
 import '../models/music_models.dart';
 import '../services/playlist_importer.dart';
@@ -177,65 +176,45 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           if (tracks.isNotEmpty)
             SliverPadding(
               padding: EdgeInsets.fromLTRB(16, 0, 16, bottomPad),
-              sliver: SliverReorderableList(
+              sliver: SliverList.builder(
                 itemCount: tracks.length,
-                onReorderItem: (oldIndex, newIndex) {
-                  RiVibeHaptics.selection();
-                  libraryNotifier.reorderPlaylistTracks(
-                      activePlaylist.id, oldIndex, newIndex);
-                },
-                proxyDecorator: _reorderProxyDecorator,
                 itemBuilder: (_, idx) {
                   final track = tracks[idx];
-                  return ReorderableDelayedDragStartListener(
+                  return SwipeTrackAction(
                     key: ValueKey('pl-${activePlaylist.id}-${track.id}'),
-                    index: idx,
-                    child: SwipeTrackAction(
-                      leftAction: TrackSwipeAction(
-                        label: 'Remove',
-                        icon: Icons.remove_circle_outline_rounded,
-                        color: const Color(0xFFD9383A),
-                        onTrigger: () {
-                          libraryNotifier.removeTrackFromPlaylist(
-                              activePlaylist.id, track.id);
-                          playerNotifier.showToast(
-                              'Removed "${track.title}" from ${activePlaylist.name}');
-                        },
-                      ),
-                      rightAction: TrackSwipeAction(
-                        label: 'Play next',
-                        icon: Icons.playlist_play_rounded,
-                        color: const Color(0xFF1F9D55),
-                        onTrigger: () => playerNotifier.playNext(track),
-                      ),
-                      child: TrackRow(
-                        track: track,
-                        index: idx,
-                        isActive: playerSlice.currentTrackId == track.id,
-                        isPlaying: playerSlice.isPlaying,
-                        isLiked: likedIds.contains(track.id),
-                        onPlay: () => playerNotifier.playTrack(track,
-                            contextTracks: tracks),
-                        onAddToQueue: () => playerNotifier.addToQueue(track),
-                        onToggleLike: () => libraryNotifier.toggleLike(track),
-                        onOpenMenu: () => overlayNotifier.openTrackMenu(
-                          TrackMenuTarget(
-                            track: track,
-                            onRemoveFromPlaylist: (tid) =>
-                                libraryNotifier.removeTrackFromPlaylist(
-                                    activePlaylist.id, tid),
-                          ),
-                        ),
-                        trailingHandle: ReorderableDragStartListener(
-                          index: idx,
-                          child: const Padding(
-                            padding: EdgeInsets.fromLTRB(2, 10, 4, 10),
-                            child: Icon(
-                              Icons.drag_handle_rounded,
-                              size: 20,
-                              color: RiVibeColors.textMuted,
-                            ),
-                          ),
+                    leftAction: TrackSwipeAction(
+                      label: 'Remove',
+                      icon: Icons.remove_circle_outline_rounded,
+                      color: const Color(0xFFD9383A),
+                      onTrigger: () {
+                        libraryNotifier.removeTrackFromPlaylist(
+                            activePlaylist.id, track.id);
+                        playerNotifier.showToast(
+                            'Removed "${track.title}" from ${activePlaylist.name}');
+                      },
+                    ),
+                    rightAction: TrackSwipeAction(
+                      label: 'Play next',
+                      icon: Icons.playlist_play_rounded,
+                      color: const Color(0xFF1F9D55),
+                      onTrigger: () => playerNotifier.playNext(track),
+                    ),
+                    child: TrackRow(
+                      track: track,
+                      index: idx,
+                      isActive: playerSlice.currentTrackId == track.id,
+                      isPlaying: playerSlice.isPlaying,
+                      isLiked: likedIds.contains(track.id),
+                      onPlay: () => playerNotifier.playTrack(track,
+                          contextTracks: tracks),
+                      onAddToQueue: () => playerNotifier.addToQueue(track),
+                      onToggleLike: () => libraryNotifier.toggleLike(track),
+                      onOpenMenu: () => overlayNotifier.openTrackMenu(
+                        TrackMenuTarget(
+                          track: track,
+                          onRemoveFromPlaylist: (tid) =>
+                              libraryNotifier.removeTrackFromPlaylist(
+                                  activePlaylist.id, tid),
                         ),
                       ),
                     ),
@@ -701,62 +680,42 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                           ),
                         ),
                       )
-                    : SliverReorderableList(
+                    : SliverList.builder(
                         itemCount: likedTracks.length,
-                        onReorderItem: (oldIndex, newIndex) {
-                          RiVibeHaptics.selection();
-                          libraryNotifier.reorderPlaylistTracks(
-                              'pl-liked', oldIndex, newIndex);
-                        },
-                        proxyDecorator: _reorderProxyDecorator,
                         itemBuilder: (_, idx) {
                           final track = likedTracks[idx];
-                          return ReorderableDelayedDragStartListener(
+                          return SwipeTrackAction(
                             key: ValueKey('liked-${track.id}'),
-                            index: idx,
-                            child: SwipeTrackAction(
-                              leftAction: TrackSwipeAction(
-                                label: 'Remove',
-                                icon: Icons.heart_broken_rounded,
-                                color: const Color(0xFFD9383A),
-                                onTrigger: () {
-                                  libraryNotifier.toggleLike(track);
-                                  playerNotifier.showToast(
-                                      'Removed "${track.title}" from Liked Songs');
-                                },
-                              ),
-                              rightAction: TrackSwipeAction(
-                                label: 'Play next',
-                                icon: Icons.playlist_play_rounded,
-                                color: const Color(0xFF1F9D55),
-                                onTrigger: () => playerNotifier.playNext(track),
-                              ),
-                              child: TrackRow(
-                                track: track,
-                                index: idx,
-                                isActive: playerSlice.currentTrackId == track.id,
-                                isPlaying: playerSlice.isPlaying,
-                                isLiked: true,
-                                onPlay: () => playerNotifier.playTrack(track,
-                                    contextTracks: likedTracks),
-                                onAddToQueue: () =>
-                                    playerNotifier.addToQueue(track),
-                                onToggleLike: () =>
-                                    libraryNotifier.toggleLike(track),
-                                onOpenMenu: () => overlayNotifier.openTrackMenu(
-                                  TrackMenuTarget(track: track),
-                                ),
-                                trailingHandle: ReorderableDragStartListener(
-                                  index: idx,
-                                  child: const Padding(
-                                    padding: EdgeInsets.fromLTRB(2, 10, 4, 10),
-                                    child: Icon(
-                                      Icons.drag_handle_rounded,
-                                      size: 20,
-                                      color: RiVibeColors.textMuted,
-                                    ),
-                                  ),
-                                ),
+                            leftAction: TrackSwipeAction(
+                              label: 'Remove',
+                              icon: Icons.heart_broken_rounded,
+                              color: const Color(0xFFD9383A),
+                              onTrigger: () {
+                                libraryNotifier.toggleLike(track);
+                                playerNotifier.showToast(
+                                    'Removed "${track.title}" from Liked Songs');
+                              },
+                            ),
+                            rightAction: TrackSwipeAction(
+                              label: 'Play next',
+                              icon: Icons.playlist_play_rounded,
+                              color: const Color(0xFF1F9D55),
+                              onTrigger: () => playerNotifier.playNext(track),
+                            ),
+                            child: TrackRow(
+                              track: track,
+                              index: idx,
+                              isActive: playerSlice.currentTrackId == track.id,
+                              isPlaying: playerSlice.isPlaying,
+                              isLiked: true,
+                              onPlay: () => playerNotifier.playTrack(track,
+                                  contextTracks: likedTracks),
+                              onAddToQueue: () =>
+                                  playerNotifier.addToQueue(track),
+                              onToggleLike: () =>
+                                  libraryNotifier.toggleLike(track),
+                              onOpenMenu: () => overlayNotifier.openTrackMenu(
+                                TrackMenuTarget(track: track),
                               ),
                             ),
                           );
@@ -1261,24 +1220,4 @@ class _ImportPlaylistSheetState extends ConsumerState<_ImportPlaylistSheet> {
       ),
     );
   }
-}
-
-Widget _reorderProxyDecorator(Widget child, int index, Animation<double> animation) {
-  return AnimatedBuilder(
-    animation: animation,
-    builder: (_, inner) {
-      final t = Curves.easeOutCubic.transform(animation.value);
-      return Transform.scale(
-        scale: 1.0 + 0.02 * t,
-        child: Material(
-          color: Color.lerp(Colors.transparent, const Color(0xEC24242A), t),
-          borderRadius: BorderRadius.circular(14),
-          elevation: 10 * t,
-          shadowColor: Colors.black54,
-          child: inner,
-        ),
-      );
-    },
-    child: child,
-  );
 }

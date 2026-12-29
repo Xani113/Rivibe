@@ -910,7 +910,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     controller: _backendCtrl,
                     style: const TextStyle(fontSize: 13),
                     decoration: InputDecoration(
-                      hintText: 'https://your-rivibe-backend.example.com',
+                      hintText: ApiVault.defaultBackendUrl.isNotEmpty
+                          ? 'Default: ${ApiVault.defaultBackendUrl}'
+                          : 'https://your-rivibe-backend.example.com',
                       filled: true,
                       fillColor: RiVibeColors.bgElevated,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),

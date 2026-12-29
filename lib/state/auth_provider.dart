@@ -74,7 +74,7 @@ class AuthNotifier extends Notifier<AuthState> {
         displayName: displayName,
         email: email,
         password: password,
-        backendUrl: lib.apiVault.backendUrl,
+        backendUrl: lib.apiVault.effectiveBackendUrl,
       );
       if (_disposed) return false;
 
@@ -84,7 +84,7 @@ class AuthNotifier extends Notifier<AuthState> {
         tasteProfile: lib.tasteProfile,
         playlists: lib.playlists,
         catalogTracks: lib.catalog,
-        backendUrl: lib.apiVault.backendUrl,
+        backendUrl: lib.apiVault.effectiveBackendUrl,
       );
       final stamped = account.copyWith(
         lastSyncedAtMs: DateTime.now().millisecondsSinceEpoch,
@@ -112,11 +112,11 @@ class AuthNotifier extends Notifier<AuthState> {
       final account = await _authSync.login(
         email: email,
         password: password,
-        backendUrl: lib.apiVault.backendUrl,
+        backendUrl: lib.apiVault.effectiveBackendUrl,
       );
       final snapshot = await _authSync.loadSnapshot(
         account: account,
-        backendUrl: lib.apiVault.backendUrl,
+        backendUrl: lib.apiVault.effectiveBackendUrl,
       );
       if (_disposed) return false;
 
@@ -130,7 +130,7 @@ class AuthNotifier extends Notifier<AuthState> {
         tasteProfile: updatedLib.tasteProfile,
         playlists: updatedLib.playlists,
         catalogTracks: updatedLib.catalog,
-        backendUrl: updatedLib.apiVault.backendUrl,
+        backendUrl: updatedLib.apiVault.effectiveBackendUrl,
       );
       final stamped = account.copyWith(
         lastSyncedAtMs: DateTime.now().millisecondsSinceEpoch,
@@ -167,7 +167,7 @@ class AuthNotifier extends Notifier<AuthState> {
         tasteProfile: lib.tasteProfile,
         playlists: lib.playlists,
         catalogTracks: lib.catalog,
-        backendUrl: lib.apiVault.backendUrl,
+        backendUrl: lib.apiVault.effectiveBackendUrl,
       );
       final stamped = user.copyWith(
         lastSyncedAtMs: DateTime.now().millisecondsSinceEpoch,

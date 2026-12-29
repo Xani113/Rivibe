@@ -157,4 +157,106 @@ void main() {
       );
     },
   );
+
+  test('login falls back to local SQLite account when backend is offline or 503', () async {
+    final db = AccountDb.inMemory();
+    final localUser = await db.signUp(
+      displayName: 'Offline Listener',
+      email: 'offline@rivibe.app',
+      password: 'password123',
+    );
+    final failingClient = MockClient((req) async {
+      return http.Response('Service Unavailable', 503);
+    });
+
+    final sync = AuthSyncService(db, failingClient);
+    final loggedIn = await sync.login(
+      email: 'offline@rivibe.app',
+      password: 'password123',
+      backendUrl: 'https://rivibe.example.vercel.app',
+    );
+    expect(loggedIn.id, localUser.id);
+    expect(loggedIn.email, 'offline@rivibe.app');
+  });
+
+  test('login checks backend when missing from SQLite, mirrors locally, then works offline',
+      () async {
+    final db = AccountDb.inMemory();
+    var backendAvailable = true;
+    final client = MockClient((req) async {
+      if (!backendAvailable) {
+        return http.Response('Down', 503);
+      }
+      if (req.url.path == '/api/auth/login') {
+        return http.Response(
+          jsonEncode({
+            'token': 'jwt-cloud-1',
+            'user': {
+              'id': 'cloud-user-9',
+              'email': 'recovered@rivibe.app',
+              'displayName': 'Recovered',
+              'createdAt': 5000,
+            },
+          }),
+          200,
+        );
+      }
+      return http.Response('{}', 404);
+    });
+
+    final sync = AuthSyncService(db, client);
+    // 1. Missing locally -> recovers from backend & mirrors into SQLite.
+    final onlineLogin = await sync.login(
+      email: 'recovered@rivibe.app',
+      password: 'password123',
+      backendUrl: 'https://rivibe.example.vercel.app',
+    );
+    expect(onlineLogin.id, 'cloud-user-9');
+
+    // 2. Subsequent offline login succeeds from mirrored local SQLite.
+    backendAvailable = false;
+    final offlineLogin = await sync.login(
+      email: 'recovered@rivibe.app',
+      password: 'password123',
+      backendUrl: 'https://rivibe.example.vercel.app',
+    );
+    expect(offlineLogin.id, 'cloud-user-9');
+  });
+
+  test('login reports clear error when account is missing locally and backend is unreachable',
+      () async {
+    final db = AccountDb.inMemory();
+    final downClient = MockClient((req) async => http.Response('Offline', 503));
+    final sync = AuthSyncService(db, downClient);
+
+    await expectLater(
+      () => sync.login(
+        email: 'missing@rivibe.app',
+        password: 'password123',
+        backendUrl: 'https://rivibe.example.vercel.app',
+      ),
+      throwsA(
+        isA<AccountAuthException>().having(
+          (e) => e.message,
+          'message',
+          contains('Sync Server could not be reached'),
+        ),
+      ),
+    );
+  });
+
+  test('signUp falls back to local SQLite when backend is unreachable', () async {
+    final db = AccountDb.inMemory();
+    final downClient = MockClient((req) async => http.Response('Offline', 503));
+    final sync = AuthSyncService(db, downClient);
+
+    final created = await sync.signUp(
+      displayName: 'New User',
+      email: 'new@rivibe.app',
+      password: 'password123',
+      backendUrl: 'https://rivibe.example.vercel.app',
+    );
+    expect(created.email, 'new@rivibe.app');
+    expect(created.remoteToken, isNull);
+  });
 }

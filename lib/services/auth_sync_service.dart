@@ -10,26 +10,38 @@ class AuthSyncService {
   final http.Client _client;
   final Set<String> _migratedLocalAccountIds = <String>{};
 
+  String _resolveBackendUrl(String backendUrl) {
+    final clean = backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (clean.isNotEmpty) return clean;
+    return ApiVault.defaultBackendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+  }
+
   Future<UserAccount> signUp({
     required String displayName,
     required String email,
     required String password,
     String backendUrl = '',
   }) async {
-    final cleanBackend = backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final cleanBackend = _resolveBackendUrl(backendUrl);
     if (cleanBackend.isNotEmpty) {
-      final remote = await _remoteAuth(
-        '$cleanBackend/api/auth/register',
-        {
-          'displayName': displayName.trim(),
-          'email': email.trim(),
-          'password': password,
-        },
-      );
-      final migrated =
-          await _db.upsertMirrorUser(account: remote, password: password);
-      if (migrated) _migratedLocalAccountIds.add(remote.id);
-      return remote;
+      try {
+        final remote = await _remoteAuth(
+          '$cleanBackend/api/auth/register',
+          {
+            'displayName': displayName.trim(),
+            'email': email.trim(),
+            'password': password,
+          },
+        );
+        final migrated =
+            await _db.upsertMirrorUser(account: remote, password: password);
+        if (migrated) _migratedLocalAccountIds.add(remote.id);
+        return remote;
+      } on AccountAuthException {
+        rethrow;
+      } catch (_) {
+        // Backend unreachable (offline / timeout / 5xx): create local account cleanly.
+      }
     }
 
     return _db.signUp(
@@ -39,13 +51,32 @@ class AuthSyncService {
     );
   }
 
+  /// Hybrid offline-first + cloud fallback login:
+  /// 1. Always checks local SQLite first so saved accounts work immediately offline.
+  /// 2. If a backend URL is configured (custom or default), checks the backend to
+  ///    upgrade/merge a local account, recover a missing account after uninstall/new device,
+  ///    or verify a changed password — falling back to the local account if offline.
   Future<UserAccount> login({
     required String email,
     required String password,
     String backendUrl = '',
   }) async {
-    final cleanBackend = backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    if (cleanBackend.isNotEmpty) {
+    final cleanBackend = _resolveBackendUrl(backendUrl);
+
+    UserAccount? localAccount;
+    AccountAuthException? localError;
+    try {
+      localAccount = await _db.login(email: email, password: password);
+    } on AccountAuthException catch (e) {
+      localError = e;
+    }
+
+    if (cleanBackend.isEmpty) {
+      if (localAccount != null) return localAccount;
+      throw localError!;
+    }
+
+    try {
       final remote = await _remoteAuth(
         '$cleanBackend/api/auth/login',
         {'email': email.trim(), 'password': password},
@@ -54,9 +85,21 @@ class AuthSyncService {
           await _db.upsertMirrorUser(account: remote, password: password);
       if (migrated) _migratedLocalAccountIds.add(remote.id);
       return remote;
+    } on AccountAuthException {
+      // If the user has a valid local-only account (never registered on cloud), allow offline login.
+      if (localAccount != null) return localAccount;
+      rethrow;
+    } catch (_) {
+      // Network/timeout/5xx error: succeed offline if local SQLite matched, otherwise explain clearly.
+      if (localAccount != null) return localAccount;
+      final normEmail = email.trim().toLowerCase();
+      if (localError != null && localError.message.toLowerCase().contains('incorrect password')) {
+        throw localError;
+      }
+      throw AccountAuthException(
+        'No account found for "$normEmail" on this device, and the Sync Server could not be reached. Check your connection or create an account.',
+      );
     }
-
-    return _db.login(email: email, password: password);
   }
 
   Future<void> saveSnapshot({
@@ -83,7 +126,7 @@ class AuthSyncService {
       tracks: savedTracks,
     );
 
-    final cleanBackend = backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final cleanBackend = _resolveBackendUrl(backendUrl);
     final token = account.remoteToken;
     if (cleanBackend.isEmpty || token == null || token.isEmpty) return;
 
@@ -142,7 +185,7 @@ class AuthSyncService {
     required UserAccount account,
     String backendUrl = '',
   }) async {
-    final cleanBackend = backendUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final cleanBackend = _resolveBackendUrl(backendUrl);
     final token = account.remoteToken;
     final migratedFromLocal = _migratedLocalAccountIds.remove(account.id);
     if (cleanBackend.isNotEmpty && token != null && token.isNotEmpty) {
@@ -273,6 +316,9 @@ class AuthSyncService {
           body: jsonEncode(body),
         )
         .timeout(const Duration(seconds: 10));
+    if (res.statusCode >= 500) {
+      throw Exception('Sync server temporarily unavailable (${res.statusCode})');
+    }
     final decoded = jsonDecode(res.body);
     if (res.statusCode >= 200 && res.statusCode < 300 && decoded is Map<String, dynamic>) {
       final userMap = decoded['user'] as Map<String, dynamic>? ?? const {};
