@@ -139,10 +139,19 @@ class _RiVibeBootstrapShellState extends ConsumerState<_RiVibeBootstrapShell> {
       final update = await updater.checkForUpdate();
       if (!mounted || !update.hasUpdate || update.downloadUrl.isEmpty) return;
 
+      final isOled = Theme.of(context).scaffoldBackgroundColor == Colors.black;
       await showDialog<void>(
         context: context,
+        barrierColor: isOled ? const Color(0xB8000000) : null,
         builder: (ctx) => AlertDialog(
-          backgroundColor: const Color(0xFF10131C),
+          backgroundColor: isOled ? const Color(0xFF000000) : const Color(0xFF10131C),
+          surfaceTintColor: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: BorderSide(
+              color: isOled ? const Color(0x28FFFFFF) : Colors.transparent,
+            ),
+          ),
           title: const Text('Update Available'),
           content: Text(
             'A newer RiVibe build (${update.releaseName}) is ready. Install it now without losing your playlists or cache?',

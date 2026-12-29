@@ -50,7 +50,7 @@ class _SwipeTrackActionState extends State<SwipeTrackAction>
     with SingleTickerProviderStateMixin {
   late final AnimationController _resetController = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 240),
+    duration: const Duration(milliseconds: 420),
   )..addListener(() {
       if (!_dragging) {
         setState(() {
@@ -79,7 +79,7 @@ class _SwipeTrackActionState extends State<SwipeTrackAction>
   }
 
   void _onDragUpdate(DragUpdateDetails details) {
-    final delta = details.primaryDelta ?? 0.0;
+    final delta = (details.primaryDelta ?? 0.0) * 0.85;
     final canRight = widget.leftAction != null;
     final canLeft = widget.rightAction != null;
     var next = _dragOffset + delta;
@@ -136,7 +136,7 @@ class _SwipeTrackActionState extends State<SwipeTrackAction>
       return;
     }
     _resetAnimation = Tween<double>(begin: _dragOffset, end: 0.0).animate(
-      CurvedAnimation(parent: _resetController, curve: Curves.easeOutCubic),
+      CurvedAnimation(parent: _resetController, curve: Curves.easeOutQuart),
     );
     _resetController.forward(from: 0.0);
   }
@@ -202,14 +202,15 @@ class _ActionPill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scale = 0.86 + (armed ? 0.18 : 0.10 * progress);
+    final scale = 0.88 + (armed ? 0.14 : 0.08 * progress);
     return AnimatedScale(
       scale: scale,
-      duration: const Duration(milliseconds: 110),
+      duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
       child: AnimatedOpacity(
-        opacity: (0.25 + 0.75 * progress).clamp(0.0, 1.0),
-        duration: const Duration(milliseconds: 90),
+        opacity: (0.20 + 0.80 * progress).clamp(0.0, 1.0),
+        duration: const Duration(milliseconds: 190),
+        curve: Curves.easeOut,
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(

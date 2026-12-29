@@ -8,11 +8,19 @@ Future<bool> showDeleteConfirmDialog(
   required String message,
   String confirmLabel = 'Delete',
 }) async {
+  final isOled = Theme.of(context).scaffoldBackgroundColor == Colors.black;
   final confirmed = await showDialog<bool>(
     context: context,
+    barrierColor: isOled ? const Color(0xB8000000) : null,
     builder: (ctx) => AlertDialog(
-      backgroundColor: RiVibeColors.bgElevated,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      backgroundColor: isOled ? const Color(0xFF000000) : RiVibeColors.bgElevated,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: isOled ? const Color(0x28FFFFFF) : Colors.transparent,
+        ),
+      ),
       title: Text(
         title,
         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
