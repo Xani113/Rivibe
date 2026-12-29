@@ -117,8 +117,10 @@
               }
               if (state === 1) {
                 try {
-                  if (pendingVolume > 0 && player.isMuted && player.isMuted()) {
+                  if (player.isMuted && player.isMuted()) {
                     player.unMute();
+                  }
+                  if (player.setVolume) {
                     player.setVolume(pendingVolume);
                   }
                 } catch (_) {}
@@ -232,10 +234,11 @@
           pendingVolume = clamped;
           if (!player || !ready) return;
           try {
-            if (clamped === 0) {
-              player.mute();
-            } else {
+            // Keep player unmuted during 0..100 fades to avoid Chromium mute/unMute audio pops.
+            if (player.isMuted && player.isMuted()) {
               player.unMute();
+            }
+            if (player.setVolume) {
               player.setVolume(clamped);
             }
           } catch (_) {}

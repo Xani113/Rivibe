@@ -79,6 +79,7 @@ public final class YouTubeIframeEngine {
     private boolean pendingAutoplay = false;
     private String activeVideoId = "";
     private float targetVolume = 1.0f;
+    private int lastDispatchedVolumePct = -1;
     private float targetRate = 1.0f;
 
     private YouTubeIframeEngine(@NonNull Context context) {
@@ -222,7 +223,10 @@ public final class YouTubeIframeEngine {
             targetVolume = clamped;
             if (domReady) {
                 int pct = Math.round(clamped * 100f);
-                evalJs("window.rivibeIframe && window.rivibeIframe.setVolume(" + pct + ");");
+                if (pct != lastDispatchedVolumePct) {
+                    lastDispatchedVolumePct = pct;
+                    evalJs("window.rivibeIframe && window.rivibeIframe.setVolume(" + pct + ");");
+                }
             }
         });
     }
@@ -255,6 +259,7 @@ public final class YouTubeIframeEngine {
             hostContainer = null;
             pageNavigationStarted = false;
             domReady = false;
+            lastDispatchedVolumePct = -1;
             hasPendingLoad = false;
             pendingVideoId = "";
             pendingAutoplay = false;
@@ -383,6 +388,7 @@ public final class YouTubeIframeEngine {
             if (!pageNavigationStarted) {
                 pageNavigationStarted = true;
                 domReady = false;
+                lastDispatchedVolumePct = -1;
                 webView.loadUrl(PLAYER_URL);
             }
         }
@@ -411,6 +417,7 @@ public final class YouTubeIframeEngine {
     private void flushPendingIfDomReady() {
         if (!domReady || webView == null) return;
         int pct = Math.round(targetVolume * 100f);
+        lastDispatchedVolumePct = pct;
         evalJs("if(window.rivibeIframe){"
                 + "window.rivibeIframe.setVolume(" + pct + ");"
                 + "window.rivibeIframe.setPlaybackRate(" + targetRate + ");"

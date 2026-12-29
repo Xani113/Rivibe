@@ -7,10 +7,11 @@ package com.rivibe.app.nativeaudio;
  */
 public final class SwitchFadeMath {
 
-    public static final long DEFAULT_OUT_MS = 380L;
-    public static final long DEFAULT_IN_MS = 580L;
+    public static final long DEFAULT_OUT_MS = 420L;
+    public static final long DEFAULT_IN_MS = 720L;
     public static final long START_WAIT_MS = 4_500L;
     public static final long FRAME_MS = 16L;
+    private static final double PERCEPTUAL_POWER = 1.75;
 
     private SwitchFadeMath() {}
 
@@ -28,18 +29,47 @@ public final class SwitchFadeMath {
 
     public static float fadeOutGain(double progress, float fromGain) {
         float start = clampUnitFloat(fromGain);
-        return start * (1.0f - smoothstep(progress));
+        float linearTail = Math.max(0.0f, 1.0f - smoothstep(progress));
+        float perceptual = (float) Math.pow(linearTail, PERCEPTUAL_POWER);
+        return start * perceptual;
     }
 
     public static float fadeInGain(double progress, float fromGain) {
         float start = clampUnitFloat(fromGain);
-        return start + (1.0f - start) * smoothstep(progress);
+        float s = smoothstep(progress);
+        float perceptual = (float) Math.pow(s, PERCEPTUAL_POWER);
+        return start + (1.0f - start) * perceptual;
     }
 
     public static float scaledVolume(float normalizedGain, float masterVolume) {
         float g = clampUnitFloat(normalizedGain);
         float m = Float.isFinite(masterVolume) ? Math.max(0.0f, Math.min(1.0f, masterVolume)) : 1.0f;
         return g * m;
+    }
+
+    public static float resolveActiveVolume(
+            boolean switchFadeActive,
+            float switchFadeGain,
+            float masterVolume
+    ) {
+        if (!switchFadeActive) {
+            return Float.isFinite(masterVolume) ? Math.max(0.0f, Math.min(1.0f, masterVolume)) : 1.0f;
+        }
+        return scaledVolume(switchFadeGain, masterVolume);
+    }
+
+    public static boolean shouldStartFade(
+            boolean isFadeIdle,
+            boolean isCrossfading,
+            boolean playWhenReady,
+            boolean isPlaying
+    ) {
+        if (isCrossfading) return false;
+        return !isFadeIdle || (playWhenReady && isPlaying);
+    }
+
+    public static boolean shouldExecuteImmediatelyOnSwitch(boolean fadingOut, boolean waitingStart) {
+        return fadingOut || waitingStart;
     }
 
     private static double clampUnit(double value) {

@@ -36,6 +36,12 @@ final class MutableDelegatingPlayer implements Player {
 
     interface TransportHooks {
         boolean isCrossfadeRamping();
+        default boolean isVolumeRampActive() {
+            return isCrossfadeRamping();
+        }
+        default boolean isSwitchFadingOut() {
+            return false;
+        }
         boolean onDelegatePlayerError(@NonNull Player failingDelegate, @NonNull PlaybackException error);
         void onUserPauseOrStop();
         void onSeekInitiated();
@@ -596,6 +602,9 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void prepare() {
+        if (hooks.isSwitchFadingOut()) {
+            return;
+        }
         delegate.prepare();
     }
 
@@ -622,6 +631,9 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void play() {
+        if (hooks.isSwitchFadingOut()) {
+            return;
+        }
         delegate.play();
     }
 
@@ -1046,7 +1058,7 @@ final class MutableDelegatingPlayer implements Player {
         float clamped = Float.isFinite(volume) ? Math.max(0f, Math.min(1f, volume)) : 1.0f;
         this.targetVolume = clamped;
         hooks.onTargetVolumeChanged(clamped);
-        if (!hooks.isCrossfadeRamping()) {
+        if (!hooks.isVolumeRampActive()) {
             delegate.setVolume(clamped);
         }
     }
@@ -1060,7 +1072,7 @@ final class MutableDelegatingPlayer implements Player {
     public void mute() {
         this.targetVolume = 0f;
         hooks.onTargetVolumeChanged(0f);
-        if (!hooks.isCrossfadeRamping()) {
+        if (!hooks.isVolumeRampActive()) {
             delegate.mute();
         }
     }

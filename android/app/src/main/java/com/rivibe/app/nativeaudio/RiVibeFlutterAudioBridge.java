@@ -672,9 +672,13 @@ public final class RiVibeFlutterAudioBridge
                     startProgressTicker();
                 }
 
-                Map<String, Object> immediateSnap = buildQueueSnapshotMap(controller, activeTrackId, false);
-                sendEvent(immediateSnap);
-                result.success(immediateSnap);
+                if (isControllerAtMediaId(controller, seedItem.mediaId)) {
+                    Map<String, Object> immediateSnap = buildQueueSnapshotMap(controller, activeTrackId, false);
+                    sendEvent(immediateSnap);
+                    result.success(immediateSnap);
+                } else {
+                    result.success(null);
+                }
 
                 // Velune YouTubeQueue.radio pattern: preload seed item immediately, then fetch YouTube.next + automix
                 networkExecutor.execute(() -> {
@@ -689,7 +693,7 @@ public final class RiVibeFlutterAudioBridge
                             if (disposed || c == null || !c.isConnected() || gen != playCommandGen.get()) {
                                 return;
                             }
-                            applyInitialYouTubeRadioResult(c, seedItem, seedVid, nextResult);
+                            applyInitialYouTubeRadioResult(c, seedItem, seedVid, nextResult, gen, 0);
                         });
                     } catch (Exception ignored) {
                         // Seed track continues playing cleanly even if YouTube.next fails offline.
@@ -721,22 +725,46 @@ public final class RiVibeFlutterAudioBridge
             if (playWhenReady) {
                 controller.play();
             }
-            prewarmUpcomingControllerItem(controller);
             startProgressTicker();
 
-            Map<String, Object> snap = buildQueueSnapshotMap(controller, activeTrackId, false);
-            sendEvent(snap);
-            result.success(snap);
-            maybeTriggerQueueContinuation(controller, false);
+            if (isControllerAtMediaId(controller, seedItem.mediaId)) {
+                prewarmUpcomingControllerItem(controller);
+                Map<String, Object> snap = buildQueueSnapshotMap(controller, activeTrackId, false);
+                sendEvent(snap);
+                result.success(snap);
+                maybeTriggerQueueContinuation(controller, false);
+            } else {
+                result.success(null);
+            }
         });
+    }
+
+    private static boolean isControllerAtMediaId(MediaController controller, String targetId) {
+        if (targetId == null || targetId.isEmpty() || controller.getMediaItemCount() == 0) {
+            return false;
+        }
+        MediaItem curr = controller.getCurrentMediaItem();
+        return curr != null && targetId.equals(curr.mediaId);
     }
 
     private void applyInitialYouTubeRadioResult(
             MediaController controller,
             MediaItem seedItem,
             String seedVid,
-            InnertubeJsonParser.NextPageResult nextResult
+            InnertubeJsonParser.NextPageResult nextResult,
+            long gen,
+            int retryAttempt
     ) {
+        if (!isControllerAtMediaId(controller, seedItem.mediaId) && retryAttempt < 6) {
+            mainHandler.postDelayed(() -> {
+                MediaController c = mediaController;
+                if (disposed || c == null || !c.isConnected() || gen != playCommandGen.get()) {
+                    return;
+                }
+                applyInitialYouTubeRadioResult(c, seedItem, seedVid, nextResult, gen, retryAttempt + 1);
+            }, 180L);
+            return;
+        }
         queueEndpoint = nextResult.endpoint;
         queueContinuation = nextResult.continuation;
 
@@ -808,13 +836,34 @@ public final class RiVibeFlutterAudioBridge
             controller.seekToDefaultPosition(index);
             controller.prepare();
             controller.play();
-            prewarmUpcomingControllerItem(controller);
             startProgressTicker();
-            Map<String, Object> snap = buildQueueSnapshotMap(controller, prevId, false);
-            sendEvent(snap);
-            result.success(snap);
-            maybeTriggerQueueContinuation(controller, false);
+            if (isControllerAtMediaId(controller, target.mediaId)) {
+                prewarmUpcomingControllerItem(controller);
+                Map<String, Object> snap = buildQueueSnapshotMap(controller, prevId, false);
+                sendEvent(snap);
+                result.success(snap);
+                maybeTriggerQueueContinuation(controller, false);
+            } else {
+                result.success(null);
+            }
         });
+    }
+
+    private static int resolveLogicalCurrentIndex(MediaController controller, String logicalActiveTrackId) {
+        int count = controller.getMediaItemCount();
+        if (count == 0) return 0;
+        int controllerIdx = Math.max(0, Math.min(controller.getCurrentMediaItemIndex(), count - 1));
+        if (logicalActiveTrackId != null && !logicalActiveTrackId.isEmpty()) {
+            MediaItem curr = controller.getCurrentMediaItem();
+            if (curr == null || !logicalActiveTrackId.equals(curr.mediaId)) {
+                for (int i = 0; i < count; i++) {
+                    if (logicalActiveTrackId.equals(controller.getMediaItemAt(i).mediaId)) {
+                        return i;
+                    }
+                }
+            }
+        }
+        return controllerIdx;
     }
 
     private void handleSkipToNext(MethodChannel.Result result) {
@@ -824,7 +873,7 @@ public final class RiVibeFlutterAudioBridge
                 result.success(null);
                 return;
             }
-            int currIdx = Math.max(0, controller.getCurrentMediaItemIndex());
+            int currIdx = resolveLogicalCurrentIndex(controller, activeTrackId);
             if (currIdx + 1 < count) {
                 MediaItem target = controller.getMediaItemAt(currIdx + 1);
                 String prevId = activeTrackId;
@@ -835,20 +884,30 @@ public final class RiVibeFlutterAudioBridge
                 controller.seekToDefaultPosition(currIdx + 1);
                 controller.prepare();
                 controller.play();
-                prewarmUpcomingControllerItem(controller);
                 startProgressTicker();
-                emitQueueSnapshot(controller, prevId, false);
-                maybeTriggerQueueContinuation(controller, false);
+                if (isControllerAtMediaId(controller, target.mediaId)) {
+                    prewarmUpcomingControllerItem(controller);
+                    emitQueueSnapshot(controller, prevId, false);
+                    maybeTriggerQueueContinuation(controller, false);
+                }
                 result.success(null);
                 return;
             }
             if (controller.getRepeatMode() == Player.REPEAT_MODE_ALL) {
+                MediaItem target = controller.getMediaItemAt(0);
+                String prevId = activeTrackId;
+                activeTrackId = target.mediaId;
+                activeVideoId = extractVideoIdFromMediaItem(target);
+                switchGraceUntilMs = System.currentTimeMillis() + 5500L;
                 controller.setPlayWhenReady(true);
                 controller.seekToDefaultPosition(0);
                 controller.prepare();
                 controller.play();
-                prewarmUpcomingControllerItem(controller);
                 startProgressTicker();
+                if (isControllerAtMediaId(controller, target.mediaId)) {
+                    prewarmUpcomingControllerItem(controller);
+                    emitQueueSnapshot(controller, prevId, false);
+                }
                 result.success(null);
                 return;
             }
@@ -858,10 +917,20 @@ public final class RiVibeFlutterAudioBridge
                 return;
             }
             // User explicitly skipped past end without radio -> wrap to index 0
+            MediaItem target = controller.getMediaItemAt(0);
+            String prevId = activeTrackId;
+            activeTrackId = target.mediaId;
+            activeVideoId = extractVideoIdFromMediaItem(target);
+            switchGraceUntilMs = System.currentTimeMillis() + 5500L;
             controller.setPlayWhenReady(true);
             controller.seekToDefaultPosition(0);
             controller.prepare();
             controller.play();
+            startProgressTicker();
+            if (isControllerAtMediaId(controller, target.mediaId)) {
+                prewarmUpcomingControllerItem(controller);
+                emitQueueSnapshot(controller, prevId, false);
+            }
             result.success(null);
         });
     }
@@ -874,8 +943,9 @@ public final class RiVibeFlutterAudioBridge
                 result.success(null);
                 return;
             }
-            int currIdx = Math.max(0, controller.getCurrentMediaItemIndex());
-            if (!forcePrevious && controller.getCurrentPosition() > 3000L) {
+            int currIdx = resolveLogicalCurrentIndex(controller, activeTrackId);
+            if (!forcePrevious && currIdx == controller.getCurrentMediaItemIndex()
+                    && controller.getCurrentPosition() > 3000L) {
                 controller.seekTo(0L);
                 emitPlaybackState(controller);
                 result.success(null);
@@ -891,9 +961,11 @@ public final class RiVibeFlutterAudioBridge
                 controller.seekToDefaultPosition(currIdx - 1);
                 controller.prepare();
                 controller.play();
-                prewarmUpcomingControllerItem(controller);
                 startProgressTicker();
-                emitQueueSnapshot(controller, prevId, false);
+                if (isControllerAtMediaId(controller, target.mediaId)) {
+                    prewarmUpcomingControllerItem(controller);
+                    emitQueueSnapshot(controller, prevId, false);
+                }
             } else if (controller.getRepeatMode() == Player.REPEAT_MODE_ALL && count > 1) {
                 int lastIdx = count - 1;
                 MediaItem target = controller.getMediaItemAt(lastIdx);
@@ -905,9 +977,11 @@ public final class RiVibeFlutterAudioBridge
                 controller.seekToDefaultPosition(lastIdx);
                 controller.prepare();
                 controller.play();
-                prewarmUpcomingControllerItem(controller);
                 startProgressTicker();
-                emitQueueSnapshot(controller, prevId, false);
+                if (isControllerAtMediaId(controller, target.mediaId)) {
+                    prewarmUpcomingControllerItem(controller);
+                    emitQueueSnapshot(controller, prevId, false);
+                }
             } else {
                 controller.seekTo(0L);
                 emitPlaybackState(controller);

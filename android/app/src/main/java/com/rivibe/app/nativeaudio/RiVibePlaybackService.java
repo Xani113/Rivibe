@@ -92,8 +92,12 @@ public final class RiVibePlaybackService extends MediaSessionService {
     private float switchFadeGain = 1.0f;
     private float switchFadeFromGain = 1.0f;
     @Nullable
+    private Player switchOldDelegate = null;
+    @Nullable
     private String switchOldMediaId = null;
     private int switchOldIndex = C.INDEX_UNSET;
+    private long switchOldPositionMs = 0L;
+    private boolean switchObservedTransition = false;
     @Nullable
     private Runnable pendingSwitchAction = null;
     private boolean switchFadeScheduled = false;
@@ -371,6 +375,16 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 }
 
                 @Override
+                public boolean isVolumeRampActive() {
+                    return crossfadeMachine.isCrossfading() || switchFadePhase != SwitchFadePhase.IDLE;
+                }
+
+                @Override
+                public boolean isSwitchFadingOut() {
+                    return switchFadePhase == SwitchFadePhase.FADING_OUT;
+                }
+
+                @Override
                 public boolean onDelegatePlayerError(
                         @NonNull Player failingDelegate,
                         @NonNull PlaybackException error
@@ -400,11 +414,20 @@ public final class RiVibePlaybackService extends MediaSessionService {
                     if (sessionPlayer != null
                             && fallbackPlayer != null
                             && sessionPlayer.getDelegate() == fallbackPlayer) {
+                        boolean keepPlayWhenReady = fallbackPlayer.getPlayWhenReady();
+                        int keepRepeatMode = fallbackPlayer.getRepeatMode();
                         releaseFallbackWakeLocks();
                         fallbackPlayer.deactivate();
                         if (primary != null) {
                             primary.setAudioAttributes(audioAttributes, true);
-                            primary.setVolume(sessionPlayer.getTargetVolume());
+                            primary.setRepeatMode(keepRepeatMode);
+                            primary.setPlayWhenReady(keepPlayWhenReady);
+                            float restoredVol = SwitchFadeMath.resolveActiveVolume(
+                                    switchFadePhase != SwitchFadePhase.IDLE,
+                                    switchFadeGain,
+                                    sessionPlayer.getTargetVolume()
+                            );
+                            primary.setVolume(restoredVol);
                             primaryLoudnessSlot.apply(primary.getAudioSessionId(), currentConfig);
                             sessionPlayer.restoreDelegateSilent(primary);
                         }
@@ -432,8 +455,9 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 public void onTargetVolumeChanged(float volume) {
                     if (crossfadeMachine.isCrossfading()) {
                         tickCrossfadeRamp();
-                    } else if (switchFadePhase != SwitchFadePhase.IDLE && primary != null) {
-                        primary.setVolume(SwitchFadeMath.scaledVolume(switchFadeGain, volume));
+                    } else if (switchFadePhase != SwitchFadePhase.IDLE && sessionPlayer != null) {
+                        Player active = sessionPlayer.getDelegate();
+                        active.setVolume(SwitchFadeMath.scaledVolume(switchFadeGain, volume));
                     }
                 }
 
@@ -1052,18 +1076,23 @@ public final class RiVibePlaybackService extends MediaSessionService {
     }
 
     private boolean startSongSwitchFade(@NonNull Runnable switchAction) {
-        if (primary == null || sessionPlayer == null || sessionPlayer.getDelegate() != primary) {
+        if (sessionPlayer == null) {
             return false;
         }
-        if (crossfadeMachine.isCrossfading()) {
+        Player active = sessionPlayer.getDelegate();
+        if (!SwitchFadeMath.shouldStartFade(
+                switchFadePhase == SwitchFadePhase.IDLE,
+                crossfadeMachine.isCrossfading(),
+                active.getPlayWhenReady(),
+                active.isPlaying()
+        )) {
             return false;
         }
-        // Only fade when audio is actively audible; if paused or still buffering, switch immediately.
-        if (switchFadePhase == SwitchFadePhase.IDLE && (!primary.getPlayWhenReady() || !primary.isPlaying())) {
-            return false;
-        }
-        // Rapid second press mid-fade executes immediately and swells the new song cleanly.
-        if (switchFadePhase == SwitchFadePhase.FADING_OUT) {
+        // Rapid second press mid-fade or while waiting executes immediately and swells cleanly.
+        if (SwitchFadeMath.shouldExecuteImmediatelyOnSwitch(
+                switchFadePhase == SwitchFadePhase.FADING_OUT,
+                switchFadePhase == SwitchFadePhase.WAITING_START
+        )) {
             mainHandler.removeCallbacks(switchFadeRunnable);
             switchFadeScheduled = false;
             pendingSwitchAction = null;
@@ -1073,9 +1102,12 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
         float fromGain = switchFadePhase == SwitchFadePhase.IDLE ? 1.0f : switchFadeGain;
         cancelSwitchFade(false);
-        MediaItem currItem = primary.getCurrentMediaItem();
+        MediaItem currItem = active.getCurrentMediaItem();
+        switchOldDelegate = active;
         switchOldMediaId = currItem != null ? currItem.mediaId : null;
-        switchOldIndex = primary.getCurrentMediaItemIndex();
+        switchOldIndex = active.getCurrentMediaItemIndex();
+        switchOldPositionMs = Math.max(0L, active.getCurrentPosition());
+        switchObservedTransition = false;
         switchFadeFromGain = fromGain;
         switchFadeGain = fromGain;
         switchFadeStartElapsedMs = SystemClock.elapsedRealtime();
@@ -1086,19 +1118,32 @@ public final class RiVibePlaybackService extends MediaSessionService {
     }
 
     private void executeSwitchAndWaitStart(@NonNull Runnable switchAction) {
-        if (primary == null || sessionPlayer == null) {
+        if (sessionPlayer == null) {
             cancelSwitchFade(true);
             switchAction.run();
             return;
         }
-        MediaItem currItem = primary.getCurrentMediaItem();
+        Player beforeSwitch = sessionPlayer.getDelegate();
+        MediaItem currItem = beforeSwitch.getCurrentMediaItem();
+        switchOldDelegate = beforeSwitch;
         switchOldMediaId = currItem != null ? currItem.mediaId : null;
-        switchOldIndex = primary.getCurrentMediaItemIndex();
+        switchOldIndex = beforeSwitch.getCurrentMediaItemIndex();
+        switchOldPositionMs = Math.max(0L, beforeSwitch.getCurrentPosition());
+        switchObservedTransition = false;
         switchFadeGain = 0.0f;
-        primary.setVolume(0.0f);
+        beforeSwitch.setVolume(0.0f);
         switchFadePhase = SwitchFadePhase.WAITING_START;
         switchWaitStartElapsedMs = SystemClock.elapsedRealtime();
         switchAction.run();
+
+        Player afterSwitch = sessionPlayer.getDelegate();
+        afterSwitch.setVolume(0.0f);
+        if (afterSwitch.getPlaybackState() == Player.STATE_IDLE) {
+            afterSwitch.prepare();
+        }
+        if (afterSwitch.getPlayWhenReady()) {
+            afterSwitch.play();
+        }
         scheduleSwitchFade();
     }
 
@@ -1111,10 +1156,11 @@ public final class RiVibePlaybackService extends MediaSessionService {
     }
 
     private void tickSwitchFade() {
-        if (primary == null || sessionPlayer == null || sessionPlayer.getDelegate() != primary) {
+        if (sessionPlayer == null || crossfadeMachine.isCrossfading()) {
             cancelSwitchFade(true);
             return;
         }
+        Player active = sessionPlayer.getDelegate();
         long now = SystemClock.elapsedRealtime();
         float masterVol = sessionPlayer.getTargetVolume();
 
@@ -1124,7 +1170,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
                     SwitchFadeMath.DEFAULT_OUT_MS
             );
             switchFadeGain = SwitchFadeMath.fadeOutGain(progress, switchFadeFromGain);
-            primary.setVolume(SwitchFadeMath.scaledVolume(switchFadeGain, masterVol));
+            active.setVolume(SwitchFadeMath.scaledVolume(switchFadeGain, masterVol));
             if (progress >= 1.0) {
                 Runnable action = pendingSwitchAction;
                 pendingSwitchAction = null;
@@ -1141,19 +1187,28 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
         if (switchFadePhase == SwitchFadePhase.WAITING_START) {
             long waited = now - switchWaitStartElapsedMs;
-            MediaItem curr = primary.getCurrentMediaItem();
+            int playbackState = active.getPlaybackState();
+            MediaItem curr = active.getCurrentMediaItem();
             String currId = curr != null ? curr.mediaId : null;
-            boolean switchedAndAudible = primary.isPlaying()
-                    && (primary.getCurrentMediaItemIndex() != switchOldIndex
-                            || (currId != null && !currId.equals(switchOldMediaId))
-                            || primary.getCurrentPosition() < 1_000L);
+            if (active != switchOldDelegate
+                    || active.getCurrentMediaItemIndex() != switchOldIndex
+                    || (currId != null && !currId.equals(switchOldMediaId))
+                    || playbackState == Player.STATE_BUFFERING
+                    || (switchOldPositionMs > 1_200L && active.getCurrentPosition() < 800L)
+                    || waited >= 80L) {
+                switchObservedTransition = true;
+            }
+            boolean switchedAndAudible = waited >= 32L
+                    && switchObservedTransition
+                    && playbackState == Player.STATE_READY
+                    && active.isPlaying();
             if (switchedAndAudible || waited >= SwitchFadeMath.START_WAIT_MS) {
                 switchFadePhase = SwitchFadePhase.FADING_IN;
                 switchFadeFromGain = 0.0f;
                 switchFadeGain = 0.0f;
                 switchFadeStartElapsedMs = now;
             } else {
-                primary.setVolume(0.0f);
+                active.setVolume(0.0f);
             }
             scheduleSwitchFade();
             return;
@@ -1165,7 +1220,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
                     SwitchFadeMath.DEFAULT_IN_MS
             );
             switchFadeGain = SwitchFadeMath.fadeInGain(progress, switchFadeFromGain);
-            primary.setVolume(SwitchFadeMath.scaledVolume(switchFadeGain, masterVol));
+            active.setVolume(SwitchFadeMath.scaledVolume(switchFadeGain, masterVol));
             if (progress >= 1.0) {
                 cancelSwitchFade(true);
                 return;
@@ -1178,14 +1233,17 @@ public final class RiVibePlaybackService extends MediaSessionService {
         mainHandler.removeCallbacks(switchFadeRunnable);
         switchFadeScheduled = false;
         pendingSwitchAction = null;
+        switchOldDelegate = null;
         switchOldMediaId = null;
         switchOldIndex = C.INDEX_UNSET;
+        switchOldPositionMs = 0L;
+        switchObservedTransition = false;
         switchFadePhase = SwitchFadePhase.IDLE;
         switchFadeGain = 1.0f;
         switchFadeFromGain = 1.0f;
-        if (restoreVolume && primary != null && !crossfadeMachine.isCrossfading()) {
-            float masterVol = sessionPlayer != null ? sessionPlayer.getTargetVolume() : 1.0f;
-            primary.setVolume(masterVol);
+        if (restoreVolume && sessionPlayer != null && !crossfadeMachine.isCrossfading()) {
+            float masterVol = sessionPlayer.getTargetVolume();
+            sessionPlayer.getDelegate().setVolume(masterVol);
         }
     }
 
@@ -1228,7 +1286,11 @@ public final class RiVibePlaybackService extends MediaSessionService {
         long posMs = Math.max(0L, primary.getCurrentPosition());
         boolean shouldPlay = primary.getPlayWhenReady();
         int repMode = primary.getRepeatMode();
-        float vol = sessionPlayer.getTargetVolume();
+        float vol = SwitchFadeMath.resolveActiveVolume(
+                switchFadePhase != SwitchFadePhase.IDLE,
+                switchFadeGain,
+                sessionPlayer.getTargetVolume()
+        );
 
         sessionPlayer.setSuppressingErrorChanged(true);
         try {
@@ -1277,7 +1339,13 @@ public final class RiVibePlaybackService extends MediaSessionService {
         long safePos = Math.max(0L, positionMs);
 
         primary.setAudioAttributes(audioAttributes, true);
-        primary.setVolume(volume);
+        float masterVol = sessionPlayer.getTargetVolume();
+        float effectiveVol = SwitchFadeMath.resolveActiveVolume(
+                switchFadePhase != SwitchFadePhase.IDLE,
+                switchFadeGain,
+                masterVol
+        );
+        primary.setVolume(effectiveVol);
         primary.setSkipSilenceEnabled(currentConfig.skipSilence);
         primary.setPlaybackParameters(
                 new PlaybackParameters(currentConfig.playbackSpeed, currentConfig.pitchRatio)
