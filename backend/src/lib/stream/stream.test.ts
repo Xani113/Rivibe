@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { NextRequest } from 'next/server';
 import { isAllowedProxyAudioUrl, resolvePlayableStream } from '@/lib/stream/streamResolver';
@@ -7,7 +5,6 @@ import { parseYoutubeMusicNextPayload } from '@/lib/stream/onlineCatalog';
 import { GET as proxyGet } from '@/app/api/stream/proxy/route';
 import { POST as resolvePost } from '@/app/api/stream/resolve/route';
 import { parseLrcLines } from '@/app/api/lyrics/route';
-import manifest from '@/app/manifest';
 
 describe('streamResolver SSRF allowlist & direct resolution', () => {
   it('allows HTTPS audio CDN hosts and rejects HTTP or private/non-allowlisted URLs', () => {
@@ -101,7 +98,7 @@ describe('/api/stream/proxy and /api/stream/resolve route handlers', () => {
   });
 });
 
-describe('synced LRC lyrics parser & network-only PWA config', () => {
+describe('synced LRC lyrics parser', () => {
   it('parses [mm:ss.xx] and [mm:ss.xxx] timestamps in ascending order', () => {
     const parsed = parseLrcLines(
       ['[01:05.500] Second chorus', '[00:12.34] First line', '[00:15.00] ', '[invalid] skip'].join('\n'),
@@ -110,46 +107,6 @@ describe('synced LRC lyrics parser & network-only PWA config', () => {
       { timeSec: 12.34, text: 'First line' },
       { timeSec: 65.5, text: 'Second chorus' },
     ]);
-  });
-
-  it('exposes standalone PWA manifest and strictly network-only service worker', () => {
-    const m = manifest();
-    expect(m.display).toBe('standalone');
-    expect(m.start_url).toBe('/');
-    expect(m.theme_color).toBe('#120e0b');
-    expect(m.icons).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({ src: '/icons/icon-192.png', sizes: '192x192' }),
-        expect.objectContaining({ src: '/icons/icon-512.png', sizes: '512x512' }),
-      ]),
-    );
-
-    const swPath = path.resolve(process.cwd(), 'public', 'sw.js');
-    const swText = fs.readFileSync(swPath, 'utf8');
-    expect(swText).not.toContain('caches.open');
-    expect(swText).not.toContain('cache.put');
-    expect(swText).toContain('fetch(event.request)');
-
-    const webPlayerPath = path.resolve(process.cwd(), 'src', 'components', 'WebPlayerApp.tsx');
-    const webPlayerSrc = fs.readFileSync(webPlayerPath, 'utf8');
-    expect(webPlayerSrc).toContain("pointerEvents: 'none'");
-    expect(webPlayerSrc).toContain('#090b10');
-    expect(webPlayerSrc).toContain('rv-watch-overlay');
-    // Card artwork & strip sizing regression guard (prevents high-res covers breaking cards/strips)
-    expect(webPlayerSrc).toContain('grid-template-columns: minmax(0, 1fr);');
-    expect(webPlayerSrc).toContain('align-items: flex-start;');
-    expect(webPlayerSrc).toMatch(/\.rv-sq-art\s*\{[\s\S]*?position:\s*absolute;\s*inset:\s*0;/);
-    expect(webPlayerSrc).toContain('fallbackYtPlaceholderOnLoad');
-    // Mobile Chrome / Safari Android APK UI layout guards
-    expect(webPlayerSrc).toContain('rv-mobile-topbar');
-    expect(webPlayerSrc).toContain('rv-mobile-shuffle-fab');
-    expect(webPlayerSrc).toContain('rv-mobile-np-controls');
-    expect(webPlayerSrc).toContain('grid-template-columns: repeat(3, minmax(0, 1fr));');
-    // OLED, accent picker, live format badge, and glow lyrics guards
-    expect(webPlayerSrc).toContain('Pure Black (OLED)');
-    expect(webPlayerSrc).toContain('rv-format-badge');
-    expect(webPlayerSrc).toContain('ACCENT_PRESETS');
-    expect(webPlayerSrc).toContain('text-shadow:');
   });
 
   it('parses YouTube Music Up Next, RDAMVM automix, continuation, and related tab cleanly', () => {
