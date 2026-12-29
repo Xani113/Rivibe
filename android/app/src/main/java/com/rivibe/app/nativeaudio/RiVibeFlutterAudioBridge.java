@@ -215,7 +215,11 @@ public final class RiVibeFlutterAudioBridge
             if (vid != null && !vid.isEmpty()) {
                 NativeStreamRegistry registry = NativeStreamRegistry.getInstance();
                 registry.getInnertubeClient().invalidateStream(vid);
-                prewarmExecutor.execute(() -> registry.removePreloadedStream(appContext, vid));
+                if (!disposed && !prewarmExecutor.isShutdown()) {
+                    try {
+                        prewarmExecutor.execute(() -> registry.removePreloadedStream(appContext, vid));
+                    } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+                }
             }
             Map<String, Object> payload = new HashMap<>();
             payload.put("type", "playbackError");
@@ -2361,14 +2365,16 @@ public final class RiVibeFlutterAudioBridge
 
     private void prewarmVideoStream(String videoId) {
         String clean = videoId != null ? videoId.replace("yt-", "").trim() : "";
-        if (clean.isEmpty() || disposed) return;
+        if (clean.isEmpty() || disposed || prewarmExecutor.isShutdown()) return;
         NativeStreamRegistry registry = NativeStreamRegistry.getInstance();
         String quality = registry.getAudioConfig().audioQuality;
-        prewarmExecutor.execute(() -> {
-            if (!disposed) {
-                registry.prewarmStreamHead(appContext, clean, quality);
-            }
-        });
+        try {
+            prewarmExecutor.execute(() -> {
+                if (!disposed) {
+                    registry.prewarmStreamHead(appContext, clean, quality);
+                }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
     }
 
     private void prewarmUpcomingControllerItem(MediaController controller) {
@@ -2463,7 +2469,6 @@ public final class RiVibeFlutterAudioBridge
 
     private void startProgressTicker() {
         mainHandler.removeCallbacks(progressTicker);
-        prewarmExecutor.shutdownNow();
         if (!disposed) {
             mainHandler.postDelayed(progressTicker, PROGRESS_INTERVAL_MS);
         }
