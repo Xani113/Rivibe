@@ -374,6 +374,8 @@ class MusicApiService {
           .toList(growable: false);
       final titleWords = nt.split(' ').where((w) => w.isNotEmpty).toList(growable: false);
 
+      final wantsVideo = _videoVersionRe.hasMatch(nq) ||
+          RegExp(r'\b(video|mv|live|visualizer)\b', caseSensitive: false).hasMatch(nq);
       var score = ((track.popularity ?? 55) * (isSemantic ? 0.45 : 2.35)).round();
       score += isSemantic
           ? math.max(0, 260 - idx * 18)
@@ -381,9 +383,9 @@ class MusicApiService {
 
       if (!isSemantic) {
         if (nt == nq) {
-          score += 170;
+          score += 245;
         } else if (nt.startsWith('$nq ') || nt.startsWith(nq)) {
-          score += 115;
+          score += 120;
         } else if (titleWords.any((w) => w.startsWith(nq))) {
           score += 75;
         } else if (nt.contains(nq)) {
@@ -408,8 +410,17 @@ class MusicApiService {
       if (track.streamType == StreamType.none) {
         score -= 40;
       }
-      if (!wantsDerivative && _derivativeTrackRe.hasMatch('${track.title} ${track.artist}')) {
+      final combinedRaw = '${track.title} ${track.artist}';
+      if (!wantsDerivative && _derivativeTrackRe.hasMatch(combinedRaw)) {
         score -= 130;
+      }
+      if (!wantsVideo && _videoVersionRe.hasMatch(combinedRaw)) {
+        score -= 40;
+      } else if (!wantsVideo &&
+          track.album.trim().isNotEmpty &&
+          track.album.trim().toLowerCase() != 'single' &&
+          !_videoVersionRe.hasMatch(track.album)) {
+        score += 12;
       }
       return score;
     }
@@ -472,10 +483,20 @@ class MusicApiService {
       }
       if (promotedArtists >= 2) break;
 
-      var artistScore = (artist.maxTrackPopularity * 2.55).round() +
-          math.min<int>(60, artist.tracks.length * 10);
+      final hasCompetingExactSong = rankedTracks.any((t) {
+        final tTitle = _cleanSearchWords(t.title);
+        final tArtistParts = splitArtistNames(t.artist).map(_cleanSearchWords);
+        final nonDerivative = !_derivativeTrackRe.hasMatch('${t.title} ${t.artist}');
+        return tTitle == nq &&
+            nonDerivative &&
+            t.streamType != StreamType.none &&
+            !tArtistParts.any((a) => a == na);
+      });
+
+      var artistScore = (artist.maxTrackPopularity * (hasCompetingExactSong ? 2.35 : 2.55)).round() +
+          math.min<int>(hasCompetingExactSong ? 50 : 60, artist.tracks.length * 10);
       if (na == nq) {
-        artistScore += 190;
+        artistScore += hasCompetingExactSong ? 165 : 190;
       } else if (na.startsWith(nq)) {
         artistScore += 135;
       } else if (nameWords.any((w) => w.startsWith(nq))) {
@@ -483,7 +504,7 @@ class MusicApiService {
       } else {
         artistScore += 55;
       }
-      if (isVerifiedDirect) artistScore += 50;
+      if (isVerifiedDirect) artistScore += hasCompetingExactSong ? 20 : 50;
 
       items.add(UnifiedArtistSearchItem(artist: artist, score: artistScore));
       promotedArtists++;

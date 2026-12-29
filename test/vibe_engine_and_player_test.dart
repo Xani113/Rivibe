@@ -2728,6 +2728,30 @@ void main() {
       expect(verifiedAlfaaz.artist.name, 'Alfaaz');
       expect(verifiedAlfaaz.artist.isVerified, isTrue);
 
+      // When a trending exact-title song exists by another artist, the song must
+      // outrank the colliding artist profile (Mochy/YTMusic-style exact match).
+      final collidingResults = MusicApiService.buildUnifiedSearchResults(
+        query: 'Alfaaz',
+        tracks: [
+          _makeTrack('t-1', title: 'Alfaaz', artist: 'Hamza Malik, Zain Zohaib', popularity: 90),
+          _makeTrack('t-3', title: 'Laal Pari', artist: 'Yo Yo Honey Singh, Alfaaz', popularity: 92),
+        ],
+        matchedProfile: const ArtistProfileInfo(
+          name: 'Alfaaz',
+          subtitle: '2.1M monthly audience',
+          bio: 'Punjabi singer',
+          artworkUrl: 'https://cdn-images.dzcdn.net/images/artist/alfaaz/500x500-000000-80-0-0.jpg',
+          genres: ['Punjabi'],
+          topTracks: [],
+          monthlyAudience: '2.1M monthly audience',
+          isVerified: true,
+        ),
+      );
+      expect(collidingResults.first, isA<UnifiedTrackSearchItem>());
+      expect((collidingResults.first as UnifiedTrackSearchItem).track.id, 't-1');
+      expect(collidingResults[1], isA<UnifiedArtistSearchItem>());
+      expect((collidingResults[1] as UnifiedArtistSearchItem).artist.name, 'Alfaaz');
+
       // Playlist search filter rejects singles/albums
       expect(
         MusicApiService.isPlaylistSummary(
