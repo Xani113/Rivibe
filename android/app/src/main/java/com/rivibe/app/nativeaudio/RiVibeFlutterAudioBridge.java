@@ -77,6 +77,11 @@ public final class RiVibeFlutterAudioBridge
     private final Activity activity;
     private final Context appContext;
     private final ExecutorService networkExecutor = Executors.newCachedThreadPool();
+    private final ExecutorService prewarmExecutor = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "rivibe-stream-prewarm");
+        t.setDaemon(true);
+        return t;
+    });
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final MethodChannel methodChannel;
     private final EventChannel eventChannel;
@@ -208,7 +213,9 @@ public final class RiVibeFlutterAudioBridge
         public void onPlayerError(@NonNull PlaybackException error) {
             String vid = activeVideoId;
             if (vid != null && !vid.isEmpty()) {
-                NativeStreamRegistry.getInstance().getInnertubeClient().invalidateStream(vid);
+                NativeStreamRegistry registry = NativeStreamRegistry.getInstance();
+                registry.getInnertubeClient().invalidateStream(vid);
+                prewarmExecutor.execute(() -> registry.removePreloadedStream(appContext, vid));
             }
             Map<String, Object> payload = new HashMap<>();
             payload.put("type", "playbackError");
@@ -2073,6 +2080,7 @@ public final class RiVibeFlutterAudioBridge
             }
         }
         mainHandler.removeCallbacks(progressTicker);
+        prewarmExecutor.shutdownNow();
         if (mediaController != null) {
             mediaController.removeListener(playerListener);
             mediaController.release();
@@ -2353,23 +2361,28 @@ public final class RiVibeFlutterAudioBridge
 
     private void prewarmVideoStream(String videoId) {
         String clean = videoId != null ? videoId.replace("yt-", "").trim() : "";
-        if (clean.isEmpty()) return;
-        String quality = NativeStreamRegistry.getInstance().getAudioConfig().audioQuality;
-        InnertubeMusicClient client = NativeStreamRegistry.getInstance().getInnertubeClient();
-        if (client.getCachedStream(clean, quality) != null) return;
-        networkExecutor.execute(() -> {
-            try {
-                client.resolveAudioStream(clean, quality);
-            } catch (Exception ignored) {
-                // Best-effort prefetch
+        if (clean.isEmpty() || disposed) return;
+        NativeStreamRegistry registry = NativeStreamRegistry.getInstance();
+        String quality = registry.getAudioConfig().audioQuality;
+        prewarmExecutor.execute(() -> {
+            if (!disposed) {
+                registry.prewarmStreamHead(appContext, clean, quality);
             }
         });
     }
 
     private void prewarmUpcomingControllerItem(MediaController controller) {
-        int nextIdx = controller.getCurrentMediaItemIndex() + 1;
-        if (nextIdx >= 0 && nextIdx < controller.getMediaItemCount()) {
-            prewarmVideoStream(extractVideoIdFromMediaItem(controller.getMediaItemAt(nextIdx)));
+        int count = controller.getMediaItemCount();
+        if (count <= 1) return;
+        int nextIdx = controller.getNextMediaItemIndex();
+        if (nextIdx == C.INDEX_UNSET) {
+            nextIdx = controller.getCurrentMediaItemIndex() + 1;
+        }
+        for (int offset = 0; offset < 2; offset++) {
+            int idx = nextIdx + offset;
+            if (idx >= 0 && idx < count) {
+                prewarmVideoStream(extractVideoIdFromMediaItem(controller.getMediaItemAt(idx)));
+            }
         }
     }
 
@@ -2450,6 +2463,7 @@ public final class RiVibeFlutterAudioBridge
 
     private void startProgressTicker() {
         mainHandler.removeCallbacks(progressTicker);
+        prewarmExecutor.shutdownNow();
         if (!disposed) {
             mainHandler.postDelayed(progressTicker, PROGRESS_INTERVAL_MS);
         }

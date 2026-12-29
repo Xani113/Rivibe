@@ -134,8 +134,8 @@ public final class InnertubeMusicClient {
         // Keep stream URL probes snappy so dead/403 candidates fail fast instead of
         // delaying playback startup for 12-30s on mobile networks.
         this.probeClient = probeClient.newBuilder()
-                .connectTimeout(4, TimeUnit.SECONDS)
-                .readTimeout(5, TimeUnit.SECONDS)
+                .connectTimeout(2500, TimeUnit.MILLISECONDS)
+                .readTimeout(3000, TimeUnit.MILLISECONDS)
                 .build();
         this.lyricSearchClient = apiClient.newBuilder()
                 .connectTimeout(2, TimeUnit.SECONDS)
@@ -200,7 +200,7 @@ public final class InnertubeMusicClient {
         return (cc == null || cc.isEmpty()) ? "DEFAULT" : cc;
     }
 
-    private String buildStreamCacheKey(String videoId, String quality) {
+    public String buildStreamCacheKey(String videoId, String quality) {
         return videoId + ":" + AudioQualityConfig.normalizeQualityKey(quality) + ":" + currentCountryCacheTag();
     }
 

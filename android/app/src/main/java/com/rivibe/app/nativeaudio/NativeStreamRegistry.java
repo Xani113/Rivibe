@@ -1,11 +1,25 @@
 package com.rivibe.app.nativeaudio;
 
 import android.content.Context;
+import android.net.Uri;
+import androidx.annotation.OptIn;
+import androidx.media3.common.C;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.database.StandaloneDatabaseProvider;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.cache.CacheDataSource;
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor;
+import androidx.media3.datasource.cache.SimpleCache;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import java.io.File;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import okhttp3.Interceptor;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
-import okhttp3.Response;
 
 /**
  * Process-wide singleton providing shared OkHttp clients, InnertubeMusicClient,
@@ -22,6 +36,10 @@ public final class NativeStreamRegistry {
         void onAudioConfigChanged(AudioQualityConfig.AudioEngineConfig config);
     }
 
+    private static final long PRELOAD_CACHE_MAX_BYTES = 128L * 1024L * 1024L;
+    private static final long PRELOAD_HEAD_BYTES = 384L * 1024L;
+    private static final long PRELOAD_MIN_READY_BYTES = 256L * 1024L;
+
     private static volatile NativeStreamRegistry instance;
 
     private final OkHttpClient apiHttpClient;
@@ -33,6 +51,8 @@ public final class NativeStreamRegistry {
             AudioQualityConfig.AudioEngineConfig.defaults();
     private volatile int activeAudioSessionId = 0;
     private volatile OfflineAudioCacheManager offlineCacheManager;
+    private volatile SimpleCache streamPreloadCache;
+    private final Set<String> activePreloads = Collections.synchronizedSet(new HashSet<>());
 
     private NativeStreamRegistry() {
         this.apiHttpClient = new OkHttpClient.Builder()
@@ -106,6 +126,125 @@ public final class NativeStreamRegistry {
             }
         }
         return offlineCacheManager;
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    public SimpleCache getStreamPreloadCache(Context context) {
+        if (streamPreloadCache == null) {
+            synchronized (this) {
+                if (streamPreloadCache == null) {
+                    Context app = context.getApplicationContext();
+                    File dir = new File(app.getCacheDir(), "stream_preload_cache");
+                    if (!dir.exists()) {
+                        //noinspection ResultOfMethodCallIgnored
+                        dir.mkdirs();
+                    }
+                    streamPreloadCache = new SimpleCache(
+                            dir,
+                            new LeastRecentlyUsedCacheEvictor(PRELOAD_CACHE_MAX_BYTES),
+                            new StandaloneDatabaseProvider(app)
+                    );
+                }
+            }
+        }
+        return streamPreloadCache;
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    public DataSource.Factory buildCachedHttpDataSourceFactory(
+            Context context,
+            DataSource.Factory upstreamFactory
+    ) {
+        return new CacheDataSource.Factory()
+                .setCache(getStreamPreloadCache(context))
+                .setUpstreamDataSourceFactory(upstreamFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+    }
+
+    /**
+     * Mochy-style first-seconds preloader: resolves the stream URL and caches the opening
+     * audio bytes into Media3 SimpleCache so skipping starts playback from disk immediately.
+     */
+    @OptIn(markerClass = UnstableApi.class)
+    public void prewarmStreamHead(Context context, String rawVideoId, String quality) {
+        if (context == null || rawVideoId == null) return;
+        String cleanVid = rawVideoId.replace("yt-", "").trim();
+        if (cleanVid.isEmpty()) return;
+
+        if (getOfflineCacheManager(context).isCached(null, cleanVid)) {
+            return;
+        }
+
+        String cacheKey = innertubeClient.buildStreamCacheKey(cleanVid, quality);
+        SimpleCache cache = getStreamPreloadCache(context);
+        if (cache.getCachedBytes(cacheKey, 0L, PRELOAD_HEAD_BYTES) >= PRELOAD_MIN_READY_BYTES) {
+            return;
+        }
+        if (!activePreloads.add(cacheKey)) {
+            return;
+        }
+
+        DataSource cacheDataSource = null;
+        try {
+            InnertubeMusicClient.ResolvedStream resolved =
+                    innertubeClient.resolveAudioStream(cleanVid, quality);
+            if (resolved == null
+                    || resolved.streamUrl == null
+                    || !resolved.streamUrl.startsWith("http")
+                    || "application/x-mpegURL".equalsIgnoreCase(resolved.mimeType)
+                    || resolved.streamUrl.contains(".m3u8")) {
+                return;
+            }
+            if (cache.getCachedBytes(cacheKey, 0L, PRELOAD_HEAD_BYTES) >= PRELOAD_MIN_READY_BYTES) {
+                return;
+            }
+
+            DataSource.Factory httpFactory = new OkHttpDataSource.Factory(mediaHttpClient);
+            cacheDataSource = buildCachedHttpDataSourceFactory(context, httpFactory).createDataSource();
+            // Open without a capped length so SimpleCache stores full Content-Length metadata.
+            DataSpec spec = new DataSpec.Builder()
+                    .setUri(Uri.parse(resolved.streamUrl))
+                    .setKey(cacheKey)
+                    .build();
+            cacheDataSource.open(spec);
+
+            byte[] buffer = new byte[32 * 1024];
+            long totalRead = 0L;
+            while (totalRead < PRELOAD_HEAD_BYTES && !Thread.currentThread().isInterrupted()) {
+                int read = cacheDataSource.read(buffer, 0, buffer.length);
+                if (read == C.RESULT_END_OF_INPUT) {
+                    break;
+                }
+                if (read > 0) {
+                    totalRead += read;
+                }
+            }
+        } catch (Exception ignored) {
+            // Best-effort preload; ExoPlayer will resolve normally if skipped before completion.
+        } finally {
+            if (cacheDataSource != null) {
+                try {
+                    cacheDataSource.close();
+                } catch (Exception ignored) {}
+            }
+            activePreloads.remove(cacheKey);
+        }
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    public void removePreloadedStream(Context context, String rawVideoId) {
+        if (context == null || rawVideoId == null) return;
+        String cleanVid = rawVideoId.replace("yt-", "").trim();
+        if (cleanVid.isEmpty()) return;
+        try {
+            SimpleCache cache = getStreamPreloadCache(context);
+            String prefix = cleanVid + ":";
+            for (String key : new HashSet<>(cache.getKeys())) {
+                if (key.startsWith(prefix)) {
+                    cache.removeResource(key);
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     public void setMediaTransportListener(MediaTransportActionListener listener) {

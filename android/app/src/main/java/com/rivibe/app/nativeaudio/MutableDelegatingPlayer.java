@@ -9,6 +9,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
 import androidx.media3.common.DeviceInfo;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
@@ -24,6 +25,7 @@ import androidx.media3.common.text.Cue;
 import androidx.media3.common.text.CueGroup;
 import androidx.media3.common.util.Size;
 import androidx.media3.common.util.UnstableApi;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArraySet;
 
@@ -50,6 +52,16 @@ final class MutableDelegatingPlayer implements Player {
         void onRepeatModeChanged(int repeatMode);
         void onTargetVolumeChanged(float volume);
         default boolean onSongSwitchRequested(@NonNull Runnable switchAction) {
+            return false;
+        }
+        default boolean onBlendToIndexRequested(int targetIndex, long positionMs) {
+            return false;
+        }
+        default boolean onBlendToMediaItemsRequested(
+                @NonNull List<MediaItem> mediaItems,
+                int startIndex,
+                long startPositionMs
+        ) {
             return false;
         }
     }
@@ -448,6 +460,9 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void setMediaItems(@NonNull List<MediaItem> mediaItems) {
+        if (!mediaItems.isEmpty() && hooks.onBlendToMediaItemsRequested(mediaItems, 0, 0L)) {
+            return;
+        }
         Runnable action = () -> {
             hooks.onMediaItemsReplaced();
             delegate.setMediaItems(mediaItems);
@@ -459,6 +474,10 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void setMediaItems(@NonNull List<MediaItem> mediaItems, boolean resetPosition) {
+        if (resetPosition && !mediaItems.isEmpty()
+                && hooks.onBlendToMediaItemsRequested(mediaItems, 0, 0L)) {
+            return;
+        }
         Runnable action = () -> {
             hooks.onMediaItemsReplaced();
             delegate.setMediaItems(mediaItems, resetPosition);
@@ -470,6 +489,10 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void setMediaItems(@NonNull List<MediaItem> mediaItems, int startIndex, long startPositionMs) {
+        if (!mediaItems.isEmpty()
+                && hooks.onBlendToMediaItemsRequested(mediaItems, startIndex, startPositionMs)) {
+            return;
+        }
         Runnable action = () -> {
             hooks.onMediaItemsReplaced();
             delegate.setMediaItems(mediaItems, startIndex, startPositionMs);
@@ -481,6 +504,9 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void setMediaItem(@NonNull MediaItem mediaItem) {
+        if (hooks.onBlendToMediaItemsRequested(Collections.singletonList(mediaItem), 0, 0L)) {
+            return;
+        }
         Runnable action = () -> {
             hooks.onMediaItemsReplaced();
             delegate.setMediaItem(mediaItem);
@@ -492,6 +518,10 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void setMediaItem(@NonNull MediaItem mediaItem, long startPositionMs) {
+        if (hooks.onBlendToMediaItemsRequested(
+                Collections.singletonList(mediaItem), 0, startPositionMs)) {
+            return;
+        }
         Runnable action = () -> {
             hooks.onMediaItemsReplaced();
             delegate.setMediaItem(mediaItem, startPositionMs);
@@ -503,6 +533,10 @@ final class MutableDelegatingPlayer implements Player {
 
     @Override
     public void setMediaItem(@NonNull MediaItem mediaItem, boolean resetPosition) {
+        if (resetPosition && hooks.onBlendToMediaItemsRequested(
+                Collections.singletonList(mediaItem), 0, 0L)) {
+            return;
+        }
         Runnable action = () -> {
             hooks.onMediaItemsReplaced();
             delegate.setMediaItem(mediaItem, resetPosition);
@@ -691,6 +725,9 @@ final class MutableDelegatingPlayer implements Player {
     @Override
     public void seekToDefaultPosition(int mediaItemIndex) {
         if (mediaItemIndex != delegate.getCurrentMediaItemIndex()) {
+            if (hooks.onBlendToIndexRequested(mediaItemIndex, 0L)) {
+                return;
+            }
             Runnable action = () -> {
                 hooks.onSeekInitiated();
                 delegate.seekToDefaultPosition(mediaItemIndex);
@@ -714,6 +751,9 @@ final class MutableDelegatingPlayer implements Player {
     @Override
     public void seekTo(int mediaItemIndex, long positionMs) {
         if (mediaItemIndex != delegate.getCurrentMediaItemIndex()) {
+            if (hooks.onBlendToIndexRequested(mediaItemIndex, positionMs)) {
+                return;
+            }
             Runnable action = () -> {
                 hooks.onSeekInitiated();
                 delegate.seekTo(mediaItemIndex, positionMs);
@@ -759,6 +799,11 @@ final class MutableDelegatingPlayer implements Player {
     public void seekToPreviousMediaItem() {
         if (delegate.getMediaItemCount() > 0) {
             if (delegate.getCurrentPosition() <= 3000L && delegate.hasPreviousMediaItem()) {
+                int prevIdx = delegate.getPreviousMediaItemIndex();
+                if (prevIdx != C.INDEX_UNSET && prevIdx != delegate.getCurrentMediaItemIndex()
+                        && hooks.onBlendToIndexRequested(prevIdx, 0L)) {
+                    return;
+                }
                 Runnable action = () -> {
                     hooks.onSeekInitiated();
                     delegate.seekToPreviousMediaItem();
@@ -797,6 +842,11 @@ final class MutableDelegatingPlayer implements Player {
     @Override
     public void seekToNextMediaItem() {
         if (delegate.hasNextMediaItem()) {
+            int nextIdx = delegate.getNextMediaItemIndex();
+            if (nextIdx != C.INDEX_UNSET && nextIdx != delegate.getCurrentMediaItemIndex()
+                    && hooks.onBlendToIndexRequested(nextIdx, 0L)) {
+                return;
+            }
             Runnable action = () -> {
                 hooks.onSeekInitiated();
                 delegate.seekToNextMediaItem();

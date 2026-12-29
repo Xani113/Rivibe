@@ -22,6 +22,7 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
+import androidx.media3.common.Timeline;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultDataSource;
@@ -29,6 +30,7 @@ import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.ShuffleOrder;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.MediaSessionService;
 import androidx.media3.session.SessionCommand;
@@ -54,7 +56,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
             new SessionCommand(ACTION_APPLY_AUDIO_CONFIG, Bundle.EMPTY);
 
     private static final long MONITOR_INTERVAL_MS = 100L;
-    private static final long RAMP_INTERVAL_MS = 50L;
+    private static final long RAMP_INTERVAL_MS = 16L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final CrossfadeStateMachine crossfadeMachine = new CrossfadeStateMachine();
@@ -84,11 +86,14 @@ public final class RiVibePlaybackService extends MediaSessionService {
     private boolean monitorScheduled = false;
     private boolean rampScheduled = false;
 
-    // Song-switch smooth volume fade state (fade out -> switch -> wait until playing -> swell in).
+    // Song-switch smooth volume fade state (single-player fallback: fade out -> wait -> swell in).
     private enum SwitchFadePhase { IDLE, FADING_OUT, WAITING_START, FADING_IN }
     private SwitchFadePhase switchFadePhase = SwitchFadePhase.IDLE;
     private long switchFadeStartElapsedMs = 0L;
     private long switchWaitStartElapsedMs = 0L;
+    private long switchFadeLastClockMs = 0L;
+    private long switchFadeLastPosMs = 0L;
+    private long switchFadeHeardMs = 0L;
     private float switchFadeGain = 1.0f;
     private float switchFadeFromGain = 1.0f;
     @Nullable
@@ -101,6 +106,22 @@ public final class RiVibePlaybackService extends MediaSessionService {
     @Nullable
     private Runnable pendingSwitchAction = null;
     private boolean switchFadeScheduled = false;
+
+    // Mochy-style dual-player blend skip state (overlap outgoing & incoming ExoPlayers seamlessly).
+    private enum BlendPhase { IDLE, WAITING_INCOMING, RAMPING }
+    private BlendPhase blendPhase = BlendPhase.IDLE;
+    private long blendWaitStartElapsedMs = 0L;
+    private long blendLastClockMs = 0L;
+    private long blendLastPosMs = 0L;
+    private long blendHeardMs = 0L;
+    private float blendStartOutGain = 1.0f;
+    private float blendInGain = 0.0f;
+    private float blendOutGain = 1.0f;
+    private boolean blendScheduled = false;
+
+    private interface PlayerLoader {
+        void load(@NonNull ExoPlayer target);
+    }
 
     @Nullable
     private TrackAudioAnalyzer trackAnalyzer;
@@ -305,6 +326,16 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
         @Override
         public void onPlayerError(@NonNull PlaybackException error) {
+            if (blendPhase != BlendPhase.IDLE) {
+                if (standby != null) {
+                    standby.setVolume(0f);
+                    standby.pause();
+                    standby.stop();
+                    standby.clearMediaItems();
+                    standbyLoudnessSlot.release();
+                }
+                return;
+            }
             // Standby prebuffer error must not disrupt active primary playback; fall back cleanly.
             cancelCrossfade(false);
         }
@@ -331,6 +362,14 @@ public final class RiVibePlaybackService extends MediaSessionService {
         public void run() {
             switchFadeScheduled = false;
             tickSwitchFade();
+        }
+    };
+
+    private final Runnable blendRunnable = new Runnable() {
+        @Override
+        public void run() {
+            blendScheduled = false;
+            tickBlend();
         }
     };
 
@@ -376,7 +415,9 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
                 @Override
                 public boolean isVolumeRampActive() {
-                    return crossfadeMachine.isCrossfading() || switchFadePhase != SwitchFadePhase.IDLE;
+                    return crossfadeMachine.isCrossfading()
+                            || switchFadePhase != SwitchFadePhase.IDLE
+                            || blendPhase != BlendPhase.IDLE;
                 }
 
                 @Override
@@ -389,8 +430,13 @@ public final class RiVibePlaybackService extends MediaSessionService {
                         @NonNull Player failingDelegate,
                         @NonNull PlaybackException error
                 ) {
-                    if (failingDelegate == primary && crossfadeMachine.isIdle()) {
-                        return tryActivateIframeFallback();
+                    if (failingDelegate == primary) {
+                        if (blendPhase != BlendPhase.IDLE) {
+                            cancelBlend(true);
+                        }
+                        if (crossfadeMachine.isIdle()) {
+                            return tryActivateIframeFallback();
+                        }
                     }
                     return false;
                 }
@@ -398,6 +444,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 @Override
                 public void onUserPauseOrStop() {
                     cancelSwitchFade(true);
+                    cancelBlend(true);
                     cancelCrossfade(false);
                 }
 
@@ -408,6 +455,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
 
                 @Override
                 public void onMediaItemsReplaced() {
+                    cancelBlend(true);
                     cancelCrossfade(false);
                     lastFallbackAttemptMediaId = "";
                     lastFallbackAttemptElapsedMs = 0L;
@@ -437,7 +485,10 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 @Override
                 public void onQueueTailModified() {
                     reconcileCrossfadeWithQueue();
-                    if (primary != null && primary.isPlaying() && currentConfig.crossfadeSec > 0) {
+                    if (primary != null
+                            && primary.isPlaying()
+                            && currentConfig.crossfadeSec > 0
+                            && blendPhase == BlendPhase.IDLE) {
                         scheduleMonitor();
                     }
                 }
@@ -446,7 +497,10 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 public void onRepeatModeChanged(int repeatMode) {
                     if (repeatMode == Player.REPEAT_MODE_ONE) {
                         cancelCrossfade(false);
-                    } else if (primary != null && primary.isPlaying() && currentConfig.crossfadeSec > 0) {
+                    } else if (primary != null
+                            && primary.isPlaying()
+                            && currentConfig.crossfadeSec > 0
+                            && blendPhase == BlendPhase.IDLE) {
                         scheduleMonitor();
                     }
                 }
@@ -455,6 +509,9 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 public void onTargetVolumeChanged(float volume) {
                     if (crossfadeMachine.isCrossfading()) {
                         tickCrossfadeRamp();
+                    } else if (blendPhase != BlendPhase.IDLE && primary != null && standby != null) {
+                        primary.setVolume(SwitchFadeMath.scaledVolume(blendInGain, volume));
+                        standby.setVolume(SwitchFadeMath.scaledVolume(blendOutGain, volume));
                     } else if (switchFadePhase != SwitchFadePhase.IDLE && sessionPlayer != null) {
                         Player active = sessionPlayer.getDelegate();
                         active.setVolume(SwitchFadeMath.scaledVolume(switchFadeGain, volume));
@@ -464,6 +521,20 @@ public final class RiVibePlaybackService extends MediaSessionService {
                 @Override
                 public boolean onSongSwitchRequested(@NonNull Runnable switchAction) {
                     return startSongSwitchFade(switchAction);
+                }
+
+                @Override
+                public boolean onBlendToIndexRequested(int targetIndex, long positionMs) {
+                    return startBlendToIndex(targetIndex, positionMs);
+                }
+
+                @Override
+                public boolean onBlendToMediaItemsRequested(
+                        @NonNull List<MediaItem> mediaItems,
+                        int startIndex,
+                        long startPositionMs
+                ) {
+                    return startBlendToMediaItems(mediaItems, startIndex, startPositionMs);
                 }
             };
 
@@ -475,8 +546,10 @@ public final class RiVibePlaybackService extends MediaSessionService {
         currentConfig = registry.getAudioConfig();
         OkHttpDataSource.Factory okHttpFactory =
                 new OkHttpDataSource.Factory(registry.getMediaHttpClient());
+        DataSource.Factory cachedHttpFactory =
+                registry.buildCachedHttpDataSourceFactory(this, okHttpFactory);
         DefaultDataSource.Factory defaultFactory =
-                new DefaultDataSource.Factory(this, okHttpFactory);
+                new DefaultDataSource.Factory(this, cachedHttpFactory);
 
         resolvingFactory = new ResolvingDataSource.Factory(
                 defaultFactory,
@@ -497,7 +570,12 @@ public final class RiVibePlaybackService extends MediaSessionService {
                             String quality = registry.getAudioConfig().audioQuality;
                             InnertubeMusicClient.ResolvedStream resolved =
                                     registry.getInnertubeClient().resolveAudioStream(videoId, quality);
-                            return dataSpec.withUri(Uri.parse(resolved.streamUrl));
+                            String cacheKey = registry.getInnertubeClient()
+                                    .buildStreamCacheKey(videoId, quality);
+                            return dataSpec.buildUpon()
+                                    .setUri(Uri.parse(resolved.streamUrl))
+                                    .setKey(cacheKey)
+                                    .build();
                         } catch (IOException ioEx) {
                             throw ioEx;
                         } catch (Exception ex) {
@@ -647,7 +725,7 @@ public final class RiVibePlaybackService extends MediaSessionService {
         }
 
         if (next.crossfadeSec <= 0) {
-            cancelCrossfade(true);
+            cancelCrossfade(blendPhase == BlendPhase.IDLE);
             outgoingAnalysis = SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
             lastAnalyzedPrimaryMediaId = "";
             if (primary != null) {
@@ -681,7 +759,8 @@ public final class RiVibePlaybackService extends MediaSessionService {
     }
 
     private void scheduleMonitor() {
-        if (monitorScheduled || primary == null || currentConfig.crossfadeSec <= 0) {
+        if (monitorScheduled || primary == null || currentConfig.crossfadeSec <= 0
+                || blendPhase != BlendPhase.IDLE) {
             return;
         }
         if (!primary.isPlaying() && !crossfadeMachine.isCrossfading()) {
@@ -700,7 +779,8 @@ public final class RiVibePlaybackService extends MediaSessionService {
     }
 
     private void tickCrossfadeMonitor() {
-        if (primary == null || currentConfig.crossfadeSec <= 0 || !primary.isPlaying()) {
+        if (primary == null || currentConfig.crossfadeSec <= 0 || !primary.isPlaying()
+                || blendPhase != BlendPhase.IDLE) {
             return;
         }
         if (crossfadeMachine.isCrossfading()) {
@@ -1194,18 +1274,19 @@ public final class RiVibePlaybackService extends MediaSessionService {
                     || active.getCurrentMediaItemIndex() != switchOldIndex
                     || (currId != null && !currId.equals(switchOldMediaId))
                     || playbackState == Player.STATE_BUFFERING
-                    || (switchOldPositionMs > 1_200L && active.getCurrentPosition() < 800L)
-                    || waited >= 80L) {
+                    || (switchOldPositionMs > 1_200L && active.getCurrentPosition() < 1_000L)) {
                 switchObservedTransition = true;
             }
-            boolean switchedAndAudible = waited >= 32L
-                    && switchObservedTransition
+            boolean switchedAndAudible = switchObservedTransition
                     && playbackState == Player.STATE_READY
                     && active.isPlaying();
             if (switchedAndAudible || waited >= SwitchFadeMath.START_WAIT_MS) {
                 switchFadePhase = SwitchFadePhase.FADING_IN;
                 switchFadeFromGain = 0.0f;
                 switchFadeGain = 0.0f;
+                switchFadeHeardMs = 0L;
+                switchFadeLastClockMs = now;
+                switchFadeLastPosMs = Math.max(0L, active.getCurrentPosition());
                 switchFadeStartElapsedMs = now;
             } else {
                 active.setVolume(0.0f);
@@ -1215,8 +1296,21 @@ public final class RiVibePlaybackService extends MediaSessionService {
         }
 
         if (switchFadePhase == SwitchFadePhase.FADING_IN) {
+            long pos = Math.max(0L, active.getCurrentPosition());
+            long wallMs = Math.max(0L, now - switchFadeLastClockMs);
+            long movedMs = pos - switchFadeLastPosMs;
+            float speed = active.getPlaybackParameters().speed;
+            switchFadeHeardMs = SwitchFadeMath.advanceHeardMs(
+                    switchFadeHeardMs,
+                    movedMs,
+                    wallMs,
+                    speed,
+                    active.isPlaying()
+            );
+            switchFadeLastClockMs = now;
+            switchFadeLastPosMs = pos;
             double progress = SwitchFadeMath.computeProgress(
-                    now - switchFadeStartElapsedMs,
+                    switchFadeHeardMs,
                     SwitchFadeMath.DEFAULT_IN_MS
             );
             switchFadeGain = SwitchFadeMath.fadeInGain(progress, switchFadeFromGain);
@@ -1238,12 +1332,316 @@ public final class RiVibePlaybackService extends MediaSessionService {
         switchOldIndex = C.INDEX_UNSET;
         switchOldPositionMs = 0L;
         switchObservedTransition = false;
+        switchFadeHeardMs = 0L;
+        switchFadeLastClockMs = 0L;
+        switchFadeLastPosMs = 0L;
         switchFadePhase = SwitchFadePhase.IDLE;
         switchFadeGain = 1.0f;
         switchFadeFromGain = 1.0f;
-        if (restoreVolume && sessionPlayer != null && !crossfadeMachine.isCrossfading()) {
+        if (restoreVolume
+                && sessionPlayer != null
+                && !crossfadeMachine.isCrossfading()
+                && blendPhase == BlendPhase.IDLE) {
             float masterVol = sessionPlayer.getTargetVolume();
             sessionPlayer.getDelegate().setVolume(masterVol);
+        }
+    }
+
+    private boolean startBlendToIndex(int targetIndex, long targetPositionMs) {
+        if (sessionPlayer == null || primary == null || sessionPlayer.getDelegate() != primary) {
+            return false;
+        }
+        boolean audible = blendPhase != BlendPhase.IDLE || primary.isPlaying();
+        if (!SwitchFadeMath.shouldStartBlendSkip(
+                true,
+                crossfadeMachine.isCrossfading(),
+                primary.getPlayWhenReady(),
+                audible
+        )) {
+            return false;
+        }
+        int count = primary.getMediaItemCount();
+        if (targetIndex < 0 || targetIndex >= count) {
+            return false;
+        }
+        long safePos = Math.max(0L, targetPositionMs);
+        if (blendPhase == BlendPhase.WAITING_INCOMING && standby != null) {
+            // Previous target hasn't started playing yet while outgoing standby is still audible:
+            // keep standby playing smoothly and retarget primary directly.
+            primary.setVolume(0.0f);
+            primary.seekTo(targetIndex, safePos);
+            primary.setPlayWhenReady(true);
+            primary.prepare();
+            primary.play();
+            blendWaitStartElapsedMs = SystemClock.elapsedRealtime();
+            blendLastClockMs = blendWaitStartElapsedMs;
+            blendLastPosMs = safePos;
+            sessionPlayer.swapDelegate(primary, false);
+            return true;
+        }
+
+        List<MediaItem> snapshot = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            snapshot.add(primary.getMediaItemAt(i));
+        }
+        ExoPlayer sourceOrderPlayer = primary;
+        boolean keepShuffle = sourceOrderPlayer.getShuffleModeEnabled();
+        return performBlendSwap(target -> {
+            target.setMediaItems(snapshot);
+            if (keepShuffle) {
+                copyPlayOrder(sourceOrderPlayer, target);
+            }
+            target.seekTo(targetIndex, safePos);
+        });
+    }
+
+    private boolean startBlendToMediaItems(
+            @NonNull List<MediaItem> mediaItems,
+            int startIndex,
+            long startPositionMs
+    ) {
+        if (sessionPlayer == null
+                || primary == null
+                || sessionPlayer.getDelegate() != primary
+                || mediaItems.isEmpty()) {
+            return false;
+        }
+        boolean audible = blendPhase != BlendPhase.IDLE || primary.isPlaying();
+        if (!SwitchFadeMath.shouldStartBlendSkip(
+                true,
+                crossfadeMachine.isCrossfading(),
+                primary.getPlayWhenReady(),
+                audible
+        )) {
+            return false;
+        }
+        int safeIdx = Math.max(0, Math.min(startIndex, mediaItems.size() - 1));
+        long safePos = Math.max(0L, startPositionMs);
+        if (blendPhase == BlendPhase.WAITING_INCOMING && standby != null) {
+            primary.setVolume(0.0f);
+            primary.setMediaItems(mediaItems, safeIdx, safePos);
+            primary.setPlayWhenReady(true);
+            primary.prepare();
+            primary.play();
+            blendWaitStartElapsedMs = SystemClock.elapsedRealtime();
+            blendLastClockMs = blendWaitStartElapsedMs;
+            blendLastPosMs = safePos;
+            sessionPlayer.swapDelegate(primary, false);
+            return true;
+        }
+        return performBlendSwap(target -> target.setMediaItems(mediaItems, safeIdx, safePos));
+    }
+
+    private boolean performBlendSwap(@NonNull PlayerLoader loader) {
+        if (sessionPlayer == null || primary == null) {
+            return false;
+        }
+        cancelSwitchFade(false);
+        crossfadeMachine.cancel();
+        mainHandler.removeCallbacks(monitorRunnable);
+        monitorScheduled = false;
+
+        float startOutGain = 1.0f;
+        if (blendPhase == BlendPhase.RAMPING) {
+            startOutGain = Math.max(0.05f, blendInGain);
+            if (standby != null) {
+                standby.setVolume(0.0f);
+                standby.pause();
+                standby.stop();
+                standby.clearMediaItems();
+                standbyLoudnessSlot.release();
+            }
+        }
+        mainHandler.removeCallbacks(blendRunnable);
+        blendScheduled = false;
+
+        ExoPlayer oldPrimary = primary;
+        ExoPlayer newPrimary = ensureStandbyPlayer();
+        int inheritedRepeatMode = oldPrimary.getRepeatMode();
+        boolean inheritedShuffle = oldPrimary.getShuffleModeEnabled();
+        PlaybackParameters inheritedParams = oldPrimary.getPlaybackParameters();
+        float masterVol = sessionPlayer.getTargetVolume();
+
+        newPrimary.setAudioAttributes(audioAttributes, false);
+        newPrimary.setVolume(0.0f);
+        newPrimary.setPauseAtEndOfMediaItems(false);
+        newPrimary.setSkipSilenceEnabled(currentConfig.skipSilence);
+        newPrimary.setPlaybackParameters(inheritedParams);
+        newPrimary.setRepeatMode(inheritedRepeatMode);
+        newPrimary.setShuffleModeEnabled(inheritedShuffle);
+        loader.load(newPrimary);
+
+        oldPrimary.removeListener(primaryListener);
+        newPrimary.removeListener(standbyListener);
+
+        oldPrimary.setAudioAttributes(audioAttributes, false);
+        oldPrimary.setPauseAtEndOfMediaItems(true);
+        oldPrimary.setVolume(SwitchFadeMath.scaledVolume(startOutGain, masterVol));
+
+        LoudnessSlot tmpSlot = primaryLoudnessSlot;
+        primaryLoudnessSlot = standbyLoudnessSlot;
+        standbyLoudnessSlot = tmpSlot;
+
+        primary = newPrimary;
+        standby = oldPrimary;
+        primary.addListener(primaryListener);
+        standby.addListener(standbyListener);
+
+        outgoingAnalysis = SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
+        incomingAnalysis = SmartTempoAnalyzer.TrackTempoAnalysis.UNKNOWN;
+        lastAnalyzedPrimaryMediaId = "";
+        lastFallbackAttemptMediaId = "";
+        lastFallbackAttemptElapsedMs = 0L;
+
+        primary.setVolume(0.0f);
+        primary.setAudioAttributes(audioAttributes, true);
+        primary.setPlayWhenReady(true);
+        primary.prepare();
+        primary.play();
+
+        int newSessionId = primary.getAudioSessionId();
+        NativeStreamRegistry.getInstance().setActiveAudioSessionId(newSessionId);
+        primaryLoudnessSlot.apply(newSessionId, currentConfig);
+
+        blendStartOutGain = startOutGain;
+        blendInGain = 0.0f;
+        blendOutGain = startOutGain;
+        blendHeardMs = 0L;
+        blendWaitStartElapsedMs = SystemClock.elapsedRealtime();
+        blendLastClockMs = blendWaitStartElapsedMs;
+        blendLastPosMs = Math.max(0L, primary.getCurrentPosition());
+        blendPhase = BlendPhase.WAITING_INCOMING;
+
+        sessionPlayer.swapDelegate(primary, false);
+        scheduleBlend();
+        return true;
+    }
+
+    private static void copyPlayOrder(@NonNull ExoPlayer from, @NonNull ExoPlayer to) {
+        Timeline timeline = from.getCurrentTimeline();
+        int count = to.getMediaItemCount();
+        if (timeline.isEmpty() || timeline.getWindowCount() != count || count <= 0) {
+            return;
+        }
+        int[] order = new int[count];
+        int filled = 0;
+        int idx = timeline.getFirstWindowIndex(true);
+        while (idx != C.INDEX_UNSET && filled < count) {
+            order[filled++] = idx;
+            idx = timeline.getNextWindowIndex(idx, Player.REPEAT_MODE_OFF, true);
+        }
+        if (filled == count) {
+            to.setShuffleOrder(new ShuffleOrder.DefaultShuffleOrder(order, System.currentTimeMillis()));
+        }
+    }
+
+    private void scheduleBlend() {
+        if (blendScheduled || blendPhase == BlendPhase.IDLE) {
+            return;
+        }
+        blendScheduled = true;
+        mainHandler.postDelayed(blendRunnable, SwitchFadeMath.FRAME_MS);
+    }
+
+    private void tickBlend() {
+        if (sessionPlayer == null
+                || primary == null
+                || standby == null
+                || sessionPlayer.getDelegate() != primary
+                || crossfadeMachine.isCrossfading()) {
+            cancelBlend(true);
+            return;
+        }
+
+        long now = SystemClock.elapsedRealtime();
+        float masterVol = sessionPlayer.getTargetVolume();
+
+        if (!primary.getPlayWhenReady()) {
+            if (standby.getPlayWhenReady()) {
+                standby.pause();
+            }
+            blendLastClockMs = now;
+            scheduleBlend();
+            return;
+        }
+
+        if (blendPhase == BlendPhase.WAITING_INCOMING) {
+            primary.setVolume(0.0f);
+            standby.setVolume(SwitchFadeMath.scaledVolume(blendStartOutGain, masterVol));
+            if (primary.isPlaying()) {
+                blendPhase = BlendPhase.RAMPING;
+                blendHeardMs = 0L;
+                blendLastClockMs = now;
+                blendLastPosMs = Math.max(0L, primary.getCurrentPosition());
+            } else if (now - blendWaitStartElapsedMs >= SwitchFadeMath.START_WAIT_MS) {
+                cancelBlend(true);
+                return;
+            }
+            scheduleBlend();
+            return;
+        }
+
+        if (blendPhase == BlendPhase.RAMPING) {
+            long pos = Math.max(0L, primary.getCurrentPosition());
+            long wallMs = Math.max(0L, now - blendLastClockMs);
+            long movedMs = pos - blendLastPosMs;
+            float speed = primary.getPlaybackParameters().speed;
+            blendHeardMs = SwitchFadeMath.advanceHeardMs(
+                    blendHeardMs,
+                    movedMs,
+                    wallMs,
+                    speed,
+                    primary.isPlaying()
+            );
+            blendLastClockMs = now;
+            blendLastPosMs = pos;
+
+            double progress = SwitchFadeMath.computeProgress(
+                    blendHeardMs,
+                    SwitchFadeMath.DEFAULT_BLEND_MS
+            );
+            blendInGain = SwitchFadeMath.blendInGain(progress);
+            blendOutGain = SwitchFadeMath.blendOutGain(progress, blendStartOutGain);
+            primary.setVolume(SwitchFadeMath.scaledVolume(blendInGain, masterVol));
+            standby.setVolume(SwitchFadeMath.scaledVolume(blendOutGain, masterVol));
+
+            if (progress >= 1.0) {
+                cancelBlend(true);
+                return;
+            }
+            scheduleBlend();
+        }
+    }
+
+    private void cancelBlend(boolean stopStandby) {
+        mainHandler.removeCallbacks(blendRunnable);
+        blendScheduled = false;
+        blendPhase = BlendPhase.IDLE;
+        blendInGain = 1.0f;
+        blendOutGain = 0.0f;
+        blendStartOutGain = 1.0f;
+        blendHeardMs = 0L;
+        blendLastClockMs = 0L;
+        blendLastPosMs = 0L;
+
+        if (stopStandby && standby != null) {
+            standby.setVolume(0.0f);
+            standby.setPauseAtEndOfMediaItems(false);
+            standby.pause();
+            standby.stop();
+            standby.clearMediaItems();
+            standbyLoudnessSlot.release();
+        }
+        if (primary != null
+                && sessionPlayer != null
+                && sessionPlayer.getDelegate() == primary
+                && crossfadeMachine.isIdle()
+                && switchFadePhase == SwitchFadePhase.IDLE) {
+            primary.setVolume(sessionPlayer.getTargetVolume());
+            if (currentConfig.crossfadeSec > 0 && primary.isPlaying()) {
+                maybeAnalyzePrimary();
+                scheduleMonitor();
+            }
         }
     }
 
@@ -1434,11 +1832,14 @@ public final class RiVibePlaybackService extends MediaSessionService {
         mainHandler.removeCallbacks(monitorRunnable);
         mainHandler.removeCallbacks(rampRunnable);
         mainHandler.removeCallbacks(switchFadeRunnable);
+        mainHandler.removeCallbacks(blendRunnable);
         monitorScheduled = false;
         rampScheduled = false;
         switchFadeScheduled = false;
+        blendScheduled = false;
         pendingSwitchAction = null;
         switchFadePhase = SwitchFadePhase.IDLE;
+        blendPhase = BlendPhase.IDLE;
 
         primaryLoudnessSlot.release();
         standbyLoudnessSlot.release();
